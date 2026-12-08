@@ -1,0 +1,132 @@
+crates/rustier-core/src/dependency.rs
+  h_1f1269b1d0739b 602-610
+crates/rustier-core/src/dependency_set.rs
+  h_1f1269b1d0739b 45-78,80
+crates/rustier-core/src/error.rs
+  h_1f1269b1d0739b 22-23
+crates/rustier-core/src/graph.rs
+  h_1f1269b1d0739b 10-28,43-51,56,65,67-68,73-74,78-79,99-111,117,158-165,194,197,200,277-278,299
+crates/rustier-core/src/maven/entities.rs
+  h_1f1269b1d0739b 123-126
+crates/rustier-core/src/maven/pom.rs
+  h_1f1269b1d0739b 364,367-392,394-395,397-398,402,405-411,687-688,691-692,699
+crates/rustier-core/src/maven/repository.rs
+  h_1f1269b1d0739b 19,22-30,276-281,474,522
+crates/rustier-core/src/maven/xml.rs
+  h_1f1269b1d0739b 8-10,22-35,75-82,86,158-162,172-176
+crates/rustier-core/src/parse/dependency.rs
+  h_1f1269b1d0739b 36,39-45,136-137,140-146,148,156-169,171,182,202-208,210-213,215
+crates/rustier-core/src/resolution.rs
+  h_1f1269b1d0739b 19-29,745,757,761,1893,1899-1900,1912-1913,1922-1953,2077,2109-2110,2112-2134,2194-2199
+crates/rustier-core/src/resolution_process.rs
+  h_1f1269b1d0739b 122,216
+crates/rustier-core/tests/central_tests.rs
+  h_1f1269b1d0739b 179-180
+crates/rustier-core/tests/dependency_parser_tests.rs
+  h_1f1269b1d0739b 399-409
+crates/rustier-core/tests/exclusions_tests.rs
+  h_1f1269b1d0739b 3-6,82-105
+crates/rustier-core/tests/java_or_scala_module_tests.rs
+  h_1f1269b1d0739b 1,33-41
+crates/rustier-core/tests/maven_versioning_tests.rs
+  h_1f1269b1d0739b 1,56-62
+crates/rustier-core/tests/pom_parser_tests.rs
+  h_1f1269b1d0739b 1-2,294-363
+crates/rustier-core/tests/resolution_tests.rs
+  h_1f1269b1d0739b 1435-1649
+crates/rustier-core/tests/snapshots/resolutions/android.arch.lifecycle/extensions/1.0.0-alpha3
+  h_1f1269b1d0739b 1-10
+crates/rustier-core/tests/snapshots/resolutions/bouncycastle/bctsp-jdk14/138
+  h_1f1269b1d0739b 1-4
+crates/rustier-core/tests/snapshots/resolutions/cc.factorie/factorie_2.11/1.2
+  h_1f1269b1d0739b 1-26
+crates/rustier-core/tests/snapshots/resolutions/com.android.tools/sdklib/24.5.0_compile
+  h_1f1269b1d0739b 1
+crates/rustier-core/tests/snapshots/resolutions/com.android.tools/sdklib/24.5.0_runtime
+  h_1f1269b1d0739b 1-15
+crates/rustier-core/tests/snapshots/resolutions/com.chuusai/shapeless_2.11/2.2.+
+  h_1f1269b1d0739b 1-2
+crates/rustier-core/tests/snapshots/resolutions/com.chuusai/shapeless_2.11/[2.2.0,2.3-a1)
+  h_1f1269b1d0739b 1-2
+crates/rustier-core/tests/snapshots/resolutions/com.github.alexarchambault/argonaut-shapeless_6.1_2.11/0.2.0
+  h_1f1269b1d0739b 1-10
+crates/rustier-core/tests/snapshots/resolutions/com.github.fommil.netlib/all/1.1.2
+  h_1f1269b1d0739b 1-18
+crates/rustier-core/tests/snapshots/resolutions/com.github.fommil/java-logging/1.2-SNAPSHOT_runtime
+  h_1f1269b1d0739b 1-5
+crates/rustier-core/tests/snapshots/resolutions/com.googlecode.libphonenumber/libphonenumber/7.0.+
+  h_1f1269b1d0739b 1
+crates/rustier-core/tests/snapshots/resolutions/com.googlecode.libphonenumber/libphonenumber/[7.0,7.1)
+  h_1f1269b1d0739b 1
+crates/rustier-core/tests/snapshots/resolutions/com.nativelibs4java/jnaerator-runtime/0.12
+  h_1f1269b1d0739b 1-3
+crates/rustier-core/tests/snapshots/resolutions/dk.brics.automaton/automaton/1.11-8
+  h_1f1269b1d0739b 1
+crates/rustier-core/tests/snapshots/resolutions/io.get-coursier/coursier-cli_2.12/1.1.0-M10
+  h_1f1269b1d0739b 1-19
+crates/rustier-core/tests/snapshots/resolutions/io.grpc/grpc-netty/0.14.1
+  h_1f1269b1d0739b 1-12
+crates/rustier-core/tests/snapshots/resolutions/io.monix/monix_2.12/2.3.0
+  h_1f1269b1d0739b 1-8
+crates/rustier-core/tests/snapshots/resolutions/io.swagger.parser.v3/swagger-parser-v3/2.0.1
+  h_1f1269b1d0739b 1-15
+crates/rustier-core/tests/snapshots/resolutions/org.apache.commons/commons-io/1.3.2
+  h_1f1269b1d0739b 1-2
+crates/rustier-core/tests/snapshots/resolutions/org.apache.directory.shared/shared-ldap/0.9.19
+  h_1f1269b1d0739b 1-8
+crates/rustier-core/tests/snapshots/resolutions/org.apache.maven/apache-maven/3.3.9
+  h_1f1269b1d0739b 1-43
+crates/rustier-core/tests/snapshots/resolutions/org.apache.maven/apache-maven/3.3.9_ignore-optional-from-dep-mgmt
+  h_1f1269b1d0739b 1-44
+crates/rustier-core/tests/snapshots/resolutions/org.apache.spark/spark-core_2.10/2.1.1
+  h_1f1269b1d0739b 1-136
+crates/rustier-core/tests/snapshots/resolutions/org.apache.spark/spark-core_2.11/1.3.1
+  h_1f1269b1d0739b 1-113
+crates/rustier-core/tests/snapshots/resolutions/org.apache.tika/tika-app/1.13
+  h_1f1269b1d0739b 1-108
+crates/rustier-core/tests/snapshots/resolutions/org.apache.ws.commons/XmlSchema/1.1
+  h_1f1269b1d0739b 1-2
+crates/rustier-core/tests/snapshots/resolutions/org.bytedeco.javacpp-presets/opencv/3.0.0-1.1
+  h_1f1269b1d0739b 1-2
+crates/rustier-core/tests/snapshots/resolutions/org.codehaus.plexus/plexus/1.0.4
+  h_1f1269b1d0739b 1
+crates/rustier-core/tests/snapshots/resolutions/org.datavec/datavec-api/0.9.1
+  h_1f1269b1d0739b 1-27
+crates/rustier-core/tests/snapshots/resolutions/org.deeplearning4j/deeplearning4j-core/0.8.0
+  h_1f1269b1d0739b 1-60
+crates/rustier-core/tests/snapshots/resolutions/org.drools/drools-compiler/7.0.0.Final
+  h_1f1269b1d0739b 1-13
+crates/rustier-core/tests/snapshots/resolutions/org.glassfish.jersey.core/jersey-client/2.19
+  h_1f1269b1d0739b 1-13
+crates/rustier-core/tests/snapshots/resolutions/org.jboss.resteasy/resteasy-jaxrs/3.0.9.Final
+  h_1f1269b1d0739b 1-10
+crates/rustier-core/tests/snapshots/resolutions/org.jitsi/jitsi-videobridge/1.0-SNAPSHOT
+  h_1f1269b1d0739b 1-95
+crates/rustier-core/tests/snapshots/resolutions/org.kie/kie-api/6.5.0.Final
+  h_1f1269b1d0739b 1-2
+crates/rustier-core/tests/snapshots/resolutions/org.nd4j/nd4j-native/0.5.0
+  h_1f1269b1d0739b 1-16
+crates/rustier-core/tests/snapshots/resolutions/org.scala-lang/scala-compiler/2.11.8
+  h_1f1269b1d0739b 1-5
+crates/rustier-core/tests/snapshots/resolutions/org.scala-lang/scala-compiler/2.11.8_optional
+  h_1f1269b1d0739b 1-6
+crates/rustier-core/tests/snapshots/resolutions/org.talend.daikon/daikon/0.19.0-SNAPSHOT
+  h_1f1269b1d0739b 1-17
+crates/rustier-core/tests/snapshots/resolutions/org.webjars.bower/dgrid/1.0.0
+  h_1f1269b1d0739b 1-3
+crates/rustier-core/tests/snapshots/resolutions/org.webjars.bower/malihu-custom-scrollbar-plugin/3.1.5
+  h_1f1269b1d0739b 1-3
+crates/rustier-core/tests/snapshots/resolutions/org.yaml/snakeyaml/1.17
+  h_1f1269b1d0739b 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d6fd6beb1c81363408204048a401fe483a2919c3",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
