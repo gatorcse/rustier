@@ -120,7 +120,10 @@ pub fn preprocess_xml(input: &str) -> Cow<'_, str> {
     while let Some(amp_idx) = next_amp {
         let search_start = amp_idx + 1;
         let max_end = (amp_idx + 12).min(s.len());
-        let replaced = if let Some(rel_semi) = s[search_start..max_end].find(';') {
+        let replaced = if let Some(rel_semi) = s.as_bytes()[search_start..max_end]
+            .iter()
+            .position(|&b| b == b';')
+        {
             let semi_idx = search_start + rel_semi;
             if let Some(rep) = map_html_entity(&s[amp_idx..=semi_idx]) {
                 let buf = out.get_or_insert_with(|| String::with_capacity(s.len()));

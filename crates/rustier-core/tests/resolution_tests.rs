@@ -1432,3 +1432,218 @@ fn latest_integration_picks_highest_across_repositories() {
         BTreeSet::new(),
     );
 }
+
+#[test]
+fn latest_integration_tie_breaks_by_earliest_repository() {
+    let mut map1 = HashMap::new();
+    let mut p1 = project("com.example:tied", "1.2-SNAPSHOT");
+    p1.dependencies = vec![(Configuration::compile(), dep_("com.example:from-repo1:1.0"))];
+    map1.insert((mod_("com.example:tied"), vc("1.2-SNAPSHOT")), p1);
+    map1.insert(
+        (mod_("com.example:from-repo1"), vc("1.0")),
+        project("com.example:from-repo1", "1.0"),
+    );
+
+    let mut map2 = HashMap::new();
+    let mut p2 = project("com.example:tied", "1.2-SNAPSHOT");
+    p2.dependencies = vec![(Configuration::compile(), dep_("com.example:from-repo2:1.0"))];
+    map2.insert((mod_("com.example:tied"), vc("1.2-SNAPSHOT")), p2);
+    map2.insert(
+        (mod_("com.example:from-repo2"), vc("1.0")),
+        project("com.example:from-repo2", "1.0"),
+    );
+
+    let repo1: Arc<dyn Repository> = Arc::new(TestRepository::with_name("repo1", map1));
+    let repo2: Arc<dyn Repository> = Arc::new(TestRepository::with_name("repo2", map2));
+    let repos = vec![repo1, repo2];
+    let fetcher = empty_fetch();
+
+    let res =
+        Resolution::new().with_root_dependencies(vec![dep_("com.example:tied:latest.integration")]);
+    let done = ResolutionProcess::new(res).run_sync(
+        |batch| {
+            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                &repos, &fetcher, batch,
+            ))
+        },
+        rustier_core::DEFAULT_MAX_ITERATIONS,
+    );
+    assert!(done.is_done());
+    assert!(done.errors().is_empty());
+    let mods: HashSet<Module> = done
+        .dependencies()
+        .iter()
+        .map(|d| d.module.clone())
+        .collect();
+    assert!(mods.contains(&mod_("com.example:from-repo1")));
+    assert!(!mods.contains(&mod_("com.example:from-repo2")));
+}
+
+#[test]
+fn property_substituted_invalid_coordinates_are_rejected() {
+    let mut map = HashMap::new();
+    let mut bad_org_parent = project("com.example:parent-bad-org", "1.0");
+    bad_org_parent.properties = vec![("evil.org".to_owned(), "../../evil".to_owned())];
+    bad_org_parent.dependencies = vec![(
+        Configuration::compile(),
+        Dependency::new(
+            Module::new(Organization::new("${evil.org}"), ModuleName::new("foo")),
+            vc("1.0"),
+        ),
+    )];
+    map.insert(
+        (mod_("com.example:parent-bad-org"), vc("1.0")),
+        bad_org_parent,
+    );
+
+    let mut bad_ver_parent = project("com.example:parent-bad-ver", "1.0");
+    bad_ver_parent.properties = vec![("evil.ver".to_owned(), "1.0\\bad".to_owned())];
+    bad_ver_parent.dependencies = vec![(
+        Configuration::compile(),
+        Dependency::new(mod_("com.example:bar"), vc("${evil.ver}")),
+    )];
+    map.insert(
+        (mod_("com.example:parent-bad-ver"), vc("1.0")),
+        bad_ver_parent,
+    );
+
+    let repo: Arc<dyn Repository> = Arc::new(TestRepository::new(map));
+    let repos = vec![repo];
+    let fetcher = empty_fetch();
+
+    for root in [
+        dep_("com.example:parent-bad-org:1.0"),
+        dep_("com.example:parent-bad-ver:1.0"),
+    ] {
+        let done = ResolutionProcess::new(Resolution::new().with_root_dependencies(vec![root]))
+            .run_sync(
+                |batch| {
+                    rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                        &repos, &fetcher, batch,
+                    ))
+                },
+                rustier_core::DEFAULT_MAX_ITERATIONS,
+            );
+        assert!(done.is_done());
+        let errs = done.errors();
+        assert!(!errs.is_empty());
+        assert!(errs[0].1[0].contains("Invalid coordinate"));
+    }
+
+    // MavenRepository validates coordinates before touching ArtifactFetch.
+    let maven = rustier_core::maven::MavenRepository::central();
+    let invalid_mod = Module {
+        organization: Organization::new("../../evil"),
+        name: ModuleName::new("foo"),
+        attributes: BTreeMap::new(),
+    };
+    let find_err =
+        rustier_core::block_on_ready(maven.find(&invalid_mod, &Version::new("1.0"), &fetcher))
+            .unwrap_err();
+    assert!(find_err.contains("invalid '/' character"));
+}
+
+#[test]
+fn iteration_limit_counts_missing_and_continue_matching_upstream() {
+    let mut map = HashMap::new();
+    let mut a = project("com.example:hop-a", "1.0");
+    a.dependencies = vec![(Configuration::compile(), dep_("com.example:hop-b:1.0"))];
+    map.insert((mod_("com.example:hop-a"), vc("1.0")), a);
+
+    let mut b = project("com.example:hop-b", "1.0");
+    b.dependencies = vec![(Configuration::compile(), dep_("com.example:hop-c:1.0"))];
+    map.insert((mod_("com.example:hop-b"), vc("1.0")), b);
+
+    map.insert(
+        (mod_("com.example:hop-c"), vc("1.0")),
+        project("com.example:hop-c", "1.0"),
+    );
+
+    let repo: Arc<dyn Repository> = Arc::new(TestRepository::new(map));
+    let repos = vec![repo];
+    let fetcher = empty_fetch();
+
+    let run = |max_iters| {
+        ResolutionProcess::new(
+            Resolution::new().with_root_dependencies(vec![dep_("com.example:hop-a:1.0")]),
+        )
+        .run_sync(
+            |batch| {
+                rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                    &repos, &fetcher, batch,
+                ))
+            },
+            max_iters,
+        )
+    };
+
+    // 1st Missing + 1st Continue = 2 iterations: hop-a loaded, hop-b discovered, hop-c not fetched yet.
+    let partial = run(2);
+    assert!(!partial.is_done());
+    assert!(
+        partial
+            .project_cache
+            .contains_key(&(mod_("com.example:hop-a"), vc("1.0")))
+    );
+    assert!(
+        !partial
+            .project_cache
+            .contains_key(&(mod_("com.example:hop-c"), vc("1.0")))
+    );
+
+    let complete = run(6);
+    assert!(complete.is_done());
+    assert!(
+        complete
+            .project_cache
+            .contains_key(&(mod_("com.example:hop-c"), vc("1.0")))
+    );
+}
+
+#[test]
+fn errors_and_dependency_artifacts_non_classpath_order_are_deterministic() {
+    let mut map = HashMap::new();
+    map.insert(
+        (mod_("com.example:z-mod"), vc("1.0")),
+        project("com.example:z-mod", "1.0"),
+    );
+    map.insert(
+        (mod_("com.example:a-mod"), vc("1.0")),
+        project("com.example:a-mod", "1.0"),
+    );
+    let maven_source: rustier_core::ArtifactSourceRef =
+        rustier_core::ArtifactSourceRef::new(rustier_core::maven::MavenRepository::central());
+
+    let mut res = Resolution::new()
+        .with_dependencies([dep_("com.example:z-mod:1.0"), dep_("com.example:a-mod:1.0")].into());
+    res.project_cache.insert(
+        (mod_("com.example:z-mod"), vc("1.0")),
+        (maven_source.clone(), project("com.example:z-mod", "1.0")),
+    );
+    res.project_cache.insert(
+        (mod_("com.example:a-mod"), vc("1.0")),
+        (maven_source, project("com.example:a-mod", "1.0")),
+    );
+    res.add_to_error_cache_mut([
+        (
+            (mod_("com.example:err-z"), vc("1.0")),
+            vec!["missing z".to_owned()],
+        ),
+        (
+            (mod_("com.example:err-a"), vc("1.0")),
+            vec!["missing a".to_owned()],
+        ),
+    ]);
+
+    let errs = res.errors();
+    assert_eq!(errs.len(), 2);
+    assert_eq!(errs[0].0.0, mod_("com.example:err-a"));
+    assert_eq!(errs[1].0.0, mod_("com.example:err-z"));
+
+    let arts = res.dependency_artifacts(None, false);
+    let mod_names: Vec<&str> = arts
+        .iter()
+        .map(|(d, _, _)| d.module.name.as_str())
+        .collect();
+    assert_eq!(mod_names, vec!["a-mod", "z-mod"]);
+}

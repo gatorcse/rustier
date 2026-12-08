@@ -361,29 +361,54 @@ pub fn parse_project(pom: &XmlNode) -> Result<Project, PomError> {
 
     let final_proj_module = Module::new(group_id, proj_module.name);
 
-    let relocation_dep_opt = pom
+    let relocation_dep_opt = if let Some(n) = pom
         .child("distributionManagement")
         .and_then(|dm| dm.child("relocation"))
-        .map(|n| {
-            let rel_org = n
-                .child_text("groupId")
-                .map(|s| Organization::new(s.trim()))
+    {
+        let rel_group_opt = n
+            .child_text("groupId")
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let rel_art_opt = n
+            .child_text("artifactId")
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let rel_ver_opt = n
+            .child_text("version")
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        if rel_group_opt.is_some() || rel_art_opt.is_some() || rel_ver_opt.is_some() {
+            if let Some(g) = &rel_group_opt {
+                validate_coordinate(g, "groupId").map_err(PomError::InvalidCoordinate)?;
+            }
+            if let Some(a) = &rel_art_opt {
+                validate_coordinate(a, "artifactId").map_err(PomError::InvalidCoordinate)?;
+            }
+            if let Some(v) = &rel_ver_opt {
+                validate_coordinate(v, "version").map_err(PomError::InvalidCoordinate)?;
+            }
+            let rel_org = rel_group_opt
+                .map(Organization::new)
                 .unwrap_or_else(|| final_proj_module.organization.clone());
-            let rel_name = n
-                .child_text("artifactId")
-                .map(|s| ModuleName::new(s.trim()))
+            let rel_name = rel_art_opt
+                .map(ModuleName::new)
                 .unwrap_or_else(|| final_proj_module.name.clone());
-            let rel_ver = n
-                .child_text("version")
-                .map(|s| VersionConstraint::new(s.trim()))
+            let rel_ver = rel_ver_opt
+                .map(VersionConstraint::new)
                 .unwrap_or_else(|| VersionConstraint::from_version(version.clone()));
 
             let target_mod = Module::new(rel_org, rel_name);
-            (
+            Some((
                 Configuration::empty(),
                 Dependency::new(target_mod, rel_ver).with_optional(Some(false)),
-            )
-        });
+            ))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
 
     let relocated = relocation_dep_opt.is_some();
     let mut dependencies = Vec::with_capacity(deps.len() + usize::from(relocated));
@@ -659,18 +684,19 @@ fn split_snapshot_timestamp(s: &str) -> Option<&str> {
         return None;
     }
     let before_dash = &s[..dash_pos];
-    if before_dash.len() < 15 {
+    let before_bytes = before_dash.as_bytes();
+    if before_bytes.len() < 15 {
         return None;
     }
-    let ts_start = before_dash.len() - 15;
-    let ts_part = &before_dash[ts_start..];
-    let ts_bytes = ts_part.as_bytes();
+    let ts_start = before_bytes.len() - 15;
+    let ts_bytes = &before_bytes[ts_start..];
     if ts_bytes[8] != b'.'
         || !ts_bytes[..8].iter().all(u8::is_ascii_digit)
         || !ts_bytes[9..].iter().all(u8::is_ascii_digit)
     {
         return None;
     }
+    // All 15 trailing bytes are ASCII, so `ts_start` is guaranteed a UTF-8 char boundary.
     let prefix = &before_dash[..ts_start];
     if prefix.is_empty() {
         Some("")

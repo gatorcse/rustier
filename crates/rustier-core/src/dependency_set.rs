@@ -42,8 +42,42 @@ impl ExclusionSubsetGroup {
 
         match subset_opt {
             None => {
+                let supersets: Vec<(usize, Dependency)> = self
+                    .required
+                    .range(n..)
+                    .flat_map(|(&sup_n, bucket)| {
+                        bucket
+                            .iter()
+                            .filter(|s0| {
+                                dep.minimized_exclusions.subset_of(&s0.minimized_exclusions)
+                            })
+                            .map(move |s0| (sup_n, s0.clone()))
+                    })
+                    .collect();
+
+                let mut new_children: HashSet<Dependency> = HashSet::new();
+                for (sup_n, sup) in supersets {
+                    let remove_bucket = if let Some(bucket) = self.required.get_mut(&sup_n) {
+                        bucket.remove(&sup);
+                        bucket.is_empty()
+                    } else {
+                        false
+                    };
+                    if remove_bucket {
+                        self.required.remove(&sup_n);
+                    }
+                    if let Some(old_children) = self.children.remove(&sup) {
+                        for child in old_children {
+                            self.parents.insert(child.clone(), dep.clone());
+                            new_children.insert(child);
+                        }
+                    }
+                    self.parents.insert(sup.clone(), dep.clone());
+                    new_children.insert(sup);
+                }
+
                 self.required.entry(n).or_default().insert(dep.clone());
-                self.children.insert(dep, HashSet::new());
+                self.children.insert(dep, new_children);
             }
             Some(subset) => {
                 self.children

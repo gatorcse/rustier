@@ -16,6 +16,17 @@ use crate::error::DependencyError;
 use crate::orders::{actual_configuration, parent_configurations};
 use crate::property::{LayeredProperties, PropertyExpr, PropertyValueLookup, apply_substitution};
 use crate::repository::ArtifactSourceRef;
+use crate::validation::validate_coordinate;
+
+fn validate_dependency_coordinates(dep: &Dependency) -> Result<(), DependencyError> {
+    validate_coordinate(dep.module.organization.as_str(), "organization")
+        .map_err(DependencyError::InvalidCoordinate)?;
+    validate_coordinate(dep.module.name.as_str(), "module name")
+        .map_err(DependencyError::InvalidCoordinate)?;
+    validate_coordinate(dep.version_constraint.as_str(), "version")
+        .map_err(DependencyError::InvalidCoordinate)?;
+    Ok(())
+}
 
 /// `(Module, VersionConstraint)` lookup key in `Resolution` caches.
 pub type ModuleVersionConstraint = (Module, VersionConstraint);
@@ -731,6 +742,7 @@ fn compute_final_dependencies(
 
         if !dep.configuration.is_empty() {
             if parent_configs.contains(&variant) {
+                validate_dependency_coordinates(&dep)?;
                 result.push(dep);
             }
         } else if let Some(keep) = &keep_configs {
@@ -742,9 +754,11 @@ fn compute_final_dependencies(
                 } else {
                     default_configuration.clone()
                 };
+                validate_dependency_coordinates(&dep)?;
                 result.push(dep);
             }
         } else if parent_configs.contains(&variant) {
+            validate_dependency_coordinates(&dep)?;
             result.push(dep);
         }
     }
@@ -1876,6 +1890,35 @@ impl Resolution {
         dep0
     }
 
+    pub(crate) fn dependencies_of_with_maps(
+        &self,
+        dep: &Dependency,
+        with_retained_versions: bool,
+        with_reconciled_versions: bool,
+        with_fallback_config: bool,
+        retained: &HashMap<Module, Version>,
+        reconciled: &HashMap<Module, VersionConstraint>,
+    ) -> Result<Vec<Dependency>, DependencyError> {
+        let deps = self.final_dependencies0(dep)?;
+        if with_retained_versions || with_fallback_config {
+            Ok(deps
+                .iter()
+                .map(|d| {
+                    self.updated(
+                        d,
+                        with_retained_versions,
+                        with_reconciled_versions,
+                        with_fallback_config,
+                        retained,
+                        reconciled,
+                    )
+                })
+                .collect())
+        } else {
+            Ok(deps)
+        }
+    }
+
     /// Returns transitive dependencies of `dep` according to the current cache.
     pub fn dependencies_of(
         &self,
@@ -1884,7 +1927,6 @@ impl Resolution {
         with_reconciled_versions: bool,
         with_fallback_config: bool,
     ) -> Result<Vec<Dependency>, DependencyError> {
-        let deps = self.final_dependencies0(dep)?;
         if with_retained_versions || with_fallback_config {
             let retained = if with_retained_versions {
                 self.retained_versions_loose()
@@ -1896,21 +1938,16 @@ impl Resolution {
             } else {
                 HashMap::new()
             };
-            Ok(deps
-                .iter()
-                .map(|d| {
-                    self.updated(
-                        d,
-                        with_retained_versions,
-                        with_reconciled_versions,
-                        with_fallback_config,
-                        &retained,
-                        &reconciled,
-                    )
-                })
-                .collect())
+            self.dependencies_of_with_maps(
+                dep,
+                with_retained_versions,
+                with_reconciled_versions,
+                with_fallback_config,
+                &retained,
+                &reconciled,
+            )
         } else {
-            Ok(deps)
+            self.final_dependencies0(dep)
         }
     }
 
@@ -2037,7 +2074,7 @@ impl Resolution {
             done.insert(h0.clone());
 
             let todo = self
-                .dependencies_of(&h, false, true, true)
+                .dependencies_of_with_maps(&h, false, true, true, &retained, &reconciled)
                 .unwrap_or_default();
             for d in todo {
                 if !done.covers(&d) {
@@ -2069,9 +2106,32 @@ impl Resolution {
         let deps: Vec<Dependency> = if classpath_order {
             self.ordered_dependencies(true)
         } else {
-            self.minimized_dependencies(false, true, true)
+            let mut list: Vec<Dependency> = self
+                .minimized_dependencies(false, true, true)
                 .into_iter()
-                .collect()
+                .collect();
+            list.sort_by(|a, b| {
+                a.module
+                    .cmp(&b.module)
+                    .then_with(|| {
+                        a.version_constraint
+                            .as_str()
+                            .cmp(b.version_constraint.as_str())
+                    })
+                    .then_with(|| a.configuration.as_str().cmp(b.configuration.as_str()))
+                    .then_with(|| a.publication.name.cmp(&b.publication.name))
+                    .then_with(|| a.publication.ty.as_str().cmp(b.publication.ty.as_str()))
+                    .then_with(|| a.publication.ext.as_str().cmp(b.publication.ext.as_str()))
+                    .then_with(|| {
+                        a.publication
+                            .classifier
+                            .as_str()
+                            .cmp(b.publication.classifier.as_str())
+                    })
+                    .then_with(|| a.optional.cmp(&b.optional))
+                    .then_with(|| a.transitive.cmp(&b.transitive))
+            });
+            list
         };
 
         let mut out = Vec::new();
@@ -2131,6 +2191,12 @@ impl Resolution {
         for (dep, err) in self.transitive_dependencies_and_errors().0 {
             out.push((dep.module_version_constraint(), vec![err.message()]));
         }
+        out.sort_by(|a, b| {
+            a.0.0
+                .cmp(&b.0.0)
+                .then_with(|| a.0.1.as_str().cmp(b.0.1.as_str()))
+                .then_with(|| a.1.cmp(&b.1))
+        });
         out
     }
 

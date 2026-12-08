@@ -7,6 +7,25 @@ use crate::dependency::Dependency;
 use crate::exclusions::MinimizedExclusions;
 use crate::resolution::Resolution;
 
+struct TreeContext {
+    reconciled: HashMap<Module, VersionConstraint>,
+    retained: HashMap<Module, Version>,
+    can_relocate: bool,
+}
+
+impl TreeContext {
+    fn new(resolution: &Resolution) -> Self {
+        let can_relocate = resolution.is_done()
+            && resolution.conflicts.is_empty()
+            && resolution.errors().is_empty();
+        Self {
+            reconciled: resolution.reconciled_versions(),
+            retained: resolution.retained_versions_loose(),
+            can_relocate,
+        }
+    }
+}
+
 /// Resolved dependency tree rooted at `initial_dependency` (following POM relocations).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct DependencyTreeNode {
@@ -21,13 +40,20 @@ impl DependencyTreeNode {
     /// Builds root [`DependencyTreeNode`]s for `resolution`.
     #[must_use]
     pub fn roots(resolution: &Resolution, with_exclusions: bool) -> Vec<Self> {
+        let ctx = TreeContext::new(resolution);
+        Self::roots_with_ctx(resolution, with_exclusions, &ctx)
+    }
+
+    fn roots_with_ctx(
+        resolution: &Resolution,
+        with_exclusions: bool,
+        ctx: &TreeContext,
+    ) -> Vec<Self> {
         let _ = with_exclusions;
-        let reconciled = resolution.reconciled_versions();
-        let retained = resolution.retained_versions_loose();
         resolution
             .root_dependencies
             .iter()
-            .map(|dep| Self::make(dep, false, false, resolution, &reconciled, &retained))
+            .map(|dep| Self::make(dep, false, false, resolution, ctx))
             .collect()
     }
 
@@ -36,23 +62,21 @@ impl DependencyTreeNode {
         excluded: bool,
         endorsed: bool,
         resolution: &Resolution,
-        reconciled_map: &HashMap<Module, VersionConstraint>,
-        retained_map: &HashMap<Module, Version>,
+        ctx: &TreeContext,
     ) -> Self {
-        let dep = if resolution.is_done()
-            && resolution.conflicts.is_empty()
-            && resolution.errors().is_empty()
-        {
-            follow_relocations(initial_dep, resolution, reconciled_map)
+        let dep = if ctx.can_relocate {
+            follow_relocations(initial_dep, resolution, &ctx.reconciled)
         } else {
             initial_dep.clone()
         };
 
-        let reconciled_version_constraint = reconciled_map
+        let reconciled_version_constraint = ctx
+            .reconciled
             .get(&dep.module)
             .cloned()
             .unwrap_or_else(|| dep.version_constraint.clone());
-        let retained_version = retained_map
+        let retained_version = ctx
+            .retained
             .get(&dep.module)
             .cloned()
             .unwrap_or_else(Version::zero);
@@ -72,14 +96,25 @@ impl DependencyTreeNode {
         if self.excluded {
             return Vec::new();
         }
-        let reconciled_map = resolution.reconciled_versions();
-        let retained_map = resolution.retained_versions_loose();
+        let ctx = TreeContext::new(resolution);
+        self.children_with_ctx(resolution, with_exclusions, &ctx)
+    }
+
+    fn children_with_ctx(
+        &self,
+        resolution: &Resolution,
+        with_exclusions: bool,
+        ctx: &TreeContext,
+    ) -> Vec<Self> {
+        if self.excluded {
+            return Vec::new();
+        }
         let dep0 = self
             .dependency
             .with_version_constraint_conserve(self.reconciled_version_constraint.clone());
 
         let mut dependencies = resolution
-            .dependencies_of(&dep0, false, true, false)
+            .dependencies_of_with_maps(&dep0, false, true, false, &ctx.retained, &ctx.reconciled)
             .unwrap_or_default();
         dependencies.sort_by(|a, b| {
             a.module
@@ -120,7 +155,14 @@ impl DependencyTreeNode {
             let mut dep_no_excl = dep0;
             dep_no_excl.minimized_exclusions = MinimizedExclusions::zero();
             let mut all_deps = resolution
-                .dependencies_of(&dep_no_excl, false, false, false)
+                .dependencies_of_with_maps(
+                    &dep_no_excl,
+                    false,
+                    false,
+                    false,
+                    &ctx.retained,
+                    &ctx.reconciled,
+                )
                 .unwrap_or_default();
             all_deps.sort_by(|a, b| {
                 a.module
@@ -149,34 +191,13 @@ impl DependencyTreeNode {
             dependencies.len() + global_overrides.len() + excluded_children.len(),
         );
         for d in dependencies {
-            out.push(Self::make(
-                &d,
-                false,
-                false,
-                resolution,
-                &reconciled_map,
-                &retained_map,
-            ));
+            out.push(Self::make(&d, false, false, resolution, ctx));
         }
         for d in global_overrides {
-            out.push(Self::make(
-                &d,
-                false,
-                true,
-                resolution,
-                &reconciled_map,
-                &retained_map,
-            ));
+            out.push(Self::make(&d, false, true, resolution, ctx));
         }
         for d in excluded_children {
-            out.push(Self::make(
-                &d,
-                true,
-                false,
-                resolution,
-                &reconciled_map,
-                &retained_map,
-            ));
+            out.push(Self::make(&d, true, false, resolution, ctx));
         }
         out
     }
@@ -253,7 +274,8 @@ impl Conflict {
     /// Computes all unresolved version conflicts in `resolution` (port of `coursier.graph.Conflict.apply`).
     #[must_use]
     pub fn find(resolution: &Resolution, with_exclusions: bool, sem_ver: bool) -> Vec<Self> {
-        let tree_roots = DependencyTreeNode::roots(resolution, with_exclusions);
+        let ctx = TreeContext::new(resolution);
+        let tree_roots = DependencyTreeNode::roots_with_ctx(resolution, with_exclusions, &ctx);
 
         let mut seen: HashSet<DependencyTreeNode> = HashSet::new();
         let mut queue: VecDeque<DependencyTreeNode> = VecDeque::new();
@@ -274,7 +296,7 @@ impl Conflict {
                     elem.retained_version.clone(),
                 ),
             );
-            let children = elem.children(resolution, with_exclusions);
+            let children = elem.children_with_ctx(resolution, with_exclusions, &ctx);
             for child in children {
                 dependees
                     .entry(child.dependency.module.clone())

@@ -1,6 +1,9 @@
 use std::collections::BTreeSet;
 
-use rustier_core::{MinimizedExclusions, ModuleName, Organization};
+use rustier_core::versions_lib::VersionConstraint;
+use rustier_core::{
+    Dependency, DependencySet, MinimizedExclusions, Module, ModuleName, Organization,
+};
 
 fn exclusions_add(
     e1: &BTreeSet<(Organization, ModuleName)>,
@@ -75,4 +78,28 @@ fn add_glob() {
     assert_eq!(exclusions_add(&eb, &e1), eb);
     assert_eq!(exclusions_add(&e2, &eb), eb);
     assert_eq!(exclusions_add(&eb, &e2), eb);
+}
+
+#[test]
+fn dependency_set_minimized_set_is_insertion_order_independent() {
+    let mod_a = Module::new(Organization::new("org"), ModuleName::new("lib"));
+    let base = Dependency::new(mod_a, VersionConstraint::new("1.0"));
+    let with_excl = base
+        .clone()
+        .add_exclusion(Organization::new("x"), ModuleName::new("y"));
+    let with_wildcard_excl = base
+        .clone()
+        .add_exclusion(Organization::new("x"), ModuleName::new("*"));
+
+    let s1 = DependencySet::empty()
+        .add(with_excl.clone())
+        .add(with_wildcard_excl.clone())
+        .add(base.clone());
+    let s2 = DependencySet::empty()
+        .add(base.clone())
+        .add(with_wildcard_excl)
+        .add(with_excl);
+
+    assert_eq!(s1.minimized_set(), [base.clone()].into_iter().collect());
+    assert_eq!(s2.minimized_set(), [base].into_iter().collect());
 }

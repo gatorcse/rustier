@@ -176,8 +176,8 @@ fn snapshot_path(
     config: &Configuration,
     ignore_optional_from_dep_mgmt: bool,
 ) -> PathBuf {
-    let mut path = workspace_root()
-        .join(".upstream/coursier/modules/tests/shared/src/test/resources/resolutions")
+    let mut path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/snapshots/resolutions")
         .join(module.organization.as_str())
         .join(module.name.as_str());
 

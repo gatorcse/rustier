@@ -1,5 +1,5 @@
-use rustier_core::maven::parse_raw_pom;
-use rustier_core::{License, Module, ModuleName, Organization, Scm};
+use rustier_core::maven::{parse_raw_pom, parse_xml, preprocess_xml};
+use rustier_core::{License, Module, ModuleName, Organization, PomError, Scm};
 use rustier_versions::{Latest, VersionConstraint};
 
 #[test]
@@ -290,4 +290,74 @@ fn maven_2_meta_versions() {
         .map(|(_, d)| (d.module.name.as_str(), d.version_constraint.latest()))
         .collect();
     assert_eq!(dm, vec![("lib3", Some(Latest::Release))]);
+}
+
+#[test]
+fn entities_preprocess_handles_multibyte_utf8_after_ampersand() {
+    let raw_amp = "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version><description>&amp;中文字符</description></project>";
+    let parsed_amp = parse_raw_pom(raw_amp).unwrap();
+    assert_eq!(parsed_amp.info.description, "&中文字符");
+
+    let raw_nbsp = "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version><description>&nbsp;中文字符</description></project>";
+    let parsed_nbsp = parse_raw_pom(raw_nbsp).unwrap();
+    assert_eq!(parsed_nbsp.info.description, "\u{a0}中文字符");
+
+    let unclosed = preprocess_xml("&中文字符中文字符 &nbsp;ok");
+    assert_eq!(unclosed, "&中文字符中文字符 &#160;ok");
+}
+
+#[test]
+fn relocation_requires_coordinate_override() {
+    let message_only = parse_raw_pom(
+        r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>com.example</groupId>
+    <artifactId>legacy</artifactId>
+    <version>1.0</version>
+    <distributionManagement>
+        <relocation>
+            <message>Deprecated library</message>
+        </relocation>
+    </distributionManagement>
+</project>"#,
+    )
+    .unwrap();
+    assert!(!message_only.relocated);
+    assert!(message_only.dependencies.is_empty());
+
+    let relocated = parse_raw_pom(
+        r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>com.example</groupId>
+    <artifactId>legacy</artifactId>
+    <version>1.0</version>
+    <distributionManagement>
+        <relocation>
+            <groupId>com.example.modern</groupId>
+        </relocation>
+    </distributionManagement>
+</project>"#,
+    )
+    .unwrap();
+    assert!(relocated.relocated);
+    assert_eq!(relocated.dependencies.len(), 1);
+    assert_eq!(
+        relocated.dependencies[0].1.module.organization.as_str(),
+        "com.example.modern"
+    );
+}
+
+#[test]
+fn deeply_nested_xml_is_rejected_without_stack_overflow() {
+    for depth in [300usize, 50_000] {
+        let mut xml = String::with_capacity(depth * 7);
+        for _ in 0..depth {
+            xml.push_str("<a>");
+        }
+        for _ in 0..depth {
+            xml.push_str("</a>");
+        }
+        let err = parse_xml(&xml).unwrap_err();
+        assert!(matches!(err, PomError::Xml(_)));
+    }
 }

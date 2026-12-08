@@ -19,6 +19,8 @@ pub enum CoreError {
 pub enum DependencyError {
     #[error("{}", format_parent_cycle(.0))]
     ParentCycle(Vec<(Module, VersionConstraint)>),
+    #[error("Invalid coordinate: {0}")]
+    InvalidCoordinate(String),
 }
 
 fn format_parent_cycle(chain: &[(Module, VersionConstraint)]) -> String {

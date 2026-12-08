@@ -119,7 +119,7 @@ impl ResolutionProcess {
                 Self::Continue(res) => state = Self::new(res).advance(),
                 Self::Missing { ref missing, .. } => {
                     let results = fetch_all_async(missing, &mut fetch).await;
-                    state = state.next_with_results(results).advance();
+                    state = state.next_with_results(results);
                 }
             }
         }
@@ -213,7 +213,7 @@ async fn fetch_one_latest_integration(
 
     let (selected_ver, selected_repo_idx) = found
         .into_iter()
-        .max_by(|(v1, _), (v2, _)| v1.cmp(v2))
+        .max_by(|(v1, i1), (v2, i2)| v1.cmp(v2).then_with(|| i2.cmp(i1)))
         .expect("found is non-empty");
 
     if !constraint.interval().contains(&selected_ver) {

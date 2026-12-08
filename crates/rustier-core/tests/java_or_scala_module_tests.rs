@@ -1,4 +1,4 @@
-use rustier_core::parse::scala_binary_version;
+use rustier_core::parse::{parse_java_or_scala_module, scala_binary_version};
 
 #[test]
 fn scala_binary_version_cases() {
@@ -29,4 +29,13 @@ fn scala_binary_version_cases() {
     assert_eq!(scala_binary_version("3.0.1-RC1-bin-SNAPSHOT"), "3");
     assert_eq!(scala_binary_version("3.0.1-bin-SNAPSHOT"), "3");
     assert_eq!(scala_binary_version("3.0.1-SNAPSHOT"), "3");
+}
+
+#[test]
+fn java_or_scala_module_rejects_misplaced_colons() {
+    assert!(parse_java_or_scala_module("org:name::1.0").is_err());
+    assert!(parse_java_or_scala_module("org::::name").is_err());
+    assert!(parse_java_or_scala_module("org:name:ver").is_err());
+    assert!(parse_java_or_scala_module("org::name").is_ok());
+    assert!(parse_java_or_scala_module("org:::name").is_ok());
 }

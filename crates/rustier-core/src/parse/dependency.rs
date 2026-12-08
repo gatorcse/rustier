@@ -33,14 +33,15 @@ fn parse_module_attributes(raw_name: &str) -> Result<(&str, BTreeMap<String, Str
 /// Parses a module coordinate (`org:name`, `org::name`, or `org:::name`, optionally
 /// with `;k=v` attributes).
 pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, String> {
-    let (org_raw, rest, full_cross_opt) = if let Some((o, r)) = s.split_once(":::") {
-        (o, r, Some(true))
-    } else if let Some((o, r)) = s.split_once("::") {
-        (o, r, Some(false))
-    } else if let Some((o, r)) = s.split_once(':') {
-        (o, r, None)
-    } else {
+    let Some((org_raw, after_first)) = s.split_once(':') else {
         return Err(format!("Malformed module: {s}"));
+    };
+    let (rest, full_cross_opt) = if let Some(r) = after_first.strip_prefix("::") {
+        (r, Some(true))
+    } else if let Some(r) = after_first.strip_prefix(':') {
+        (r, Some(false))
+    } else {
+        (after_first, None)
     };
 
     if org_raw.is_empty() || rest.is_empty() || rest.contains(':') {
@@ -132,18 +133,19 @@ struct ParsedCoordinate<'a> {
 }
 
 fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
-    // Check `:::` then `::` then `:` after organization.
-    let (org, after_org, scala_full_cross) = if let Some((o, r)) = coord.split_once(":::") {
-        (o, r, Some(true))
-    } else if let Some((o, r)) = coord.split_once("::") {
-        (o, r, Some(false))
-    } else if let Some((o, r)) = coord.split_once(':') {
-        (o, r, None)
-    } else {
+    // Check `:::`, `::`, or `:` immediately after organization.
+    let Some((org, after_first)) = coord.split_once(':') else {
         return Err(format!("Malformed dependency: {coord}"));
     };
+    let (after_org, scala_full_cross) = if let Some(r) = after_first.strip_prefix("::") {
+        (r, Some(true))
+    } else if let Some(r) = after_first.strip_prefix(':') {
+        (r, Some(false))
+    } else {
+        (after_first, None)
+    };
 
-    if org.is_empty() || after_org.is_empty() {
+    if org.is_empty() || after_org.is_empty() || after_org.starts_with(':') {
         return Err(format!("Malformed dependency: {coord}"));
     }
 
@@ -151,18 +153,22 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
     // - `name` (empty version, no config)
     // - `name::ver[:config]` (when scala_full_cross.is_some(), `::` indicates platform suffix)
     // - `name:ver[:config]`
-    let (raw_name, after_name, with_platform_suffix) = if scala_full_cross.is_some() {
-        if let Some((n, rest)) = after_org.split_once("::") {
-            (n, Some(rest), true)
-        } else if let Some((n, rest)) = after_org.split_once(':') {
-            (n, Some(rest), false)
-        } else {
-            (after_org, None, false)
+    let (raw_name, after_name, with_platform_suffix) = match after_org.split_once(':') {
+        Some((n, rest)) => {
+            if scala_full_cross.is_some()
+                && let Some(after_double) = rest.strip_prefix(':')
+            {
+                if after_double.starts_with(':') {
+                    return Err(format!("Malformed dependency: {coord}"));
+                }
+                (n, Some(after_double), true)
+            } else if rest.starts_with(':') {
+                return Err(format!("Malformed dependency: {coord}"));
+            } else {
+                (n, Some(rest), false)
+            }
         }
-    } else if let Some((n, rest)) = after_org.split_once(':') {
-        (n, Some(rest), false)
-    } else {
-        (after_org, None, false)
+        None => (after_org, None, false),
     };
 
     if raw_name.is_empty() {
@@ -173,7 +179,7 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
         None => ("", None),
         Some(rest) => match rest.split_once(':') {
             Some((v, c)) => {
-                if c.contains(':') {
+                if v.is_empty() || c.contains(':') {
                     return Err(format!("Malformed dependency: {coord}"));
                 }
                 (v.trim(), Some(c))
@@ -193,21 +199,20 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
 }
 
 fn parse_excluded_module(raw: &str) -> Result<JavaOrScalaModule, String> {
-    if let Some((org, name)) = raw.split_once("%%%") {
-        let mod_str = format!("{org}:::{name}");
-        parse_java_or_scala_module(&mod_str)
-            .map_err(|_| format!("Unrecognized excluded module: {raw}"))
-    } else if let Some((org, name)) = raw.split_once("%%") {
-        let mod_str = format!("{org}::{name}");
-        parse_java_or_scala_module(&mod_str)
-            .map_err(|_| format!("Unrecognized excluded module: {raw}"))
-    } else if let Some((org, name)) = raw.split_once('%') {
-        let mod_str = format!("{org}:{name}");
-        parse_java_or_scala_module(&mod_str)
-            .map_err(|_| format!("Unrecognized excluded module: {raw}"))
+    let Some((org, after_first)) = raw.split_once('%') else {
+        return Err(format!("Unrecognized excluded module: {raw}"));
+    };
+    let mod_str = if let Some(name) = after_first.strip_prefix("%%") {
+        format!("{org}:::{name}")
+    } else if let Some(name) = after_first.strip_prefix('%') {
+        format!("{org}::{name}")
     } else {
-        Err(format!("Unrecognized excluded module: {raw}"))
+        format!("{org}:{after_first}")
+    };
+    if mod_str.contains('%') {
+        return Err(format!("Unrecognized excluded module: {raw}"));
     }
+    parse_java_or_scala_module(&mod_str).map_err(|_| format!("Unrecognized excluded module: {raw}"))
 }
 
 fn parse_bom_or_override_triple(

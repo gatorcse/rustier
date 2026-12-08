@@ -5,6 +5,9 @@ use crate::error::PomError;
 use crate::maven::entities::preprocess_xml;
 use crate::versions::DateTime;
 
+/// Maximum allowed XML element nesting depth to prevent stack/heap abuse on malformed inputs.
+const MAX_XML_DEPTH: usize = 256;
+
 /// Minimal XML DOM node for Maven POM and `maven-metadata.xml` parsing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum XmlNode {
@@ -14,6 +17,20 @@ pub enum XmlNode {
         children: Vec<XmlNode>,
     },
     Text(String),
+}
+
+impl Drop for XmlNode {
+    fn drop(&mut self) {
+        let mut stack = Vec::new();
+        if let Self::Element { children, .. } = self {
+            stack.append(children);
+        }
+        while let Some(mut node) = stack.pop() {
+            if let Self::Element { children, .. } = &mut node {
+                stack.append(children);
+            }
+        }
+    }
 }
 
 impl XmlNode {
@@ -55,19 +72,18 @@ impl XmlNode {
     #[must_use]
     pub fn text_content(&self) -> String {
         let mut out = String::new();
-        self.collect_text(&mut out);
-        out
-    }
-
-    fn collect_text(&self, out: &mut String) {
-        match self {
-            Self::Text(t) => out.push_str(t),
-            Self::Element { children, .. } => {
-                for c in children {
-                    c.collect_text(out);
+        let mut stack = vec![self];
+        while let Some(node) = stack.pop() {
+            match node {
+                Self::Text(t) => out.push_str(t),
+                Self::Element { children, .. } => {
+                    for child in children.iter().rev() {
+                        stack.push(child);
+                    }
                 }
             }
         }
+        out
     }
 
     /// Returns the first direct child element with `label`.
@@ -139,6 +155,11 @@ pub fn parse_xml(input: &str) -> Result<XmlNode, PomError> {
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
+                if stack.len() >= MAX_XML_DEPTH {
+                    return Err(PomError::Xml(format!(
+                        "XML nesting depth exceeds maximum of {MAX_XML_DEPTH}"
+                    )));
+                }
                 let label = local_name(e.name().as_ref())?;
                 let attributes = read_attributes(&e)?;
                 stack.push(XmlNode::Element {
@@ -148,6 +169,11 @@ pub fn parse_xml(input: &str) -> Result<XmlNode, PomError> {
                 });
             }
             Ok(Event::Empty(e)) => {
+                if stack.len() >= MAX_XML_DEPTH {
+                    return Err(PomError::Xml(format!(
+                        "XML nesting depth exceeds maximum of {MAX_XML_DEPTH}"
+                    )));
+                }
                 let label = local_name(e.name().as_ref())?;
                 let attributes = read_attributes(&e)?;
                 let elem = XmlNode::Element {

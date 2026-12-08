@@ -599,6 +599,15 @@ impl Dependency {
         }
     }
 
+    /// Creates a validated [`Dependency`], rejecting `'/'` and `'\\'` in organization,
+    /// module name, or version constraint.
+    pub fn try_new(module: Module, version_constraint: VersionConstraint) -> Result<Self, String> {
+        crate::validation::validate_coordinate(module.organization.as_str(), "organization")?;
+        crate::validation::validate_coordinate(module.name.as_str(), "module name")?;
+        crate::validation::validate_coordinate(version_constraint.as_str(), "version")?;
+        Ok(Self::new(module, version_constraint))
+    }
+
     #[must_use]
     pub fn with_configuration(mut self, configuration: Configuration) -> Self {
         self.configuration = configuration;

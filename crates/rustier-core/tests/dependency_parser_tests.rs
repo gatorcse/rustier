@@ -396,6 +396,17 @@ fn illegal_inputs_and_slash_validation() {
     )
     .unwrap_err();
     assert!(bad_ver.contains("1.7.4/SNAPSHOT"));
+
+    assert!(parse_dependency_params("org:name::1.0", "2.13.15", Configuration::empty()).is_err());
+    assert!(parse_dependency_params("org::name:::1.0", "2.13.15", Configuration::empty()).is_err());
+    assert!(
+        parse_dependency_params(
+            "a:b:1.0,exclude=org%name%%extra",
+            "2.13.15",
+            Configuration::empty()
+        )
+        .is_err()
+    );
 }
 
 #[test]

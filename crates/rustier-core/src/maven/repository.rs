@@ -16,7 +16,17 @@ use crate::maven::pom::{
 };
 use crate::maven::xml::parse_xml;
 use crate::repository::{ArtifactFetch, ArtifactSource, ArtifactSourceRef, BoxFuture, Repository};
+use crate::validation::validate_coordinate;
 use crate::versions::Versions;
+
+fn validate_module_version(module: &Module, version: Option<&Version>) -> Result<(), String> {
+    validate_coordinate(module.organization.as_str(), "organization")?;
+    validate_coordinate(module.name.as_str(), "module name")?;
+    if let Some(v) = version {
+        validate_coordinate(v.as_str(), "version")?;
+    }
+    Ok(())
+}
 
 /// Canonical Maven Central repository URL.
 pub const MAVEN_CENTRAL_URL: &str = "https://repo1.maven.org/maven2";
@@ -263,6 +273,12 @@ impl ArtifactSource for MavenRepository {
         if project.relocated {
             return Vec::new();
         }
+        let actual_version = project.actual_version_or_version();
+        if validate_module_version(&dependency.module, Some(actual_version)).is_err()
+            || validate_module_version(&project.module, None).is_err()
+        {
+            return Vec::new();
+        }
 
         let is_test = dependency.configuration == Configuration::test();
         let mut packaging_tpe_map: HashMap<(Classifier, Extension), Type> = HashMap::new();
@@ -272,7 +288,6 @@ impl ArtifactSource for MavenRepository {
             packaging_tpe_map.insert((tpe, ext), packaging.clone());
         }
 
-        let actual_version = project.actual_version_or_version();
         let changing = self.changing.unwrap_or_else(|| is_snapshot(actual_version));
         let base_dir_path = self.module_version_path(&dependency.module, actual_version);
 
@@ -456,6 +471,7 @@ impl Repository for MavenRepository {
         fetch: &'a dyn ArtifactFetch,
     ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), String>> {
         Box::pin(async move {
+            validate_module_version(module, Some(version))?;
             let direct = self.fetch_pom_project(module, version, None, fetch).await;
             let project_res = match direct {
                 Ok(proj) => Ok(proj),
@@ -503,6 +519,7 @@ impl Repository for MavenRepository {
         fetch: &'a dyn ArtifactFetch,
     ) -> BoxFuture<'a, Result<(Versions, String), String>> {
         Box::pin(async move {
+            validate_module_version(module, None)?;
             match self.versions_via_metadata(module, fetch).await {
                 Ok(res) => Ok(res),
                 Err(err) if self.try_list_versions() => {
