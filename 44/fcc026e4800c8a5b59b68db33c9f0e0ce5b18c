@@ -1,0 +1,64 @@
+Cargo.lock
+  h_1f1269b1d0739b 5-573,578-1121,1124-1125,1127,1129,1133-1134,1136,1138-1140,1144-1145,1147-1178,1181-1182,1186-1189,1191-1192,1196-1199,1201-1205,1209-1212,1214-1220,1224-1239,1242-1243,1245-1381,1383,1386-1395,1400-1401,1403,1405-1409,1413-1414,1416-1550,1555,1559-1560,1562-1628
+Cargo.toml
+  h_1f1269b1d0739b 21-32
+crates/rustier-cache/Cargo.toml
+  h_1f1269b1d0739b 10-24
+crates/rustier-cache/src/checksum.rs
+  h_1f1269b1d0739b 1-361
+crates/rustier-cache/src/clock.rs
+  h_1f1269b1d0739b 1-142
+crates/rustier-cache/src/credentials.rs
+  h_1f1269b1d0739b 1-644
+crates/rustier-cache/src/error.rs
+  h_1f1269b1d0739b 1-187
+crates/rustier-cache/src/file_cache.rs
+  h_1f1269b1d0739b 1-2142
+crates/rustier-cache/src/http.rs
+  h_1f1269b1d0739b 1-876
+crates/rustier-cache/src/lib.rs
+  h_1f1269b1d0739b 1,3-13,15-37
+crates/rustier-cache/src/locks.rs
+  h_1f1269b1d0739b 1-510
+crates/rustier-cache/src/logger.rs
+  h_1f1269b1d0739b 1-56
+crates/rustier-cache/src/paths.rs
+  h_1f1269b1d0739b 1-453
+crates/rustier-cache/src/policy.rs
+  h_1f1269b1d0739b 1-175
+crates/rustier-cache/src/throttle.rs
+  h_1f1269b1d0739b 1-201
+crates/rustier-cache/tests/cache_path_tests.rs
+  h_1f1269b1d0739b 1-159
+crates/rustier-cache/tests/common/mod.rs
+  h_1f1269b1d0739b 1-349
+crates/rustier-cache/tests/file_cache_checksum_tests.rs
+  h_1f1269b1d0739b 1-208
+crates/rustier-cache/tests/file_cache_http_tests.rs
+  h_1f1269b1d0739b 1-481
+crates/rustier-cache/tests/file_cache_lock_and_integration_tests.rs
+  h_1f1269b1d0739b 1-430
+crates/rustier-cache/tests/file_cache_policy_tests.rs
+  h_1f1269b1d0739b 1-445
+crates/rustier-cache/tests/file_cache_resume_and_gzip_tests.rs
+  h_1f1269b1d0739b 1-133
+crates/rustier-cache/tests/file_cache_ttl_tests.rs
+  h_1f1269b1d0739b 1-214
+crates/rustier-cache/tests/parsers_and_credentials_tests.rs
+  h_1f1269b1d0739b 1-337
+crates/rustier-core/src/maven/mod.rs
+  h_1f1269b1d0739b 18
+crates/rustier-core/src/maven/repository.rs
+  h_1f1269b1d0739b 538-539
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "44fcc026e4800c8a5b59b68db33c9f0e0ce5b18c",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
