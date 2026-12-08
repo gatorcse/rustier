@@ -29,4 +29,6 @@ sha2 = "0.10"
 flate2 = "1"
 base64 = "0.22"
 tempfile = "3"
-libc = "0.2"
+rustix = { version = "1", features = ["fs"] }
+hex = "0.4"
+html-escape = "0.2"

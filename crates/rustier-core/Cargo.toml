@@ -9,3 +9,4 @@ description = "Pure, sans-IO Maven dependency model, lenient POM/metadata parser
 rustier-versions.workspace = true
 quick-xml.workspace = true
 thiserror.workspace = true
+html-escape.workspace = true

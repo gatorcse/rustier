@@ -128,39 +128,14 @@ fn find_hex_checksum(candidates: impl Iterator<Item = String>) -> Option<Vec<u8>
 
 /// Decodes an even-length lowercase/uppercase hex string into raw digest bytes.
 #[must_use]
-pub fn decode_hex(hex: &str) -> Option<Vec<u8>> {
-    if !hex.len().is_multiple_of(2) {
-        return None;
-    }
-    let bytes = hex.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len() / 2);
-    for &[b0, b1] in bytes.as_chunks::<2>().0 {
-        let hi = hex_nibble(b0)?;
-        let lo = hex_nibble(b1)?;
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
-}
-
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
+pub fn decode_hex(hex_str: &str) -> Option<Vec<u8>> {
+    hex::decode(hex_str).ok()
 }
 
 /// Formats raw digest bytes as lowercase hexadecimal.
 #[must_use]
 pub fn digest_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
+    hex::encode(bytes)
 }
 
 /// Parses textual checksum file content (plain hex, `<hex>  <file>`, `SHA1(file)= <hex>`, etc.).

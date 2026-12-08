@@ -5,12 +5,14 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-#[cfg(unix)]
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
+#[cfg(unix)]
+use rustix::fs::{FlockOperation, fcntl_lock};
+#[cfg(unix)]
+use rustix::io::Errno;
 use tokio::sync::Notify;
 
 use crate::error::ArtifactError;
@@ -55,58 +57,27 @@ fn same_file(file: &File, path: &Path) -> bool {
 
 #[cfg(unix)]
 fn fcntl_lock_blocking(file: &File) -> io::Result<()> {
-    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
-    fl.l_type = libc::F_WRLCK as libc::c_short;
-    fl.l_whence = libc::SEEK_SET as libc::c_short;
-    fl.l_start = 0;
-    fl.l_len = 0;
     loop {
-        // SAFETY: `file` owns a valid open fd and `fl` is initialized for `F_SETLKW`.
-        let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLKW, &fl) };
-        if rc == 0 {
-            return Ok(());
-        }
-        let err = io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::EINTR) {
-            return Err(err);
+        match fcntl_lock(file, FlockOperation::LockExclusive) {
+            Ok(()) => return Ok(()),
+            Err(Errno::INTR) => continue,
+            Err(err) => return Err(io::Error::from(err)),
         }
     }
 }
 
 #[cfg(unix)]
 fn fcntl_try_lock(file: &File) -> io::Result<bool> {
-    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
-    fl.l_type = libc::F_WRLCK as libc::c_short;
-    fl.l_whence = libc::SEEK_SET as libc::c_short;
-    fl.l_start = 0;
-    fl.l_len = 0;
-    // SAFETY: `file` owns a valid open fd and `fl` is initialized for `F_SETLK`.
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &fl) };
-    if rc == 0 {
-        return Ok(true);
-    }
-    let err = io::Error::last_os_error();
-    if matches!(err.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)) {
-        Ok(false)
-    } else {
-        Err(err)
+    match fcntl_lock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(true),
+        Err(Errno::ACCESS | Errno::AGAIN) => Ok(false),
+        Err(err) => Err(io::Error::from(err)),
     }
 }
 
 #[cfg(unix)]
 fn fcntl_unlock(file: &File) -> io::Result<()> {
-    let mut fl: libc::flock = unsafe { std::mem::zeroed() };
-    fl.l_type = libc::F_UNLCK as libc::c_short;
-    fl.l_whence = libc::SEEK_SET as libc::c_short;
-    fl.l_start = 0;
-    fl.l_len = 0;
-    // SAFETY: `file` owns a valid open fd and `fl` is initialized for `F_SETLK` / `F_UNLCK`.
-    let rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &fl) };
-    if rc == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
+    fcntl_lock(file, FlockOperation::Unlock).map_err(io::Error::from)
 }
 
 fn lock_file_blocking(file: &File) -> io::Result<()> {
