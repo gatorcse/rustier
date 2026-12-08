@@ -1,0 +1,11 @@
+[package]
+name = "rustier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "High-level async Maven dependency resolution and artifact fetching APIs ported from Coursier"
+
+[dependencies]
+rustier-versions.workspace = true
+rustier-core.workspace = true
+rustier-cache.workspace = true

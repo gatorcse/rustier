@@ -1,0 +1,9 @@
+[package]
+name = "rustier-cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Async Coursier v1-compatible disk cache and HTTP/file fetcher ported from coursier-cache"
+
+[dependencies]
+rustier-core.workspace = true

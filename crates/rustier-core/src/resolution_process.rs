@@ -1,0 +1,394 @@
+use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::sync::Arc;
+
+use rustier_versions::{Latest, Version, VersionConstraint};
+
+use crate::definitions::{Module, Project};
+use crate::repository::{ArtifactFetch, ArtifactSourceRef, BoxFuture, Repository, block_on_ready};
+use crate::resolution::{ModuleVersionConstraint, Resolution};
+
+/// Default iteration cap for [`ResolutionProcess::run_async`] and [`ResolutionProcess::run_sync`].
+pub const DEFAULT_MAX_ITERATIONS: usize = 100;
+
+/// Metadata fetch result batch keyed by `(Module, VersionConstraint)`.
+pub type FetchResult = Vec<(
+    ModuleVersionConstraint,
+    Result<(ArtifactSourceRef, Project), Vec<String>>,
+)>;
+
+/// Step-by-step sans-IO resolution state machine.
+#[derive(Clone, Debug)]
+pub enum ResolutionProcess {
+    /// Resolution reached a fixpoint (either clean or with recorded errors/conflicts).
+    Done(Resolution),
+    /// Metadata for `missing` modules must be fetched before continuing.
+    Missing {
+        missing: Vec<ModuleVersionConstraint>,
+        current: Resolution,
+        pending: Vec<(ModuleVersionConstraint, (ArtifactSourceRef, Project))>,
+    },
+    /// Intermediate pure state ready to advance without I/O.
+    Continue(Resolution),
+}
+
+impl ResolutionProcess {
+    /// Starts a [`ResolutionProcess`] from `resolution`, fast-forwarding any work
+    /// that does not require fetching missing metadata.
+    #[must_use]
+    pub fn new(resolution: Resolution) -> Self {
+        let resolution0 = resolution.next_if_no_missing();
+        let mut missing: Vec<ModuleVersionConstraint> =
+            resolution0.missing_from_cache().into_iter().collect();
+        if missing.is_empty() {
+            Self::Done(resolution0)
+        } else {
+            missing.sort_by(|(m1, v1), (m2, v2)| {
+                m1.cmp(m2).then_with(|| v1.as_str().cmp(v2.as_str()))
+            });
+            Self::Missing {
+                missing,
+                current: resolution0,
+                pending: Vec::new(),
+            }
+        }
+    }
+
+    /// Returns the current [`Resolution`] snapshot.
+    #[must_use]
+    pub fn current(&self) -> &Resolution {
+        match self {
+            Self::Done(r) | Self::Continue(r) | Self::Missing { current: r, .. } => r,
+        }
+    }
+
+    /// Feeds fetched metadata `results` into a [`ResolutionProcess::Missing`] state,
+    /// returning either the next [`ResolutionProcess::Missing`] (for missing parent POMs
+    /// or imported BOMs) or [`ResolutionProcess::Continue`].
+    #[must_use]
+    pub fn next_with_results(self, results: FetchResult) -> Self {
+        let (current, pending) = match self {
+            Self::Missing {
+                current, pending, ..
+            } => (current, pending),
+            other => return other,
+        };
+
+        let mut errors: Vec<(ModuleVersionConstraint, Vec<String>)> = Vec::new();
+        let mut successes: Vec<(ModuleVersionConstraint, (ArtifactSourceRef, Project))> = pending;
+
+        for (mod_ver, outcome) in results {
+            match outcome {
+                Ok(found) => successes.push((mod_ver, found)),
+                Err(errs) => errors.push((mod_ver, errs)),
+            }
+        }
+
+        let mut current0 = current;
+        current0.add_to_error_cache_mut(errors);
+        add_ready_loop(current0, successes)
+    }
+
+    /// Advances [`ResolutionProcess::Continue`] states until reaching [`Done`](Self::Done)
+    /// or [`Missing`](Self::Missing).
+    #[must_use]
+    pub fn advance(self) -> Self {
+        let mut state = self;
+        while let Self::Continue(res) = state {
+            state = Self::new(res);
+        }
+        state
+    }
+
+    /// Drives the resolution process to completion using an asynchronous metadata batch fetcher.
+    pub async fn run_async<F, Fut>(self, mut fetch: F, max_iterations: usize) -> Resolution
+    where
+        F: FnMut(Vec<ModuleVersionConstraint>) -> Fut,
+        Fut: Future<Output = FetchResult>,
+    {
+        let mut state = self;
+        let mut remaining = max_iterations;
+        loop {
+            if remaining == 0 {
+                return state.current().clone();
+            }
+            remaining -= 1;
+
+            match state {
+                Self::Done(res) => return res,
+                Self::Continue(res) => state = Self::new(res).advance(),
+                Self::Missing { ref missing, .. } => {
+                    let results = fetch_all_async(missing, &mut fetch).await;
+                    state = state.next_with_results(results).advance();
+                }
+            }
+        }
+    }
+
+    /// Drives the resolution process synchronously (useful for sans-IO or in-memory tests).
+    pub fn run_sync<F>(self, mut fetch: F, max_iterations: usize) -> Resolution
+    where
+        F: FnMut(Vec<ModuleVersionConstraint>) -> FetchResult,
+    {
+        block_on_ready(self.run_async(|batch| std::future::ready(fetch(batch)), max_iterations))
+    }
+
+    /// Resolves `module` / `constraint` against `repositories` left-to-right (with
+    /// cross-repository max selection when `constraint` uses [`Latest::Integration`]).
+    pub fn fetch_one<'a>(
+        repositories: &'a [Arc<dyn Repository>],
+        module: &'a Module,
+        constraint: &'a VersionConstraint,
+        fetch: &'a dyn ArtifactFetch,
+    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), Vec<String>>> {
+        Box::pin(async move {
+            if constraint.latest() == Some(Latest::Integration) {
+                return fetch_one_latest_integration(repositories, module, constraint, fetch).await;
+            }
+
+            let mut errors = Vec::with_capacity(repositories.len());
+            for repo in repositories {
+                match repo
+                    .find_from_version_constraint(module, constraint, fetch)
+                    .await
+                {
+                    Ok(found) => return Ok(found),
+                    Err(err) => errors.push(err),
+                }
+            }
+            Err(errors)
+        })
+    }
+
+    /// Convenience repository batch fetcher backed by `repositories` and `artifact_fetch`.
+    pub async fn fetch_from_repositories(
+        repositories: &[Arc<dyn Repository>],
+        artifact_fetch: &dyn ArtifactFetch,
+        mod_vers: Vec<ModuleVersionConstraint>,
+    ) -> FetchResult {
+        let mut results = Vec::with_capacity(mod_vers.len());
+        for (module, constraint) in mod_vers {
+            let outcome = Self::fetch_one(repositories, &module, &constraint, artifact_fetch).await;
+            results.push(((module, constraint), outcome));
+        }
+        results
+    }
+}
+
+async fn fetch_one_latest_integration(
+    repositories: &[Arc<dyn Repository>],
+    module: &Module,
+    constraint: &VersionConstraint,
+    fetch: &dyn ArtifactFetch,
+) -> Result<(ArtifactSourceRef, Project), Vec<String>> {
+    let mut lookups = Vec::with_capacity(repositories.len());
+    for repo in repositories {
+        lookups.push(repo.fetch_versions(module, fetch).await);
+    }
+
+    let mut found: Vec<(Version, usize)> = Vec::new();
+    for (idx, res) in lookups.iter().enumerate() {
+        if let Ok((versions, _)) = res
+            && let Some(ver) = versions.latest_for(Latest::Integration)
+        {
+            found.push((ver, idx));
+        }
+    }
+
+    if found.is_empty() {
+        let errs = lookups
+            .into_iter()
+            .map(|r| match r {
+                Err(e) => e,
+                Ok((_, listing_url)) => {
+                    format!(
+                        "No latest {} version found in {listing_url}",
+                        Latest::Integration.as_str()
+                    )
+                }
+            })
+            .collect();
+        return Err(errs);
+    }
+
+    let (selected_ver, selected_repo_idx) = found
+        .into_iter()
+        .max_by(|(v1, _), (v2, _)| v1.cmp(v2))
+        .expect("found is non-empty");
+
+    if !constraint.interval().contains(&selected_ver) {
+        let errs = lookups
+            .into_iter()
+            .map(|r| match r {
+                Err(e) => e,
+                Ok((versions, listing_url)) => match versions.latest_for(Latest::Integration) {
+                    None => format!(
+                        "No latest {} version found in {listing_url}",
+                        Latest::Integration.as_str()
+                    ),
+                    Some(v0) => {
+                        if v0.as_str() == selected_ver.as_str() {
+                            format!(
+                                "Latest {} {} from {listing_url} not in {}",
+                                Latest::Integration.as_str(),
+                                v0.as_str(),
+                                constraint.interval().repr()
+                            )
+                        } else {
+                            format!(
+                                "Latest {} {} from {listing_url} not retained",
+                                Latest::Integration.as_str(),
+                                v0.as_str()
+                            )
+                        }
+                    }
+                },
+            })
+            .collect();
+        return Err(errs);
+    }
+
+    repositories[selected_repo_idx]
+        .find(module, &selected_ver, fetch)
+        .await
+        .map_err(|err| {
+            (0..repositories.len())
+                .map(|i| {
+                    if i == selected_repo_idx {
+                        err.clone()
+                    } else {
+                        String::new()
+                    }
+                })
+                .collect()
+        })
+}
+
+fn add_ready_loop(
+    mut res: Resolution,
+    successes: Vec<(ModuleVersionConstraint, (ArtifactSourceRef, Project))>,
+) -> ResolutionProcess {
+    loop {
+        let remaining_successes: Vec<_> = successes
+            .iter()
+            .filter(|(mod_ver, _)| !res.project_cache.contains_key(mod_ver))
+            .cloned()
+            .collect();
+
+        if remaining_successes.is_empty() {
+            return ResolutionProcess::Continue(res);
+        }
+
+        let dep_mgmt_missing0: Vec<_> = remaining_successes
+            .iter()
+            .map(|elem| {
+                let missing = res.dependency_management_missing(&elem.1.1);
+                (elem, missing)
+            })
+            .collect();
+
+        let ready: Vec<_> = dep_mgmt_missing0
+            .iter()
+            .filter(|(_, missing)| missing.is_empty())
+            .map(|(elem, _)| (*elem).clone())
+            .collect();
+
+        if !ready.is_empty() {
+            res.add_to_project_cache_mut(ready);
+            continue;
+        }
+
+        let remaining_mod_vers: HashSet<ModuleVersionConstraint> =
+            remaining_successes.iter().map(|(k, _)| k.clone()).collect();
+        let mut dep_mgmt_missing: HashSet<ModuleVersionConstraint> = HashSet::new();
+        for (_, missing) in dep_mgmt_missing0 {
+            for k in missing {
+                if !remaining_mod_vers.contains(&k) {
+                    dep_mgmt_missing.insert(k);
+                }
+            }
+        }
+
+        if dep_mgmt_missing.is_empty() {
+            // Remaining projects only wait for each other (parent or BOM cycle): break the cycle
+            // by adding the first one; Resolution::errors later reports parent cycles.
+            let first = remaining_successes.into_iter().next().expect("non-empty");
+            res.add_to_project_cache_mut([first]);
+            continue;
+        }
+
+        let mut missing_vec: Vec<ModuleVersionConstraint> = dep_mgmt_missing.into_iter().collect();
+        missing_vec
+            .sort_by(|(m1, v1), (m2, v2)| m1.cmp(m2).then_with(|| v1.as_str().cmp(v2.as_str())));
+        return ResolutionProcess::Missing {
+            missing: missing_vec,
+            current: res,
+            pending: remaining_successes,
+        };
+    }
+}
+
+/// Splits `mod_vers` into batches with at most one entry per [`Module`] per batch
+/// (mirroring `ResolutionProcess.fetchAll` / `uniqueModules`).
+fn unique_module_batches(
+    mod_vers: &[ModuleVersionConstraint],
+) -> Vec<Vec<ModuleVersionConstraint>> {
+    let mut batches = Vec::new();
+    let mut current_pool: Vec<ModuleVersionConstraint> = mod_vers.to_vec();
+
+    while !current_pool.is_empty() {
+        let mut by_module: HashMap<Module, Vec<ModuleVersionConstraint>> = HashMap::new();
+        let mut module_order: Vec<Module> = Vec::new();
+        for item in current_pool {
+            by_module
+                .entry(item.0.clone())
+                .or_insert_with(|| {
+                    module_order.push(item.0.clone());
+                    Vec::new()
+                })
+                .push(item);
+        }
+
+        let mut batch = Vec::with_capacity(module_order.len());
+        let mut rest = Vec::new();
+        for module in module_order {
+            let group = by_module.remove(&module).expect("present");
+            if group.len() == 1 {
+                batch.push(group.into_iter().next().expect("len 1"));
+            } else {
+                let best = group
+                    .iter()
+                    .max_by(|a, b| {
+                        a.1.compare(&b.1)
+                            .then_with(|| a.1.as_str().cmp(b.1.as_str()))
+                    })
+                    .expect("non-empty")
+                    .clone();
+                for item in group {
+                    if item != best {
+                        rest.push(item);
+                    }
+                }
+                batch.push(best);
+            }
+        }
+        batches.push(batch);
+        current_pool = rest;
+    }
+
+    batches
+}
+
+async fn fetch_all_async<F, Fut>(mod_vers: &[ModuleVersionConstraint], fetch: &mut F) -> FetchResult
+where
+    F: FnMut(Vec<ModuleVersionConstraint>) -> Fut,
+    Fut: Future<Output = FetchResult>,
+{
+    let batches = unique_module_batches(mod_vers);
+    let mut all = Vec::with_capacity(mod_vers.len());
+    for batch in batches {
+        let res = fetch(batch).await;
+        all.extend(res);
+    }
+    all
+}

@@ -1,0 +1,6 @@
+[package]
+name = "rustier-versions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Version parsing, ordering, intervals, constraints, and reconciliation ported from coursier/versions"

@@ -1,0 +1,11 @@
+[package]
+name = "rustier-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure, sans-IO Maven dependency model, lenient POM/metadata parsers, and resolution engine ported from coursier-core"
+
+[dependencies]
+rustier-versions.workspace = true
+quick-xml.workspace = true
+thiserror.workspace = true
