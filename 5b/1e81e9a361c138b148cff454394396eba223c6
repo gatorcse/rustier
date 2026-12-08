@@ -1,0 +1,150 @@
+.gitignore
+  h_1f1269b1d0739b 1-5
+Cargo.lock
+  h_1f1269b1d0739b 1-102
+Cargo.toml
+  h_1f1269b1d0739b 1-20
+PLAN.md
+  h_1f1269b1d0739b 1-117
+crates/rustier-cache/Cargo.toml
+  h_1f1269b1d0739b 1-9
+crates/rustier-cache/src/lib.rs
+  h_1f1269b1d0739b 1-14
+crates/rustier-core/Cargo.toml
+  h_1f1269b1d0739b 1-11
+crates/rustier-core/src/activation.rs
+  h_1f1269b1d0739b 1-209
+crates/rustier-core/src/definitions.rs
+  h_1f1269b1d0739b 1-683
+crates/rustier-core/src/dependency.rs
+  h_1f1269b1d0739b 1-808
+crates/rustier-core/src/dependency_set.rs
+  h_1f1269b1d0739b 1-238
+crates/rustier-core/src/error.rs
+  h_1f1269b1d0739b 1-74
+crates/rustier-core/src/exclusions.rs
+  h_1f1269b1d0739b 1-439
+crates/rustier-core/src/graph.rs
+  h_1f1269b1d0739b 1-406
+crates/rustier-core/src/lib.rs
+  h_1f1269b1d0739b 1-50
+crates/rustier-core/src/maven/attributes.rs
+  h_1f1269b1d0739b 1-46
+crates/rustier-core/src/maven/entities.rs
+  h_1f1269b1d0739b 1-158
+crates/rustier-core/src/maven/mod.rs
+  h_1f1269b1d0739b 1-19
+crates/rustier-core/src/maven/pom.rs
+  h_1f1269b1d0739b 1-739
+crates/rustier-core/src/maven/repository.rs
+  h_1f1269b1d0739b 1-606
+crates/rustier-core/src/maven/xml.rs
+  h_1f1269b1d0739b 1-218
+crates/rustier-core/src/orders.rs
+  h_1f1269b1d0739b 1-103
+crates/rustier-core/src/parse/dependency.rs
+  h_1f1269b1d0739b 1-412
+crates/rustier-core/src/parse/mod.rs
+  h_1f1269b1d0739b 1-9
+crates/rustier-core/src/parse/scala.rs
+  h_1f1269b1d0739b 1-331
+crates/rustier-core/src/property.rs
+  h_1f1269b1d0739b 1-339
+crates/rustier-core/src/repository.rs
+  h_1f1269b1d0739b 1-287
+crates/rustier-core/src/resolution.rs
+  h_1f1269b1d0739b 1-2210
+crates/rustier-core/src/resolution_process.rs
+  h_1f1269b1d0739b 1-394
+crates/rustier-core/src/validation.rs
+  h_1f1269b1d0739b 1-11
+crates/rustier-core/src/versions.rs
+  h_1f1269b1d0739b 1-196
+crates/rustier-core/tests/activation_tests.rs
+  h_1f1269b1d0739b 1-260
+crates/rustier-core/tests/central_tests.rs
+  h_1f1269b1d0739b 1-1432
+crates/rustier-core/tests/dependency_parser_tests.rs
+  h_1f1269b1d0739b 1-463
+crates/rustier-core/tests/exclusions_tests.rs
+  h_1f1269b1d0739b 1-78
+crates/rustier-core/tests/java_or_scala_module_tests.rs
+  h_1f1269b1d0739b 1-32
+crates/rustier-core/tests/maven_versioning_tests.rs
+  h_1f1269b1d0739b 1-55
+crates/rustier-core/tests/minimized_exclusions_tests.rs
+  h_1f1269b1d0739b 1-71
+crates/rustier-core/tests/pom_external_entities_tests.rs
+  h_1f1269b1d0739b 1-116
+crates/rustier-core/tests/pom_parser_tests.rs
+  h_1f1269b1d0739b 1-293
+crates/rustier-core/tests/pom_parsing_tests.rs
+  h_1f1269b1d0739b 1-243
+crates/rustier-core/tests/property_expr_tests.rs
+  h_1f1269b1d0739b 1-119
+crates/rustier-core/tests/resolution_tests.rs
+  h_1f1269b1d0739b 1-1434
+crates/rustier-core/tests/versions_tests.rs
+  h_1f1269b1d0739b 1-71
+crates/rustier-versions/Cargo.toml
+  h_1f1269b1d0739b 1-6
+crates/rustier-versions/src/big_uint.rs
+  h_1f1269b1d0739b 1-148
+crates/rustier-versions/src/compatibility.rs
+  h_1f1269b1d0739b 1-238
+crates/rustier-versions/src/constraint.rs
+  h_1f1269b1d0739b 1-363
+crates/rustier-versions/src/interval.rs
+  h_1f1269b1d0739b 1-202
+crates/rustier-versions/src/latest.rs
+  h_1f1269b1d0739b 1-62
+crates/rustier-versions/src/lib.rs
+  h_1f1269b1d0739b 1-27
+crates/rustier-versions/src/matcher.rs
+  h_1f1269b1d0739b 1-239
+crates/rustier-versions/src/parse.rs
+  h_1f1269b1d0739b 1-189
+crates/rustier-versions/src/previous.rs
+  h_1f1269b1d0739b 1-44
+crates/rustier-versions/src/reconciliation.rs
+  h_1f1269b1d0739b 1-49
+crates/rustier-versions/src/version.rs
+  h_1f1269b1d0739b 1-717
+crates/rustier-versions/tests/latest_tests.rs
+  h_1f1269b1d0739b 1-78
+crates/rustier-versions/tests/module_matcher_tests.rs
+  h_1f1269b1d0739b 1-89
+crates/rustier-versions/tests/previous_tests.rs
+  h_1f1269b1d0739b 1-37
+crates/rustier-versions/tests/version_compatibility_tests.rs
+  h_1f1269b1d0739b 1-453
+crates/rustier-versions/tests/version_constraint_tests.rs
+  h_1f1269b1d0739b 1-356
+crates/rustier-versions/tests/version_interval_tests.rs
+  h_1f1269b1d0739b 1-420
+crates/rustier-versions/tests/version_ordering_laws_tests.rs
+  h_1f1269b1d0739b 1-404
+crates/rustier-versions/tests/version_tests.rs
+  h_1f1269b1d0739b 1-879
+crates/rustier-versions/tests/version_tokenizer_tests.rs
+  h_1f1269b1d0739b 1-260
+crates/rustier/Cargo.toml
+  h_1f1269b1d0739b 1-11
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 1-14
+rustfmt.toml
+  h_1f1269b1d0739b 1
+scripts/fetch-test-fixtures.sh
+  h_1f1269b1d0739b 1-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5b1e81e9a361c138b148cff454394396eba223c6",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
