@@ -535,7 +535,8 @@ impl Repository for MavenRepository {
 }
 
 /// Extracts relative links from an HTML directory index page (`coursier.util.WebPage`).
-fn list_web_page_elements(url: &str, page: &str) -> Vec<String> {
+#[must_use]
+pub fn list_web_page_elements(url: &str, page: &str) -> Vec<String> {
     extract_anchor_hrefs(page)
         .into_iter()
         .filter(|elem| !elem.is_empty())
