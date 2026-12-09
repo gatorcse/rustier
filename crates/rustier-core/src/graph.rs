@@ -1,4 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use rustier_versions::{Version, VersionConstraint, VersionInterval};
 
@@ -40,18 +42,28 @@ impl DependencyTreeNode {
     /// Builds root [`DependencyTreeNode`]s for `resolution`.
     #[must_use]
     pub fn roots(resolution: &Resolution, with_exclusions: bool) -> Vec<Self> {
-        let ctx = TreeContext::new(resolution);
-        Self::roots_with_ctx(resolution, with_exclusions, &ctx)
+        Self::roots_from(resolution, &resolution.root_dependencies, with_exclusions)
     }
 
-    fn roots_with_ctx(
+    /// Builds [`DependencyTreeNode`]s rooted at explicit `roots` for `resolution`.
+    #[must_use]
+    pub fn roots_from(
         resolution: &Resolution,
+        roots: &[Dependency],
+        with_exclusions: bool,
+    ) -> Vec<Self> {
+        let ctx = TreeContext::new(resolution);
+        Self::roots_from_with_ctx(resolution, roots, with_exclusions, &ctx)
+    }
+
+    fn roots_from_with_ctx(
+        resolution: &Resolution,
+        roots: &[Dependency],
         with_exclusions: bool,
         ctx: &TreeContext,
     ) -> Vec<Self> {
         let _ = with_exclusions;
-        resolution
-            .root_dependencies
+        roots
             .iter()
             .map(|dep| Self::make(dep, false, false, resolution, ctx))
             .collect()
@@ -237,16 +249,244 @@ fn follow_relocations(
     }
 }
 
-/// Dependee edge stored inside [`ReverseModuleTree`].
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct DependeeEdge {
-    dependee_module: Module,
-    wanted_version: VersionConstraint,
-    excluded: bool,
-    endorsed: bool,
+#[derive(Clone, Debug)]
+struct ReverseGraphData {
+    all_dependees: HashMap<Module, Vec<(Module, VersionConstraint, bool, bool)>>,
+    versions: HashMap<Module, (VersionConstraint, Version)>,
+    root_dependencies: HashMap<Module, Vec<VersionConstraint>>,
 }
 
-/// Inverted dependency tree mapping a module to its dependees.
+/// Inverted dependency tree mapping a module to its dependees (port of `coursier.graph.ReverseModuleTree`).
+#[derive(Clone, Debug)]
+pub struct ReverseModuleTree {
+    pub module: Module,
+    pub reconciled_version_constraint: VersionConstraint,
+    pub retained_version: Version,
+    pub depends_on_module: Module,
+    pub depends_on_version_constraint: VersionConstraint,
+    pub depends_on_retained_version: Version,
+    pub excluded_depends_on: bool,
+    pub endorsed_depends_on: bool,
+    graph: Arc<ReverseGraphData>,
+    is_root_leaf: bool,
+}
+
+impl PartialEq for ReverseModuleTree {
+    fn eq(&self, other: &Self) -> bool {
+        self.module == other.module
+            && self.reconciled_version_constraint == other.reconciled_version_constraint
+            && self.retained_version == other.retained_version
+            && self.depends_on_module == other.depends_on_module
+            && self.depends_on_version_constraint == other.depends_on_version_constraint
+            && self.depends_on_retained_version == other.depends_on_retained_version
+            && self.excluded_depends_on == other.excluded_depends_on
+            && self.endorsed_depends_on == other.endorsed_depends_on
+    }
+}
+
+impl Eq for ReverseModuleTree {}
+
+impl Hash for ReverseModuleTree {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.module.hash(state);
+        self.reconciled_version_constraint.hash(state);
+        self.retained_version.hash(state);
+        self.depends_on_module.hash(state);
+        self.depends_on_version_constraint.hash(state);
+        self.depends_on_retained_version.hash(state);
+        self.excluded_depends_on.hash(state);
+        self.endorsed_depends_on.hash(state);
+    }
+}
+
+impl ReverseModuleTree {
+    /// Builds [`ReverseModuleTree`] roots from `resolution`, defaulting `roots` to `min_dependencies`.
+    #[must_use]
+    pub fn new(
+        resolution: &Resolution,
+        roots: Option<&[Module]>,
+        with_exclusions: bool,
+    ) -> Vec<Self> {
+        let dep_trees = DependencyTreeNode::roots(resolution, with_exclusions);
+        let default_roots: Vec<Module>;
+        let roots0: &[Module] = match roots {
+            Some(r) => r,
+            None => {
+                let mut seen = HashSet::new();
+                let mut list = Vec::new();
+                for dep in resolution.minimized_dependencies_loose(true, false, true) {
+                    if seen.insert(dep.module.clone()) {
+                        list.push(dep.module);
+                    }
+                }
+                list.sort_by(|a, b| {
+                    a.organization
+                        .0
+                        .cmp(&b.organization.0)
+                        .then_with(|| a.name.0.cmp(&b.name.0))
+                        .then_with(|| a.name_with_attributes().cmp(&b.name_with_attributes()))
+                });
+                default_roots = list;
+                &default_roots
+            }
+        };
+
+        let mut root_deps: HashMap<Module, Vec<VersionConstraint>> = HashMap::new();
+        for rd in &resolution.root_dependencies {
+            let entry = root_deps.entry(rd.module.clone()).or_default();
+            if !entry.contains(&rd.version_constraint) {
+                entry.push(rd.version_constraint.clone());
+            }
+        }
+
+        Self::from_dependency_tree(resolution, roots0, &dep_trees, root_deps, with_exclusions)
+    }
+
+    /// Builds [`ReverseModuleTree`] roots from an already-constructed [`DependencyTreeNode`] slice.
+    #[must_use]
+    pub fn from_dependency_tree(
+        resolution: &Resolution,
+        roots: &[Module],
+        dependency_trees: &[DependencyTreeNode],
+        root_dependencies: HashMap<Module, Vec<VersionConstraint>>,
+        with_exclusions: bool,
+    ) -> Vec<Self> {
+        let ctx = TreeContext::new(resolution);
+        let mut already_seen: HashSet<DependencyTreeNode> = HashSet::new();
+        let mut queue: VecDeque<DependencyTreeNode> = VecDeque::new();
+        for node in dependency_trees {
+            if already_seen.insert(node.clone()) {
+                queue.push_back(node.clone());
+            }
+        }
+
+        let mut dependees: HashMap<Module, HashSet<(Module, VersionConstraint, bool, bool)>> =
+            HashMap::new();
+        let mut versions: HashMap<Module, (VersionConstraint, Version)> = HashMap::new();
+
+        while let Some(elem) = queue.pop_front() {
+            versions.insert(
+                elem.dependency.module.clone(),
+                (
+                    elem.reconciled_version_constraint.clone(),
+                    elem.retained_version.clone(),
+                ),
+            );
+            let children = elem.children_with_ctx(resolution, with_exclusions, &ctx);
+            for c in children {
+                dependees
+                    .entry(c.dependency.module.clone())
+                    .or_default()
+                    .insert((
+                        elem.dependency.module.clone(),
+                        c.dependency.version_constraint.clone(),
+                        c.excluded,
+                        c.endorsed,
+                    ));
+                if already_seen.insert(c.clone()) {
+                    queue.push_back(c);
+                }
+            }
+        }
+
+        let all_dependees: HashMap<Module, Vec<(Module, VersionConstraint, bool, bool)>> =
+            dependees
+                .into_iter()
+                .map(|(m, set)| {
+                    let mut list: Vec<_> = set.into_iter().collect();
+                    list.sort_by(|a, b| {
+                        a.0.organization
+                            .0
+                            .cmp(&b.0.organization.0)
+                            .then_with(|| a.0.name.0.cmp(&b.0.name.0))
+                            .then_with(|| {
+                                a.0.name_with_attributes().cmp(&b.0.name_with_attributes())
+                            })
+                            .then_with(|| a.1.as_str().cmp(b.1.as_str()))
+                            .then_with(|| a.2.cmp(&b.2))
+                            .then_with(|| a.3.cmp(&b.3))
+                    });
+                    (m, list)
+                })
+                .collect();
+
+        let graph = Arc::new(ReverseGraphData {
+            all_dependees,
+            versions,
+            root_dependencies,
+        });
+
+        roots
+            .iter()
+            .filter_map(|m| {
+                let (reconciled, retained) = graph.versions.get(m)?;
+                Some(Self {
+                    module: m.clone(),
+                    reconciled_version_constraint: reconciled.clone(),
+                    retained_version: retained.clone(),
+                    depends_on_module: m.clone(),
+                    depends_on_version_constraint: reconciled.clone(),
+                    depends_on_retained_version: retained.clone(),
+                    excluded_depends_on: false,
+                    endorsed_depends_on: false,
+                    graph: Arc::clone(&graph),
+                    is_root_leaf: false,
+                })
+            })
+            .collect()
+    }
+
+    /// Direct dependees of [`Self::module`] in the reverse tree.
+    #[must_use]
+    pub fn dependees(&self) -> Vec<Self> {
+        if self.is_root_leaf {
+            return Vec::new();
+        }
+
+        let mut out = Vec::new();
+        if let Some(root_wants) = self.graph.root_dependencies.get(&self.module)
+            && let Some((_, retained)) = self.graph.versions.get(&self.module)
+        {
+            for want_ver in root_wants {
+                out.push(Self {
+                    module: self.module.clone(),
+                    reconciled_version_constraint: want_ver.clone(),
+                    retained_version: retained.clone(),
+                    depends_on_module: self.module.clone(),
+                    depends_on_version_constraint: want_ver.clone(),
+                    depends_on_retained_version: self.retained_version.clone(),
+                    excluded_depends_on: false,
+                    endorsed_depends_on: false,
+                    graph: Arc::clone(&self.graph),
+                    is_root_leaf: true,
+                });
+            }
+        }
+
+        if let Some(edges) = self.graph.all_dependees.get(&self.module) {
+            for (m, want_ver, excl, endorsed) in edges {
+                if let Some((reconciled, retained)) = self.graph.versions.get(m) {
+                    out.push(Self {
+                        module: m.clone(),
+                        reconciled_version_constraint: reconciled.clone(),
+                        retained_version: retained.clone(),
+                        depends_on_module: self.module.clone(),
+                        depends_on_version_constraint: want_ver.clone(),
+                        depends_on_retained_version: self.retained_version.clone(),
+                        excluded_depends_on: *excl,
+                        endorsed_depends_on: *endorsed,
+                        graph: Arc::clone(&self.graph),
+                        is_root_leaf: false,
+                    });
+                }
+            }
+        }
+
+        out
+    }
+}
+
+/// Backwards-compatible flat view of a reverse tree node.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReverseModuleTreeNode {
     pub module: Module,
@@ -257,6 +497,27 @@ pub struct ReverseModuleTreeNode {
     pub depends_on_retained_version: Version,
     pub excluded_depends_on: bool,
     pub endorsed_depends_on: bool,
+}
+
+/// Conflict coupled with its [`ReverseModuleTree`] dependee node (`coursier.graph.Conflict.Conflicted`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conflicted {
+    pub tree: ReverseModuleTree,
+}
+
+impl Conflicted {
+    /// Extracts the underlying [`Conflict`].
+    #[must_use]
+    pub fn conflict(&self) -> Conflict {
+        Conflict {
+            module: self.tree.depends_on_module.clone(),
+            version: self.tree.depends_on_retained_version.clone(),
+            wanted_version_constraint: self.tree.depends_on_version_constraint.clone(),
+            was_excluded: self.tree.excluded_depends_on,
+            dependee_module: self.tree.module.clone(),
+            dependee_version_constraint: self.tree.reconciled_version_constraint.clone(),
+        }
+    }
 }
 
 /// Version conflict reported between a requested constraint and the selected version.
@@ -271,65 +532,13 @@ pub struct Conflict {
 }
 
 impl Conflict {
-    /// Computes all unresolved version conflicts in `resolution` (port of `coursier.graph.Conflict.apply`).
+    /// Computes all [`Conflicted`] nodes in `resolution` (port of `coursier.graph.Conflict.conflicted`).
     #[must_use]
-    pub fn find(resolution: &Resolution, with_exclusions: bool, sem_ver: bool) -> Vec<Self> {
-        let ctx = TreeContext::new(resolution);
-        let tree_roots = DependencyTreeNode::roots_with_ctx(resolution, with_exclusions, &ctx);
-
-        let mut seen: HashSet<DependencyTreeNode> = HashSet::new();
-        let mut queue: VecDeque<DependencyTreeNode> = VecDeque::new();
-        for r in tree_roots {
-            if seen.insert(r.clone()) {
-                queue.push_back(r);
-            }
-        }
-
-        let mut dependees: HashMap<Module, HashSet<DependeeEdge>> = HashMap::new();
-        let mut versions: HashMap<Module, (VersionConstraint, Version)> = HashMap::new();
-
-        while let Some(elem) = queue.pop_front() {
-            versions.insert(
-                elem.dependency.module.clone(),
-                (
-                    elem.reconciled_version_constraint.clone(),
-                    elem.retained_version.clone(),
-                ),
-            );
-            let children = elem.children_with_ctx(resolution, with_exclusions, &ctx);
-            for child in children {
-                dependees
-                    .entry(child.dependency.module.clone())
-                    .or_default()
-                    .insert(DependeeEdge {
-                        dependee_module: elem.dependency.module.clone(),
-                        wanted_version: child.dependency.version_constraint.clone(),
-                        excluded: child.excluded,
-                        endorsed: child.endorsed,
-                    });
-                if seen.insert(child.clone()) {
-                    queue.push_back(child);
-                }
-            }
-        }
-
-        let mut root_deps_by_mod: HashMap<Module, Vec<VersionConstraint>> = HashMap::new();
-        for rd in &resolution.root_dependencies {
-            let list = root_deps_by_mod.entry(rd.module.clone()).or_default();
-            if !list.contains(&rd.version_constraint) {
-                list.push(rd.version_constraint.clone());
-            }
-        }
-
-        let mut roots_order: Vec<Module> = Vec::new();
-        let mut roots_seen: HashSet<Module> = HashSet::new();
-        for dep in resolution.min_dependencies() {
-            if roots_seen.insert(dep.module.clone()) {
-                roots_order.push(dep.module);
-            }
-        }
-        roots_order.sort();
-
+    pub fn conflicted(
+        resolution: &Resolution,
+        with_exclusions: bool,
+        sem_ver: bool,
+    ) -> Vec<Conflicted> {
         let compatible = |wanted: &VersionConstraint, selected: &Version| -> bool {
             if wanted.as_str() == selected.as_str() {
                 return true;
@@ -347,56 +556,31 @@ impl Conflict {
             }
         };
 
-        let mut conflicts = Vec::new();
-        for m in roots_order {
-            let Some((reconciled, retained)) = versions.get(&m) else {
-                continue;
-            };
-            if let Some(root_wants) = root_deps_by_mod.get(&m) {
-                for want_ver in root_wants {
-                    if !want_ver.as_str().is_empty() && !compatible(want_ver, retained) {
-                        conflicts.push(Self {
-                            module: m.clone(),
-                            version: retained.clone(),
-                            wanted_version_constraint: want_ver.clone(),
-                            was_excluded: false,
-                            dependee_module: m.clone(),
-                            dependee_version_constraint: want_ver.clone(),
-                        });
-                    }
+        let tree = ReverseModuleTree::new(resolution, None, with_exclusions);
+        let mut out = Vec::new();
+        for t in tree {
+            for d in t.dependees() {
+                if !d.depends_on_version_constraint.as_str().is_empty()
+                    && !d.excluded_depends_on
+                    && !compatible(
+                        &d.depends_on_version_constraint,
+                        &d.depends_on_retained_version,
+                    )
+                {
+                    out.push(Conflicted { tree: d });
                 }
             }
-
-            if let Some(edges) = dependees.get(&m) {
-                let mut sorted_edges: Vec<&DependeeEdge> = edges.iter().collect();
-                sorted_edges.sort_by(|a, b| {
-                    a.dependee_module
-                        .cmp(&b.dependee_module)
-                        .then_with(|| a.wanted_version.as_str().cmp(b.wanted_version.as_str()))
-                });
-                for edge in sorted_edges {
-                    let Some((dep_reconciled, _)) = versions.get(&edge.dependee_module) else {
-                        continue;
-                    };
-                    if !edge.wanted_version.as_str().is_empty()
-                        && !edge.excluded
-                        && !compatible(&edge.wanted_version, retained)
-                    {
-                        conflicts.push(Self {
-                            module: m.clone(),
-                            version: retained.clone(),
-                            wanted_version_constraint: edge.wanted_version.clone(),
-                            was_excluded: edge.excluded,
-                            dependee_module: edge.dependee_module.clone(),
-                            dependee_version_constraint: dep_reconciled.clone(),
-                        });
-                    }
-                }
-            }
-            let _ = reconciled;
         }
+        out
+    }
 
-        conflicts
+    /// Computes all unresolved version conflicts in `resolution` (port of `coursier.graph.Conflict.apply`).
+    #[must_use]
+    pub fn find(resolution: &Resolution, with_exclusions: bool, sem_ver: bool) -> Vec<Self> {
+        Self::conflicted(resolution, with_exclusions, sem_ver)
+            .into_iter()
+            .map(|c| c.conflict())
+            .collect()
     }
 
     #[must_use]

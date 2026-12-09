@@ -1,0 +1,236 @@
+use std::collections::HashSet;
+use std::fmt;
+
+use rustier_cache::ArtifactError;
+use rustier_core::{Artifact, Dependency, Module, Resolution};
+use rustier_versions::VersionConstraint;
+use thiserror::Error;
+
+use crate::print::{Colors, Print, RenderModuleVersionFn};
+use crate::rule::{UnsatisfiableRule, UnsatisfiedRule};
+
+/// Errors produced by [`Resolve`](crate::Resolve).
+#[derive(Clone, Error)]
+pub enum ResolutionError {
+    #[error("Maximum number of iterations reached")]
+    MaximumIterationReached { resolution: Box<Resolution> },
+
+    #[error("{}", format_cant_download(.module, .version_constraint, .per_repository_errors))]
+    CantDownloadModule {
+        resolution: Box<Resolution>,
+        module: Box<Module>,
+        version_constraint: Box<VersionConstraint>,
+        per_repository_errors: Vec<String>,
+    },
+
+    #[error("{}", Print::conflicting_dependencies_error_message(.resolution, .render_module_version.as_ref(), &Colors::get(false)))]
+    ConflictingDependencies {
+        resolution: Box<Resolution>,
+        conflicts: HashSet<Dependency>,
+        render_module_version: Option<RenderModuleVersionFn>,
+    },
+
+    #[error("{0}")]
+    UnsatisfiableRule(#[from] Box<UnsatisfiableRule>),
+
+    #[error("{conflict}")]
+    UnsatisfiedRule {
+        resolution: Box<Resolution>,
+        conflict: Box<UnsatisfiedRule>,
+    },
+
+    #[error("Mirror configuration error: {message}")]
+    MirrorError {
+        resolution: Box<Resolution>,
+        message: String,
+    },
+
+    #[error("{}", format_several(.errors))]
+    Several { errors: Vec<ResolutionError> },
+}
+
+impl fmt::Debug for ResolutionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MaximumIterationReached { resolution } => f
+                .debug_struct("MaximumIterationReached")
+                .field("resolution", resolution)
+                .finish(),
+            Self::CantDownloadModule {
+                resolution,
+                module,
+                version_constraint,
+                per_repository_errors,
+            } => f
+                .debug_struct("CantDownloadModule")
+                .field("resolution", resolution)
+                .field("module", module)
+                .field("version_constraint", version_constraint)
+                .field("per_repository_errors", per_repository_errors)
+                .finish(),
+            Self::ConflictingDependencies {
+                resolution,
+                conflicts,
+                render_module_version,
+            } => f
+                .debug_struct("ConflictingDependencies")
+                .field("resolution", resolution)
+                .field("conflicts", conflicts)
+                .field(
+                    "has_render_module_version",
+                    &render_module_version.is_some(),
+                )
+                .finish(),
+            Self::UnsatisfiableRule(u) => f.debug_tuple("UnsatisfiableRule").field(u).finish(),
+            Self::UnsatisfiedRule {
+                resolution,
+                conflict,
+            } => f
+                .debug_struct("UnsatisfiedRule")
+                .field("resolution", resolution)
+                .field("conflict", conflict)
+                .finish(),
+            Self::MirrorError {
+                resolution,
+                message,
+            } => f
+                .debug_struct("MirrorError")
+                .field("resolution", resolution)
+                .field("message", message)
+                .finish(),
+            Self::Several { errors } => f.debug_struct("Several").field("errors", errors).finish(),
+        }
+    }
+}
+
+impl ResolutionError {
+    /// Returns the underlying [`Resolution`] snapshot captured when the error occurred.
+    #[must_use]
+    pub fn resolution(&self) -> &Resolution {
+        match self {
+            Self::MaximumIterationReached { resolution }
+            | Self::CantDownloadModule { resolution, .. }
+            | Self::ConflictingDependencies { resolution, .. } => resolution,
+            Self::UnsatisfiableRule(u) => u.resolution(),
+            Self::UnsatisfiedRule { resolution, .. } | Self::MirrorError { resolution, .. } => {
+                resolution
+            }
+            Self::Several { errors } => errors
+                .first()
+                .expect("ResolutionError::Several is non-empty")
+                .resolution(),
+        }
+    }
+
+    /// Flattens nested `Several` variants into a flat slice/vec of leaf errors.
+    #[must_use]
+    pub fn flatten(&self) -> Vec<Self> {
+        let mut out = Vec::new();
+        match self {
+            Self::Several { errors } => {
+                for err in errors {
+                    out.extend(err.flatten());
+                }
+            }
+            other => out.push(other.clone()),
+        }
+        out
+    }
+
+    /// Collapses one or more errors into a single [`ResolutionError`].
+    #[must_use]
+    pub fn from_errors(errors: Vec<Self>) -> Self {
+        let mut flat = Vec::new();
+        for err in errors {
+            flat.extend(err.flatten());
+        }
+        assert!(
+            !flat.is_empty(),
+            "ResolutionError::from_errors requires non-empty input"
+        );
+        if flat.len() == 1 {
+            flat.into_iter().next().expect("len 1")
+        } else {
+            Self::Several { errors: flat }
+        }
+    }
+}
+
+fn format_cant_download(
+    module: &Module,
+    version_constraint: &VersionConstraint,
+    per_repository_errors: &[String],
+) -> String {
+    let ver = if version_constraint.as_str().is_empty() {
+        "\"\""
+    } else {
+        version_constraint.as_str()
+    };
+    let mut out = format!("Error downloading {}:{ver}", module.repr());
+    if !per_repository_errors.is_empty() {
+        out.push('\n');
+        let indented: Vec<String> = per_repository_errors
+            .iter()
+            .map(|e| format!("  {}", e.replace('\n', "\n  ")))
+            .collect();
+        out.push_str(&indented.join("\n"));
+    }
+    out
+}
+
+fn format_several(errors: &[ResolutionError]) -> String {
+    errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Errors produced while downloading artifacts in [`Artifacts`](crate::Artifacts) / [`Fetch`](crate::Fetch).
+#[derive(Clone, Debug, Error)]
+pub enum FetchError {
+    #[error("{}", format_downloading_artifacts(.errors))]
+    DownloadingArtifacts {
+        errors: Vec<(Artifact, ArtifactError)>,
+    },
+}
+
+fn format_downloading_artifacts(errors: &[(Artifact, ArtifactError)]) -> String {
+    let mut out = String::from("Error fetching artifacts:\n");
+    for (artifact, err) in errors {
+        out.push_str(&format!("{}: {}\n", artifact.url, err.describe()));
+    }
+    out
+}
+
+/// Top-level error returned by high-level [`Fetch`](crate::Fetch) operations.
+#[derive(Clone, Debug, Error)]
+pub enum CoursierError {
+    #[error(transparent)]
+    Resolution(#[from] Box<ResolutionError>),
+    #[error(transparent)]
+    Fetch(#[from] FetchError),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<ResolutionError> for CoursierError {
+    fn from(value: ResolutionError) -> Self {
+        Self::Resolution(Box::new(value))
+    }
+}
+
+impl From<UnsatisfiableRule> for CoursierError {
+    fn from(value: UnsatisfiableRule) -> Self {
+        Self::Resolution(Box::new(ResolutionError::UnsatisfiableRule(Box::new(
+            value,
+        ))))
+    }
+}
+
+pub(crate) fn _assert_error_is_send_sync() {
+    fn assert_ss<T: Send + Sync + fmt::Display>() {}
+    assert_ss::<ResolutionError>();
+    assert_ss::<FetchError>();
+    assert_ss::<CoursierError>();
+}

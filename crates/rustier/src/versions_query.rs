@@ -1,0 +1,222 @@
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use futures_util::future::join_all;
+use rustier_cache::FileCache;
+use rustier_core::{Module, Repository, Versions as CoreVersions};
+use rustier_versions::Version;
+
+use crate::blocking::block_on;
+use crate::cache_ext::{Cache, with_logger};
+use crate::defaults::{default_mirror_conf_files, default_repositories};
+use crate::error::CoursierError;
+use crate::mirror::{Mirror, MirrorConfFile};
+
+/// High-level async version-listing builder (`coursier.Versions`).
+#[derive(Clone)]
+pub struct Versions<C = FileCache> {
+    pub cache: C,
+    pub module: Option<Module>,
+    pub repositories: Vec<Arc<dyn Repository>>,
+    pub mirror_conf_files: Vec<MirrorConfFile>,
+    pub mirrors: Vec<Mirror>,
+}
+
+impl Default for Versions<FileCache> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Versions<FileCache> {
+    /// Creates a [`Versions`] builder using default [`FileCache`] and default repositories.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_cache(FileCache::new())
+    }
+}
+
+impl<C: Cache> Versions<C> {
+    /// Creates a [`Versions`] builder using `cache`.
+    #[must_use]
+    pub fn with_cache(cache: C) -> Self {
+        Self {
+            cache,
+            module: None,
+            repositories: default_repositories(),
+            mirror_conf_files: default_mirror_conf_files(),
+            mirrors: Vec::new(),
+        }
+    }
+
+    #[must_use]
+    pub fn with_new_cache<C2: Cache>(self, cache: C2) -> Versions<C2> {
+        Versions {
+            cache,
+            module: self.module,
+            repositories: self.repositories,
+            mirror_conf_files: self.mirror_conf_files,
+            mirrors: self.mirrors,
+        }
+    }
+
+    #[must_use]
+    pub fn with_module(mut self, module: Module) -> Self {
+        self.module = Some(module);
+        self
+    }
+
+    #[must_use]
+    pub fn with_repositories(mut self, repositories: Vec<Arc<dyn Repository>>) -> Self {
+        self.repositories = repositories;
+        self
+    }
+
+    #[must_use]
+    pub fn add_repositories<I>(mut self, repositories: I) -> Self
+    where
+        I: IntoIterator<Item = Arc<dyn Repository>>,
+    {
+        self.repositories.extend(repositories);
+        self
+    }
+
+    #[must_use]
+    pub fn no_mirrors(mut self) -> Self {
+        self.mirrors.clear();
+        self.mirror_conf_files.clear();
+        self
+    }
+
+    #[must_use]
+    pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
+        self.mirrors = mirrors;
+        self.mirror_conf_files.clear();
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirrors<I>(mut self, mirrors: I) -> Self
+    where
+        I: IntoIterator<Item = Mirror>,
+    {
+        self.mirrors.extend(mirrors);
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirror_conf_files<I>(mut self, files: I) -> Self
+    where
+        I: IntoIterator<Item = MirrorConfFile>,
+    {
+        self.mirror_conf_files.extend(files);
+        self
+    }
+
+    /// Loads all configured mirrors (direct mirrors followed by [`Self::mirror_conf_files`]).
+    pub fn all_mirrors(&self) -> Result<Vec<Mirror>, CoursierError> {
+        let mut all = self.mirrors.clone();
+        for file in &self.mirror_conf_files {
+            all.extend(file.mirrors().map_err(CoursierError::Other)?);
+        }
+        Ok(all)
+    }
+
+    /// Returns repositories with mirrors applied.
+    pub fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, CoursierError> {
+        let mirrors = self.all_mirrors()?;
+        Ok(Mirror::replace(&self.repositories, &mirrors))
+    }
+
+    /// Queries all [`Self::final_repositories`] concurrently and returns per-repository outcomes.
+    pub async fn result(&self) -> Result<VersionsResult, CoursierError> {
+        let repos = self.final_repositories()?;
+        let logger = self.cache.logger();
+        let results = with_logger(logger, None, async {
+            let Some(module) = self.module.as_ref() else {
+                return Vec::new();
+            };
+            let futs = repos.iter().map(|repo| {
+                let repo = Arc::clone(repo);
+                let cache = &self.cache;
+                async move {
+                    let res = repo.fetch_versions(module, cache).await.map(|(v, _)| v);
+                    (repo, res)
+                }
+            });
+            join_all(futs).await
+        })
+        .await;
+
+        Ok(VersionsResult { results })
+    }
+
+    /// Queries all [`Self::final_repositories`] and merges available versions.
+    pub async fn versions(&self) -> Result<CoreVersions, CoursierError> {
+        Ok(self.result().await?.versions())
+    }
+
+    /// Blocking wrapper around [`Self::result`].
+    pub fn run_result_blocking(&self) -> Result<VersionsResult, CoursierError> {
+        block_on(self.result())
+    }
+
+    /// Blocking wrapper around [`Self::versions`].
+    pub fn run_blocking(&self) -> Result<CoreVersions, CoursierError> {
+        block_on(self.versions())
+    }
+}
+
+/// Per-repository results returned by [`Versions::result`].
+#[derive(Clone, Debug)]
+pub struct VersionsResult {
+    pub results: Vec<(Arc<dyn Repository>, Result<CoreVersions, String>)>,
+}
+
+impl VersionsResult {
+    /// Merges all successful repository version listings into a single [`CoreVersions`].
+    #[must_use]
+    pub fn versions(&self) -> CoreVersions {
+        let successful: Vec<&CoreVersions> = self
+            .results
+            .iter()
+            .filter_map(|(_, r)| r.as_ref().ok())
+            .collect();
+        merge_versions(&successful)
+    }
+}
+
+fn merge_versions(versions: &[&CoreVersions]) -> CoreVersions {
+    if versions.is_empty() {
+        return CoreVersions::empty();
+    }
+    if versions.len() == 1 {
+        return versions[0].clone();
+    }
+
+    let latest = versions
+        .iter()
+        .map(|v| v.latest.clone())
+        .max()
+        .unwrap_or_else(Version::zero);
+    let release = versions
+        .iter()
+        .map(|v| v.release.clone())
+        .max()
+        .unwrap_or_else(Version::zero);
+
+    let available_set: BTreeSet<Version> = versions
+        .iter()
+        .flat_map(|v| v.available.iter().cloned())
+        .collect();
+    let available: Vec<Version> = available_set.into_iter().collect();
+
+    let last_updated = versions.iter().filter_map(|v| v.last_updated).max();
+
+    CoreVersions {
+        latest,
+        release,
+        available,
+        last_updated,
+    }
+}

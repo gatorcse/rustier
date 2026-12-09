@@ -59,6 +59,13 @@ impl MavenRepository {
     }
 
     #[must_use]
+    pub fn with_root(mut self, root: impl Into<String>) -> Self {
+        let raw = root.into();
+        self.root = raw.trim_end_matches('/').to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn with_authentication(mut self, auth: Option<Authentication>) -> Self {
         self.authentication = auth;
         self
@@ -464,6 +471,10 @@ impl ArtifactSource for MavenRepository {
 }
 
 impl Repository for MavenRepository {
+    fn as_maven(&self) -> Option<&MavenRepository> {
+        Some(self)
+    }
+
     fn find<'a>(
         &'a self,
         module: &'a Module,

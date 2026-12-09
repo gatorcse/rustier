@@ -9,3 +9,10 @@ description = "High-level async Maven dependency resolution and artifact fetchin
 rustier-versions.workspace = true
 rustier-core.workspace = true
 rustier-cache.workspace = true
+tokio.workspace = true
+futures-util.workspace = true
+thiserror.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
