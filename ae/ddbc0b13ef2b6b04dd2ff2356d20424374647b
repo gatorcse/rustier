@@ -1,0 +1,28 @@
+crates/rustier-cache/src/file_cache.rs
+  h_1f1269b1d0739b 23-25,53-57,68-69,165-166,171-176,212,633-636,1271,1435,1756,2290-2481
+crates/rustier-cache/src/http.rs
+  h_1f1269b1d0739b 36-38,43,45
+crates/rustier-cache/tests/file_cache_env_isolation_tests.rs
+  h_1f1269b1d0739b 1-351
+crates/rustier/src/fetch.rs
+  h_1f1269b1d0739b 34-35,38-42,47
+crates/rustier/src/resolve.rs
+  h_1f1269b1d0739b 25,58,61,66-72,78-79,81-83,91-99,205-207
+crates/rustier/src/versions_query.rs
+  h_1f1269b1d0739b 14,33-34,38-39,44-45,51-52
+crates/rustier/tests/env_isolation_tests.rs
+  h_1f1269b1d0739b 1-503
+crates/rustier/tests/mirror_tests.rs
+  h_1f1269b1d0739b 8,186-200,202,205,207-210,213-215,218-219,224-229,232-243
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aeddbc0b13ef2b6b04dd2ff2356d20424374647b",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
