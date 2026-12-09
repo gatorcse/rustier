@@ -1,0 +1,19 @@
+crates/rustier-cache/tests/file_cache_policy_tests.rs
+  s_29b3174f85c179::t_7c5523d6173dee 9,446-615
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8aac325c1fddc9fe843a95f09f3243d59a518475",
+  "prompts": {},
+  "sessions": {
+    "s_29b3174f85c179": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f4f717d5-7561-4eaa-831a-e4f2c89f3a38",
+        "model": "unknown"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
