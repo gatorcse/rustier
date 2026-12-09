@@ -824,9 +824,14 @@ checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 name = "rustier"
 version = "0.1.0"
 dependencies = [
+ "futures-util",
  "rustier-cache",
  "rustier-core",
  "rustier-versions",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "url",
 ]
 
 [[package]]

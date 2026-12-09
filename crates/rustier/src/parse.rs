@@ -1,0 +1,454 @@
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use rustier_core::{Authentication, MavenRepository, Module, ModuleName, Organization, Repository};
+use rustier_versions::{ConstraintReconciliation, ModuleMatcher, ModuleMatchers};
+use url::Url;
+
+pub use rustier_core::parse::{
+    JavaOrScalaDependency, JavaOrScalaModule, parse_dependency, parse_dependency_params,
+    parse_dependency_with_config, parse_java_or_scala_dependency_params,
+    parse_java_or_scala_module, parse_module, parse_module_version, scala_binary_version,
+};
+
+use crate::repositories::{LocalRepositories, Repositories};
+use crate::rule::{
+    AlwaysFail, DontBumpRootDependencies, Rule, RuleResolution, SameVersion, Strict,
+};
+
+/// Parses a repository shorthand or URL into a [`MavenRepository`]
+/// (`coursier.parse.RepositoryParser.repository`).
+pub fn parse_repository(input: &str) -> Result<MavenRepository, String> {
+    if input == "m2Local" || input == "m2local" {
+        return Ok(LocalRepositories::maven2_local());
+    }
+    if input == "ivy2local"
+        || input == "ivy2Local"
+        || input == "ivy2cache"
+        || input == "ivy2Cache"
+        || input.starts_with("ivy:")
+        || input.starts_with("bintray-ivy:")
+        || input.starts_with("typesafe:ivy-")
+        || input.starts_with("sbt-plugin:")
+    {
+        return Err(format!("Ivy repositories are not supported: {input}"));
+    }
+
+    let mut repo = if input == "central" {
+        Repositories::central()
+    } else if let Some(rest) = input.strip_prefix("central:") {
+        Repositories::central_repository(rest)
+    } else if let Some(rest) = input.strip_prefix("sonatype:") {
+        Repositories::sonatype(rest)
+    } else if let Some(rest) = input.strip_prefix("sonatype-s01:") {
+        Repositories::sonatype_s01(rest)
+    } else if let Some(rest) = input.strip_prefix("bintray:") {
+        let id = if rest.contains('/') {
+            rest.to_owned()
+        } else {
+            format!("{rest}/maven")
+        };
+        Repositories::bintray(&id)
+    } else if let Some(rest) = input.strip_prefix("typesafe:") {
+        Repositories::typesafe(rest)
+    } else if let Some(rest) = input.strip_prefix("sbt-maven:") {
+        Repositories::sbt_maven(rest)
+    } else if input == "scala-integration" || input == "scala-nightlies" {
+        Repositories::scala_integration()
+    } else if input == "jitpack" {
+        Repositories::jitpack()
+    } else if input == "clojars" {
+        Repositories::clojars()
+    } else if input == "jcenter" {
+        Repositories::jcenter()
+    } else if input == "google" {
+        Repositories::google()
+    } else if input == "gcs" {
+        Repositories::central_gcs()
+    } else if input == "gcs-eu" {
+        Repositories::central_gcs_eu()
+    } else if input == "gcs-asia" {
+        Repositories::central_gcs_asia()
+    } else if let Some(rest) = input.strip_prefix("apache:") {
+        Repositories::apache(rest)
+    } else {
+        MavenRepository::new(input)
+    };
+
+    let raw_url = repo.root_url().to_owned();
+    let parsed_url = match Url::parse(&raw_url) {
+        Ok(u) => u,
+        Err(err) => {
+            let msg = format!("Error parsing URL {raw_url} ({err})");
+            if raw_url.contains(std::path::MAIN_SEPARATOR) || raw_url.contains('/') {
+                let p = Path::new(&raw_url);
+                if p.exists() && !p.is_dir() {
+                    return Err(format!("{msg}, and {raw_url} not a directory"));
+                }
+                let abs = if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    std::env::current_dir().map_err(|_| msg.clone())?.join(p)
+                };
+                let file_url = Url::from_directory_path(&abs).map_err(|()| msg)?;
+                repo = repo.with_root(file_url.as_str());
+                file_url
+            } else {
+                return Err(msg);
+            }
+        }
+    };
+
+    let user = parsed_url.username();
+    let pass = parsed_url.password();
+    if user.is_empty() && pass.is_none() {
+        Ok(repo)
+    } else {
+        let mut auth = match pass {
+            Some(p) => Authentication::from_user_pass(user.to_owned(), p.to_owned()),
+            None => Authentication::from_user(user.to_owned()),
+        };
+        auth.https_only = parsed_url.scheme() != "http";
+
+        let mut clean = parsed_url;
+        let _ = clean.set_username("");
+        let _ = clean.set_password(None);
+        Ok(repo
+            .with_root(clean.as_str())
+            .with_authentication(Some(auth)))
+    }
+}
+
+/// Parses a sequence of repository specifications (`coursier.parse.RepositoryParser.repositories`).
+///
+/// When `default_repositories` is `Some(...)`, `"default"` expands to those repositories.
+pub fn parse_repositories(
+    inputs: &[&str],
+    default_repositories: Option<&[Arc<dyn Repository>]>,
+) -> Result<Vec<Arc<dyn Repository>>, Vec<String>> {
+    let mut repos: Vec<Arc<dyn Repository>> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+
+    for input in inputs {
+        if *input == "default"
+            && let Some(defaults) = default_repositories
+        {
+            repos.extend(defaults.iter().cloned());
+            continue;
+        }
+        match parse_repository(input) {
+            Ok(repo) => repos.push(Arc::new(repo)),
+            Err(err) => errors.push(err),
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(repos)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Parses reconciliation entries (`org:name:strategy`, `coursier.parse.ReconciliationParser`).
+pub fn parse_reconciliation(
+    inputs: &[&str],
+    default_scala_version: &str,
+) -> Result<Vec<(ModuleMatchers, ConstraintReconciliation)>, Vec<String>> {
+    let mut out = Vec::new();
+    let mut errors = Vec::new();
+
+    for input in inputs {
+        match parse_module_version(input, default_scala_version) {
+            Err(err) => errors.push(err),
+            Ok((module, ver)) => {
+                let matchers = if module.organization.as_str() == "*"
+                    && module.name.as_str() == "*"
+                    && module.attributes.is_empty()
+                {
+                    ModuleMatchers::all()
+                } else {
+                    ModuleMatchers::only_with_attributes(
+                        module.organization.0,
+                        module.name.0,
+                        module.attributes,
+                    )
+                };
+                match ConstraintReconciliation::parse(ver.as_str()) {
+                    Some(rec) => out.push((matchers, rec)),
+                    None => errors.push(format!("Unknown reconciliation '{}'", ver.as_str())),
+                }
+            }
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(out)
+    } else {
+        Err(errors)
+    }
+}
+
+/// Parses a single rule string (`coursier.parse.RuleParser.rule`).
+pub fn parse_rule(
+    input: &str,
+    default_resolution: RuleResolution,
+) -> Result<(Rule, RuleResolution), String> {
+    let mut parser = RuleScanner::new(input);
+    let rule = parser.parse_rule(default_resolution)?;
+    if !parser.is_eof() {
+        return Err(format!(
+            "Unexpected characters at end of rule: '{}'",
+            parser.rest()
+        ));
+    }
+    Ok(rule)
+}
+
+/// Parses a comma-separated list of rule strings (`coursier.parse.RuleParser.rules`).
+pub fn parse_rules(
+    input: &str,
+    default_resolution: RuleResolution,
+) -> Result<Vec<(Rule, RuleResolution)>, String> {
+    let mut parser = RuleScanner::new(input);
+    let mut rules = vec![parser.parse_rule(default_resolution)?];
+    while parser.eat_char(',') {
+        parser.skip_spaces();
+        rules.push(parser.parse_rule(default_resolution)?);
+    }
+    if !parser.is_eof() {
+        return Err(format!(
+            "Unexpected characters at end of rules: '{}'",
+            parser.rest()
+        ));
+    }
+    Ok(rules)
+}
+
+struct RuleScanner<'a> {
+    src: &'a str,
+    pos: usize,
+}
+
+impl<'a> RuleScanner<'a> {
+    fn new(src: &'a str) -> Self {
+        Self { src, pos: 0 }
+    }
+
+    fn rest(&self) -> &'a str {
+        &self.src[self.pos..]
+    }
+
+    fn is_eof(&self) -> bool {
+        self.pos >= self.src.len()
+    }
+
+    fn skip_spaces(&mut self) {
+        while self.rest().starts_with(' ') {
+            self.pos += 1;
+        }
+    }
+
+    fn eat_str(&mut self, pat: &str) -> bool {
+        if self.rest().starts_with(pat) {
+            self.pos += pat.len();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn eat_char(&mut self, ch: char) -> bool {
+        if self.rest().starts_with(ch) {
+            self.pos += ch.len_utf8();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn is_ident_char(c: char) -> bool {
+        c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '*')
+    }
+
+    fn parse_identifier(&mut self) -> Result<&'a str, String> {
+        let start = self.pos;
+        for (off, ch) in self.rest().char_indices() {
+            if !Self::is_ident_char(ch) {
+                if off == 0 {
+                    return Err(format!("Expected identifier at '{}'", self.rest()));
+                }
+                self.pos += off;
+                return Ok(&self.src[start..self.pos]);
+            }
+        }
+        if start == self.src.len() {
+            return Err("Unexpected end of input while reading identifier".to_owned());
+        }
+        self.pos = self.src.len();
+        Ok(&self.src[start..self.pos])
+    }
+
+    fn parse_module(&mut self) -> Result<Module, String> {
+        let org = self.parse_identifier()?;
+        if !self.eat_char(':') {
+            return Err(format!("Expected ':' after '{org}' at '{}'", self.rest()));
+        }
+        let name = self.parse_identifier()?;
+        Module::try_new(
+            Organization::new(org),
+            ModuleName::new(name),
+            Default::default(),
+        )
+    }
+
+    fn parse_module_or_excluded(&mut self) -> Result<(bool, Module), String> {
+        let negated = self.eat_char('!');
+        let m = self.parse_module()?;
+        Ok((negated, m))
+    }
+
+    fn parse_matcher_list(&mut self) -> Result<BTreeSet<ModuleMatcher>, String> {
+        if !self.eat_char('[') {
+            return Err(format!("Expected '[' at '{}'", self.rest()));
+        }
+        self.skip_spaces();
+        let mut set = BTreeSet::new();
+        if !self.rest().starts_with(']') {
+            let first = self.parse_module()?;
+            set.insert(ModuleMatcher::new(first.organization.0, first.name.0));
+            loop {
+                let save = self.pos;
+                self.skip_spaces();
+                if self.eat_char(',') {
+                    self.skip_spaces();
+                    let next = self.parse_module()?;
+                    set.insert(ModuleMatcher::new(next.organization.0, next.name.0));
+                } else {
+                    self.pos = save;
+                    break;
+                }
+            }
+        }
+        self.skip_spaces();
+        if !self.eat_char(']') {
+            return Err(format!("Expected ']' at '{}'", self.rest()));
+        }
+        Ok(set)
+    }
+
+    fn parse_resolution_prefix(&mut self, default_resolution: RuleResolution) -> RuleResolution {
+        let save = self.pos;
+        if self.eat_str("resolve:") {
+            RuleResolution::TryResolve
+        } else if self.eat_str("warn:") {
+            RuleResolution::Warn
+        } else if self.eat_str("fail:") {
+            RuleResolution::Fail
+        } else {
+            self.pos = save;
+            default_resolution
+        }
+    }
+
+    fn parse_rule(
+        &mut self,
+        default_resolution: RuleResolution,
+    ) -> Result<(Rule, RuleResolution), String> {
+        let resolution = self.parse_resolution_prefix(default_resolution);
+        let rule = if self.eat_str("AlwaysFail") {
+            Rule::AlwaysFail(AlwaysFail::default())
+        } else if self.eat_str("SameVersion(") {
+            let mut matchers = BTreeSet::new();
+            let first = self.parse_module()?;
+            matchers.insert(ModuleMatcher::new(first.organization.0, first.name.0));
+            while self.eat_char(',') {
+                self.skip_spaces();
+                let m = self.parse_module()?;
+                matchers.insert(ModuleMatcher::new(m.organization.0, m.name.0));
+            }
+            if !self.eat_char(')') {
+                return Err(format!("Expected ')' at '{}'", self.rest()));
+            }
+            Rule::SameVersion(SameVersion::new(matchers))
+        } else if self.eat_str("DontBumpRootDependencies") {
+            let matchers = if self.eat_char('(') {
+                let mut exclude = BTreeSet::new();
+                let mut include = BTreeSet::new();
+                if !self.rest().starts_with(')') {
+                    loop {
+                        if self.eat_str("exclude") {
+                            self.skip_spaces();
+                            if !self.eat_char('=') {
+                                return Err(format!("Expected '=' at '{}'", self.rest()));
+                            }
+                            self.skip_spaces();
+                            exclude.extend(self.parse_matcher_list()?);
+                        } else if self.eat_str("include") {
+                            self.skip_spaces();
+                            if !self.eat_char('=') {
+                                return Err(format!("Expected '=' at '{}'", self.rest()));
+                            }
+                            self.skip_spaces();
+                            include.extend(self.parse_matcher_list()?);
+                        } else {
+                            return Err(format!(
+                                "Expected 'exclude' or 'include' at '{}'",
+                                self.rest()
+                            ));
+                        }
+                        if self.eat_char(',') {
+                            self.skip_spaces();
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if !self.eat_char(')') {
+                    return Err(format!("Expected ')' at '{}'", self.rest()));
+                }
+                ModuleMatchers::with_include_and_default(exclude, include, true)
+            } else {
+                ModuleMatchers::all()
+            };
+            Rule::DontBumpRootDependencies(DontBumpRootDependencies::new(matchers))
+        } else if self.eat_str("Strict") {
+            if self.eat_char('(') {
+                let mut include = BTreeSet::new();
+                let mut exclude = BTreeSet::new();
+                if !self.rest().starts_with(')') {
+                    let (neg, m) = self.parse_module_or_excluded()?;
+                    let matcher = ModuleMatcher::new(m.organization.0, m.name.0);
+                    if neg {
+                        exclude.insert(matcher);
+                    } else {
+                        include.insert(matcher);
+                    }
+                    while self.eat_char(',') {
+                        self.skip_spaces();
+                        let (neg, m) = self.parse_module_or_excluded()?;
+                        let matcher = ModuleMatcher::new(m.organization.0, m.name.0);
+                        if neg {
+                            exclude.insert(matcher);
+                        } else {
+                            include.insert(matcher);
+                        }
+                    }
+                }
+                if !self.eat_char(')') {
+                    return Err(format!("Expected ')' at '{}'", self.rest()));
+                }
+                if include.is_empty() {
+                    include.insert(ModuleMatcher::all());
+                }
+                Rule::Strict(Strict::new(include, exclude))
+            } else {
+                Rule::Strict(Strict::default())
+            }
+        } else {
+            return Err(format!("Unrecognized rule at '{}'", self.rest()));
+        };
+
+        Ok((rule, resolution))
+    }
+}

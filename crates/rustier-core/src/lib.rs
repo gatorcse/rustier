@@ -35,7 +35,9 @@ pub use dependency::{
 pub use dependency_set::DependencySet;
 pub use error::{CoreError, DependencyError, ParseError, PomError};
 pub use exclusions::{ExclusionData, MinimizedExclusions};
-pub use graph::{Conflict, DependencyTreeNode, ReverseModuleTreeNode};
+pub use graph::{
+    Conflict, Conflicted, DependencyTreeNode, ReverseModuleTree, ReverseModuleTreeNode,
+};
 pub use maven::{MAVEN_CENTRAL_URL, MavenRepository};
 pub use orders::{
     actual_configuration, all_configurations, parent_configurations, with_fallback_config,

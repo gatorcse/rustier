@@ -1,0 +1,371 @@
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rustier_cache::FileCache;
+use rustier_core::{
+    Artifact, BomDependency, Classifier, Dependency, Module, Publication, Repository, Resolution,
+    Type,
+};
+use rustier_versions::VersionConstraint;
+
+use crate::artifacts::{Artifacts, ArtifactsResult, ExtraArtifactsFn, TransformArtifactsFn};
+use crate::blocking::block_on;
+use crate::cache_ext::Cache;
+use crate::error::CoursierError;
+use crate::mirror::Mirror;
+use crate::params::ResolutionParams;
+use crate::resolve::{BatchFetcher, Resolve};
+
+/// High-level async dependency resolver + artifact fetcher (`coursier.Fetch`).
+#[derive(Clone)]
+pub struct Fetch<RC = FileCache, AC = RC> {
+    resolve: Resolve<RC>,
+    artifacts: Artifacts<AC>,
+}
+
+impl Default for Fetch<FileCache, FileCache> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Fetch<FileCache, FileCache> {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_cache(FileCache::new())
+    }
+}
+
+impl<C: Cache + Clone + 'static> Fetch<C, C> {
+    #[must_use]
+    pub fn with_cache(cache: C) -> Self {
+        Self {
+            resolve: Resolve::with_cache(cache.clone()),
+            artifacts: Artifacts::with_cache(cache),
+        }
+    }
+}
+
+impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
+    #[must_use]
+    pub fn from_parts(resolve: Resolve<RC>, artifacts: Artifacts<AC>) -> Self {
+        Self { resolve, artifacts }
+    }
+
+    #[must_use]
+    pub fn resolve_builder(&self) -> &Resolve<RC> {
+        &self.resolve
+    }
+
+    #[must_use]
+    pub fn artifacts_builder(&self) -> &Artifacts<AC> {
+        &self.artifacts
+    }
+
+    #[must_use]
+    pub fn dependencies(&self) -> &[Dependency] {
+        &self.resolve.dependencies
+    }
+
+    #[must_use]
+    pub fn repositories(&self) -> &[Arc<dyn Repository>] {
+        &self.resolve.repositories
+    }
+
+    #[must_use]
+    pub fn mirrors(&self) -> &[Mirror] {
+        &self.resolve.mirrors
+    }
+
+    #[must_use]
+    pub fn resolution_params(&self) -> &ResolutionParams {
+        &self.resolve.resolution_params
+    }
+
+    #[must_use]
+    pub fn classifiers(&self) -> &BTreeSet<Classifier> {
+        &self.artifacts.classifiers
+    }
+
+    #[must_use]
+    pub fn with_dependencies(mut self, dependencies: Vec<Dependency>) -> Self {
+        self.resolve = self.resolve.with_dependencies(dependencies);
+        self
+    }
+
+    #[must_use]
+    pub fn add_dependencies<I>(mut self, dependencies: I) -> Self
+    where
+        I: IntoIterator<Item = Dependency>,
+    {
+        self.resolve = self.resolve.add_dependencies(dependencies);
+        self
+    }
+
+    #[must_use]
+    pub fn add_bom(mut self, module: Module, version: VersionConstraint) -> Self {
+        self.resolve = self.resolve.add_bom(module, version);
+        self
+    }
+
+    #[must_use]
+    pub fn add_boms<I>(mut self, boms: I) -> Self
+    where
+        I: IntoIterator<Item = BomDependency>,
+    {
+        self.resolve = self.resolve.add_boms(boms);
+        self
+    }
+
+    #[must_use]
+    pub fn with_repositories(mut self, repositories: Vec<Arc<dyn Repository>>) -> Self {
+        self.resolve = self.resolve.with_repositories(repositories);
+        self
+    }
+
+    #[must_use]
+    pub fn add_repositories<I>(mut self, repositories: I) -> Self
+    where
+        I: IntoIterator<Item = Arc<dyn Repository>>,
+    {
+        self.resolve = self.resolve.add_repositories(repositories);
+        self
+    }
+
+    #[must_use]
+    pub fn no_mirrors(mut self) -> Self {
+        self.resolve = self.resolve.no_mirrors();
+        self
+    }
+
+    #[must_use]
+    pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
+        self.resolve = self.resolve.with_mirrors(mirrors);
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirrors<I>(mut self, mirrors: I) -> Self
+    where
+        I: IntoIterator<Item = Mirror>,
+    {
+        self.resolve = self.resolve.add_mirrors(mirrors);
+        self
+    }
+
+    #[must_use]
+    pub fn with_resolution_params(mut self, params: ResolutionParams) -> Self {
+        self.resolve = self.resolve.with_resolution_params(params);
+        self
+    }
+
+    #[must_use]
+    pub fn map_resolution_params<F>(mut self, f: F) -> Self
+    where
+        F: FnOnce(ResolutionParams) -> ResolutionParams,
+    {
+        self.resolve = self.resolve.map_resolution_params(f);
+        self
+    }
+
+    #[must_use]
+    pub fn with_new_cache<C2: Cache + Clone + 'static>(self, cache: C2) -> Fetch<C2, C2> {
+        Fetch {
+            resolve: self.resolve.with_new_cache(cache.clone()),
+            artifacts: self.artifacts.with_new_cache(cache),
+        }
+    }
+
+    #[must_use]
+    pub fn with_resolve_cache<C2: Cache + Clone + 'static>(self, cache: C2) -> Fetch<C2, AC> {
+        Fetch {
+            resolve: self.resolve.with_new_cache(cache),
+            artifacts: self.artifacts,
+        }
+    }
+
+    #[must_use]
+    pub fn with_artifacts_cache<C2: Cache>(self, cache: C2) -> Fetch<RC, C2> {
+        Fetch {
+            resolve: self.resolve,
+            artifacts: self.artifacts.with_new_cache(cache),
+        }
+    }
+
+    #[must_use]
+    pub fn with_other_artifacts_caches(mut self, caches: Vec<Arc<dyn Cache>>) -> Self {
+        self.artifacts = self.artifacts.with_other_caches(caches);
+        self
+    }
+
+    #[must_use]
+    pub fn with_transform_fetcher<F>(mut self, f: F) -> Self
+    where
+        F: Fn(BatchFetcher) -> BatchFetcher + Send + Sync + 'static,
+    {
+        self.resolve = self.resolve.with_transform_fetcher(f);
+        self
+    }
+
+    #[must_use]
+    pub fn with_classifiers(mut self, classifiers: BTreeSet<Classifier>) -> Self {
+        self.artifacts = self.artifacts.with_classifiers(classifiers);
+        self
+    }
+
+    #[must_use]
+    pub fn add_classifiers<I>(mut self, classifiers: I) -> Self
+    where
+        I: IntoIterator<Item = Classifier>,
+    {
+        self.artifacts = self.artifacts.add_classifiers(classifiers);
+        self
+    }
+
+    #[must_use]
+    pub fn with_main_artifacts(mut self, main_artifacts: Option<bool>) -> Self {
+        self.artifacts = self.artifacts.with_main_artifacts(main_artifacts);
+        self
+    }
+
+    #[must_use]
+    pub fn with_artifact_types(mut self, types: Option<BTreeSet<Type>>) -> Self {
+        self.artifacts = self.artifacts.with_artifact_types(types);
+        self
+    }
+
+    #[must_use]
+    pub fn add_artifact_types<I>(mut self, types: I) -> Self
+    where
+        I: IntoIterator<Item = Type>,
+    {
+        self.artifacts = self.artifacts.add_artifact_types(types);
+        self
+    }
+
+    #[must_use]
+    pub fn all_artifact_types(mut self) -> Self {
+        self.artifacts = self.artifacts.all_artifact_types();
+        self
+    }
+
+    #[must_use]
+    pub fn add_extra_artifacts<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&[(Dependency, Publication, Artifact)]) -> Vec<Artifact> + Send + Sync + 'static,
+    {
+        self.artifacts = self.artifacts.add_extra_artifacts(f);
+        self
+    }
+
+    #[must_use]
+    pub fn with_extra_artifacts(mut self, extra: Vec<ExtraArtifactsFn>) -> Self {
+        self.artifacts.extra_artifacts = extra;
+        self
+    }
+
+    #[must_use]
+    pub fn no_extra_artifacts(mut self) -> Self {
+        self.artifacts = self.artifacts.no_extra_artifacts();
+        self
+    }
+
+    #[must_use]
+    pub fn add_transform_artifacts<F>(mut self, f: F) -> Self
+    where
+        F: Fn(Vec<(Dependency, Publication, Artifact)>) -> Vec<(Dependency, Publication, Artifact)>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.artifacts = self.artifacts.add_transform_artifacts(f);
+        self
+    }
+
+    #[must_use]
+    pub fn with_transform_artifacts(mut self, transforms: Vec<TransformArtifactsFn>) -> Self {
+        self.artifacts.transform_artifacts = transforms;
+        self
+    }
+
+    #[must_use]
+    pub fn with_classpath_order(mut self, classpath_order: bool) -> Self {
+        self.artifacts = self.artifacts.with_classpath_order(classpath_order);
+        self
+    }
+
+    /// Resolves dependencies and downloads all matching artifacts, returning full details.
+    pub async fn run_result(&self) -> Result<FetchResult, CoursierError> {
+        let resolution = self.resolve.run().await?;
+        let artifacts_result = self
+            .artifacts
+            .run_result_for(std::slice::from_ref(&resolution))
+            .await?;
+        Ok(FetchResult {
+            resolution,
+            artifacts_result,
+        })
+    }
+
+    /// Resolves dependencies and downloads all matching artifact files.
+    pub async fn run(&self) -> Result<Vec<PathBuf>, CoursierError> {
+        Ok(self.run_result().await?.files())
+    }
+
+    /// Blocking wrapper around [`Self::run_result`].
+    pub fn run_result_blocking(&self) -> Result<FetchResult, CoursierError> {
+        block_on(self.run_result())
+    }
+
+    /// Blocking wrapper around [`Self::run`].
+    pub fn run_blocking(&self) -> Result<Vec<PathBuf>, CoursierError> {
+        block_on(self.run())
+    }
+}
+
+/// Detailed result returned by [`Fetch::run_result`].
+#[derive(Clone, Debug, Default)]
+pub struct FetchResult {
+    pub resolution: Resolution,
+    pub artifacts_result: ArtifactsResult,
+}
+
+impl FetchResult {
+    #[must_use]
+    pub fn full_detailed_artifacts(
+        &self,
+    ) -> &[(Dependency, Publication, Artifact, Option<PathBuf>)] {
+        &self.artifacts_result.full_detailed_artifacts
+    }
+
+    #[must_use]
+    pub fn full_extra_artifacts(&self) -> &[(Artifact, Option<PathBuf>)] {
+        &self.artifacts_result.full_extra_artifacts
+    }
+
+    #[must_use]
+    pub fn full_artifacts(&self) -> Vec<(Artifact, Option<PathBuf>)> {
+        self.artifacts_result.full_artifacts()
+    }
+
+    #[must_use]
+    pub fn artifacts(&self) -> Vec<(Artifact, PathBuf)> {
+        self.artifacts_result.artifacts()
+    }
+
+    #[must_use]
+    pub fn detailed_artifacts(&self) -> Vec<(Dependency, Publication, Artifact, PathBuf)> {
+        self.artifacts_result.detailed_artifacts()
+    }
+
+    #[must_use]
+    pub fn extra_artifacts(&self) -> Vec<(Artifact, PathBuf)> {
+        self.artifacts_result.extra_artifacts()
+    }
+
+    #[must_use]
+    pub fn files(&self) -> Vec<PathBuf> {
+        self.artifacts_result.files()
+    }
+}

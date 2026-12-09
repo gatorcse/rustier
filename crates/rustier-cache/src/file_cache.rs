@@ -310,6 +310,11 @@ impl FileCache {
     }
 
     #[must_use]
+    pub fn logger(&self) -> &Arc<dyn CacheLogger> {
+        &self.logger
+    }
+
+    #[must_use]
     pub fn with_cache_policies(mut self, policies: Vec<CachePolicy>) -> Self {
         self.cache_policies = policies;
         self

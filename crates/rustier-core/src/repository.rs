@@ -103,6 +103,11 @@ where
 
 /// Abstract dependency metadata repository.
 pub trait Repository: ArtifactSource {
+    /// Returns `Some(self)` if this repository is a [`MavenRepository`](crate::maven::MavenRepository).
+    fn as_maven(&self) -> Option<&crate::maven::MavenRepository> {
+        None
+    }
+
     /// Looks up exact `(module, version)`.
     fn find<'a>(
         &'a self,

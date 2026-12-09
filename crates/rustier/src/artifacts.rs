@@ -1,0 +1,501 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures_util::future::join_all;
+use rustier_cache::{ArtifactError, FileCache};
+use rustier_core::{
+    Artifact, Classifier, Dependency, Publication, Resolution, Type, default_types,
+};
+
+use crate::blocking::block_on;
+use crate::cache_ext::{Cache, with_logger};
+use crate::error::FetchError;
+
+pub type ExtraArtifactsFn =
+    Arc<dyn Fn(&[(Dependency, Publication, Artifact)]) -> Vec<Artifact> + Send + Sync>;
+pub type TransformArtifactsFn = Arc<
+    dyn Fn(Vec<(Dependency, Publication, Artifact)>) -> Vec<(Dependency, Publication, Artifact)>
+        + Send
+        + Sync,
+>;
+
+/// High-level async artifact downloader (`coursier.Artifacts`).
+#[derive(Clone)]
+pub struct Artifacts<C = FileCache> {
+    pub cache: C,
+    pub resolutions: Vec<Resolution>,
+    pub classifiers: BTreeSet<Classifier>,
+    pub main_artifacts: Option<bool>,
+    pub artifact_types: Option<BTreeSet<Type>>,
+    pub other_caches: Vec<Arc<dyn Cache>>,
+    pub extra_artifacts: Vec<ExtraArtifactsFn>,
+    pub transform_artifacts: Vec<TransformArtifactsFn>,
+    pub classpath_order: bool,
+}
+
+impl Default for Artifacts<FileCache> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Artifacts<FileCache> {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_cache(FileCache::new())
+    }
+}
+
+impl<C: Cache> Artifacts<C> {
+    #[must_use]
+    pub fn with_cache(cache: C) -> Self {
+        Self {
+            cache,
+            resolutions: Vec::new(),
+            classifiers: BTreeSet::new(),
+            main_artifacts: None,
+            artifact_types: None,
+            other_caches: Vec::new(),
+            extra_artifacts: Vec::new(),
+            transform_artifacts: Vec::new(),
+            classpath_order: true,
+        }
+    }
+
+    #[must_use]
+    pub fn with_new_cache<C2: Cache>(self, cache: C2) -> Artifacts<C2> {
+        Artifacts {
+            cache,
+            resolutions: self.resolutions,
+            classifiers: self.classifiers,
+            main_artifacts: self.main_artifacts,
+            artifact_types: self.artifact_types,
+            other_caches: self.other_caches,
+            extra_artifacts: self.extra_artifacts,
+            transform_artifacts: self.transform_artifacts,
+            classpath_order: self.classpath_order,
+        }
+    }
+
+    #[must_use]
+    pub fn with_resolution(mut self, resolution: Resolution) -> Self {
+        self.resolutions = vec![resolution];
+        self
+    }
+
+    #[must_use]
+    pub fn with_resolutions(mut self, resolutions: Vec<Resolution>) -> Self {
+        self.resolutions = resolutions;
+        self
+    }
+
+    #[must_use]
+    pub fn with_classifiers(mut self, classifiers: BTreeSet<Classifier>) -> Self {
+        self.classifiers = classifiers;
+        self
+    }
+
+    #[must_use]
+    pub fn add_classifiers<I>(mut self, classifiers: I) -> Self
+    where
+        I: IntoIterator<Item = Classifier>,
+    {
+        self.classifiers.extend(classifiers);
+        self
+    }
+
+    #[must_use]
+    pub fn with_main_artifacts(mut self, main_artifacts: Option<bool>) -> Self {
+        self.main_artifacts = main_artifacts;
+        self
+    }
+
+    #[must_use]
+    pub fn with_artifact_types(mut self, artifact_types: Option<BTreeSet<Type>>) -> Self {
+        self.artifact_types = artifact_types;
+        self
+    }
+
+    #[must_use]
+    pub fn add_artifact_types<I>(mut self, types: I) -> Self
+    where
+        I: IntoIterator<Item = Type>,
+    {
+        let set = self.artifact_types.get_or_insert_with(BTreeSet::new);
+        set.extend(types);
+        self
+    }
+
+    #[must_use]
+    pub fn all_artifact_types(mut self) -> Self {
+        let mut set = BTreeSet::new();
+        set.insert(Type::all());
+        self.artifact_types = Some(set);
+        self
+    }
+
+    #[must_use]
+    pub fn with_other_caches(mut self, caches: Vec<Arc<dyn Cache>>) -> Self {
+        self.other_caches = caches;
+        self
+    }
+
+    #[must_use]
+    pub fn add_extra_artifacts<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&[(Dependency, Publication, Artifact)]) -> Vec<Artifact> + Send + Sync + 'static,
+    {
+        self.extra_artifacts.push(Arc::new(f));
+        self
+    }
+
+    #[must_use]
+    pub fn no_extra_artifacts(mut self) -> Self {
+        self.extra_artifacts.clear();
+        self
+    }
+
+    #[must_use]
+    pub fn add_transform_artifacts<F>(mut self, f: F) -> Self
+    where
+        F: Fn(Vec<(Dependency, Publication, Artifact)>) -> Vec<(Dependency, Publication, Artifact)>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.transform_artifacts.push(Arc::new(f));
+        self
+    }
+
+    #[must_use]
+    pub fn with_classpath_order(mut self, classpath_order: bool) -> Self {
+        self.classpath_order = classpath_order;
+        self
+    }
+
+    /// Computes default artifact types for `classifiers` and `main_artifacts`.
+    #[must_use]
+    pub fn default_types(
+        classifiers: &BTreeSet<Classifier>,
+        main_artifacts: Option<bool>,
+    ) -> BTreeSet<Type> {
+        let main0 = main_artifacts.unwrap_or(classifiers.is_empty());
+        let mut types = if main0 {
+            default_types()
+        } else {
+            BTreeSet::new()
+        };
+        for c in classifiers {
+            if *c == Classifier::sources() {
+                types.insert(Type::source());
+            } else if *c == Classifier::javadoc() {
+                types.insert(Type::doc());
+            }
+        }
+        types
+    }
+
+    /// Computes `(Dependency, Publication, Artifact)` triples for a single [`Resolution`].
+    #[must_use]
+    pub fn resolution_artifacts(
+        resolution: &Resolution,
+        classifiers: &BTreeSet<Classifier>,
+        main_artifacts: Option<bool>,
+        artifact_types: Option<&BTreeSet<Type>>,
+        classpath_order: bool,
+    ) -> Vec<(Dependency, Publication, Artifact)> {
+        let main0 = main_artifacts.unwrap_or(classifiers.is_empty());
+        let types0 = artifact_types
+            .cloned()
+            .unwrap_or_else(|| Self::default_types(classifiers, main_artifacts));
+
+        let mut combined = if main0 {
+            resolution.dependency_artifacts(None, classpath_order)
+        } else {
+            Vec::new()
+        };
+
+        if !classifiers.is_empty() {
+            let class_vec: Vec<Classifier> = classifiers.iter().cloned().collect();
+            combined.extend(resolution.dependency_artifacts(Some(&class_vec), classpath_order));
+        }
+
+        for (dep, pub0, _) in &mut combined {
+            dep.publication.classifier = pub0.classifier.clone();
+        }
+
+        if types0.contains(&Type::all()) {
+            combined
+        } else {
+            combined
+                .into_iter()
+                .filter(|(_, pub0, _)| types0.contains(&pub0.ty))
+                .collect()
+        }
+    }
+
+    /// Partitions `artifacts` into groups with unique URLs per group so duplicate URLs are
+    /// never downloaded concurrently (`coursier.Artifacts.groupArtifacts`).
+    #[must_use]
+    pub fn group_artifacts(artifacts: &[Artifact]) -> Vec<Vec<Artifact>> {
+        let mut counts: HashMap<&str, usize> = HashMap::new();
+        let mut groups: Vec<Vec<Artifact>> = Vec::new();
+        for artifact in artifacts {
+            let idx = counts.entry(artifact.url.as_str()).or_insert(0);
+            if *idx >= groups.len() {
+                groups.resize_with(*idx + 1, Vec::new);
+            }
+            groups[*idx].push(artifact.clone());
+            *idx += 1;
+        }
+        groups
+    }
+
+    /// Computes and downloads all artifacts from [`Self::resolutions`].
+    pub async fn run_result(&self) -> Result<ArtifactsResult, FetchError> {
+        self.run_result_for(&self.resolutions).await
+    }
+
+    /// Computes and downloads all artifacts for an explicit slice of `resolutions`.
+    pub async fn run_result_for(
+        &self,
+        resolutions: &[Resolution],
+    ) -> Result<ArtifactsResult, FetchError> {
+        let mut items: Vec<(Dependency, Publication, Artifact)> = resolutions
+            .iter()
+            .flat_map(|r| {
+                Self::resolution_artifacts(
+                    r,
+                    &self.classifiers,
+                    self.main_artifacts,
+                    self.artifact_types.as_ref(),
+                    self.classpath_order,
+                )
+            })
+            .collect();
+
+        for transform in &self.transform_artifacts {
+            items = transform(items);
+        }
+
+        let mut by_artifact: HashMap<Artifact, Vec<(Dependency, Publication)>> = HashMap::new();
+        for (dep, pub0, art) in &items {
+            let list = by_artifact.entry(art.clone()).or_default();
+            let pair = (dep.clone(), pub0.clone());
+            if !list.contains(&pair) {
+                list.push(pair);
+            }
+        }
+
+        let mut all_artifacts: Vec<Artifact> = Vec::new();
+        let mut seen = HashSet::new();
+        for (_, _, art) in &items {
+            if seen.insert(art.clone()) {
+                all_artifacts.push(art.clone());
+            }
+        }
+        for extra_fn in &self.extra_artifacts {
+            for art in extra_fn(&items) {
+                if seen.insert(art.clone()) {
+                    all_artifacts.push(art);
+                }
+            }
+        }
+
+        let fetched = fetch_artifacts(&all_artifacts, &self.cache, &self.other_caches).await?;
+
+        let mut full_detailed = Vec::new();
+        let mut full_extra = Vec::new();
+        for (art, file_opt) in fetched {
+            match by_artifact.get(&art) {
+                None => full_extra.push((art, file_opt)),
+                Some(pairs) => {
+                    for (dep, pub0) in pairs {
+                        full_detailed.push((
+                            dep.clone(),
+                            pub0.clone(),
+                            art.clone(),
+                            file_opt.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+
+        Ok(ArtifactsResult {
+            full_detailed_artifacts: full_detailed,
+            full_extra_artifacts: full_extra,
+        })
+    }
+
+    /// Downloads artifacts and returns `(Artifact, PathBuf)` pairs.
+    pub async fn run(&self) -> Result<Vec<(Artifact, PathBuf)>, FetchError> {
+        Ok(self.run_result().await?.artifacts())
+    }
+
+    /// Blocking wrapper around [`Self::run_result`].
+    pub fn run_result_blocking(&self) -> Result<ArtifactsResult, FetchError> {
+        block_on(self.run_result())
+    }
+
+    /// Blocking wrapper around [`Self::run`].
+    pub fn run_blocking(&self) -> Result<Vec<(Artifact, PathBuf)>, FetchError> {
+        block_on(self.run())
+    }
+}
+
+/// Downloads `artifacts` via `cache` with fallback to `other_caches`, preserving input order.
+pub async fn fetch_artifacts(
+    artifacts: &[Artifact],
+    cache: &dyn Cache,
+    other_caches: &[Arc<dyn Cache>],
+) -> Result<Vec<(Artifact, Option<PathBuf>)>, FetchError> {
+    if artifacts.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let mut caches: Vec<&dyn Cache> = Vec::with_capacity(1 + other_caches.len());
+    caches.push(cache);
+    for c in other_caches {
+        caches.push(&**c);
+    }
+
+    let mut remaining: Vec<Artifact> = artifacts.to_vec();
+    let mut downloaded: Vec<(Artifact, PathBuf)> = Vec::new();
+    let mut final_ignored: Vec<Artifact> = Vec::new();
+
+    for (idx, current_cache) in caches.iter().enumerate() {
+        let is_last = idx + 1 == caches.len();
+        let grouped = Artifacts::<FileCache>::group_artifacts(&remaining);
+        let results = with_logger(current_cache.logger(), None, async {
+            let mut acc: Vec<(Artifact, Result<PathBuf, ArtifactError>)> =
+                Vec::with_capacity(remaining.len());
+            for group in grouped {
+                let futs = group.into_iter().map(|artifact| async move {
+                    let res = current_cache.file(&artifact).await;
+                    (artifact, res)
+                });
+                acc.extend(join_all(futs).await);
+            }
+            acc
+        })
+        .await;
+
+        let mut ignored_errors: Vec<(Artifact, ArtifactError)> = Vec::new();
+        let mut errors: Vec<(Artifact, ArtifactError)> = Vec::new();
+
+        for (artifact, res) in results {
+            match res {
+                Ok(path) => downloaded.push((artifact, path)),
+                Err(err) if artifact.optional && (err.is_not_found() || err.is_forbidden()) => {
+                    ignored_errors.push((artifact, err));
+                }
+                Err(err) => errors.push((artifact, err)),
+            }
+        }
+
+        if is_last {
+            if !errors.is_empty() {
+                return Err(FetchError::DownloadingArtifacts { errors });
+            }
+            final_ignored = ignored_errors.into_iter().map(|(a, _)| a).collect();
+            break;
+        }
+
+        if errors.is_empty() && ignored_errors.is_empty() {
+            break;
+        }
+
+        let mut next_remaining: Vec<Artifact> = errors.into_iter().map(|(a, _)| a).collect();
+        next_remaining.extend(ignored_errors.into_iter().map(|(a, _)| a));
+        remaining = next_remaining;
+    }
+
+    let indices: HashMap<&Artifact, usize> =
+        artifacts.iter().enumerate().map(|(i, a)| (a, i)).collect();
+    let mut out: Vec<(Artifact, Option<PathBuf>)> =
+        downloaded.into_iter().map(|(a, p)| (a, Some(p))).collect();
+    out.extend(final_ignored.into_iter().map(|a| (a, None)));
+    out.sort_by_key(|(a, _)| indices.get(a).copied().unwrap_or(usize::MAX));
+    Ok(out)
+}
+
+/// Detailed result returned by [`Artifacts::run_result`].
+#[derive(Clone, Debug, Default)]
+pub struct ArtifactsResult {
+    pub full_detailed_artifacts: Vec<(Dependency, Publication, Artifact, Option<PathBuf>)>,
+    pub full_extra_artifacts: Vec<(Artifact, Option<PathBuf>)>,
+}
+
+impl ArtifactsResult {
+    #[must_use]
+    pub fn full_artifacts(&self) -> Vec<(Artifact, Option<PathBuf>)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (_, _, art, path_opt) in &self.full_detailed_artifacts {
+            let item = (art.clone(), path_opt.clone());
+            if seen.insert(item.clone()) {
+                out.push(item);
+            }
+        }
+        for item in &self.full_extra_artifacts {
+            if seen.insert(item.clone()) {
+                out.push(item.clone());
+            }
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn artifacts(&self) -> Vec<(Artifact, PathBuf)> {
+        self.full_artifacts()
+            .into_iter()
+            .filter_map(|(a, p)| p.map(|path| (a, path)))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn detailed_artifacts(&self) -> Vec<(Dependency, Publication, Artifact, PathBuf)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (dep, pub0, art, path_opt) in &self.full_detailed_artifacts {
+            if let Some(path) = path_opt {
+                let item = (dep.clone(), pub0.clone(), art.clone(), path.clone());
+                if seen.insert(item.clone()) {
+                    out.push(item);
+                }
+            }
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn extra_artifacts(&self) -> Vec<(Artifact, PathBuf)> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (art, path_opt) in &self.full_extra_artifacts {
+            if let Some(path) = path_opt {
+                let item = (art.clone(), path.clone());
+                if seen.insert(item.clone()) {
+                    out.push(item);
+                }
+            }
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn files(&self) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for (_, path_opt) in self.full_artifacts() {
+            if let Some(path) = path_opt
+                && seen.insert(path.clone())
+            {
+                out.push(path);
+            }
+        }
+        out
+    }
+}
