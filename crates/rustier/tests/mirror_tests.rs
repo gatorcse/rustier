@@ -5,7 +5,7 @@ use std::sync::Arc;
 use common::{MockCache, assert_resolution_clean, dep_};
 use rustier::{
     MavenMirror, MavenSettings, MavenSettingsMirror, Mirror, MirrorConfFile, Repositories,
-    ResolutionError, ResolutionParams, Resolve, TreeMirror, Versions,
+    ResolutionError, ResolutionParams, Resolve, TreeMirror, Versions, default_mirror_conf_files,
 };
 
 fn mirror_fixtures_dir() -> tempfile::TempDir {
@@ -183,33 +183,65 @@ async fn resolve_with_maven_tree_and_conf_file_mirrors() {
 
 #[tokio::test]
 async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
-    let default_resolve = Resolve::with_cache(MockCache::new());
-    let default_versions = Versions::with_cache(MockCache::new());
-    assert!(default_resolve.mirrors.is_empty());
-    assert!(default_versions.mirrors.is_empty());
+    let with_cache_resolve = Resolve::with_cache(MockCache::new());
+    let with_cache_versions = Versions::with_cache(MockCache::new());
+    assert!(with_cache_resolve.mirrors.is_empty());
+    assert!(with_cache_versions.mirrors.is_empty());
+    assert!(with_cache_resolve.mirror_conf_files.is_empty());
+    assert!(with_cache_versions.mirror_conf_files.is_empty());
+
+    let env_resolve = Resolve::new();
+    let env_versions = Versions::new();
+    let expected_conf_files: Vec<_> = default_mirror_conf_files()
+        .into_iter()
+        .map(|f| (f.path, f.optional))
+        .collect();
+    assert!(env_resolve.mirrors.is_empty());
+    assert!(env_versions.mirrors.is_empty());
     assert_eq!(
-        default_resolve
+        env_resolve
             .mirror_conf_files
             .iter()
-            .map(|f| (&f.path, f.optional))
+            .map(|f| (f.path.clone(), f.optional))
             .collect::<Vec<_>>(),
-        default_versions
+        expected_conf_files
+    );
+    assert_eq!(
+        env_versions
             .mirror_conf_files
             .iter()
-            .map(|f| (&f.path, f.optional))
-            .collect::<Vec<_>>()
+            .map(|f| (f.path.clone(), f.optional))
+            .collect::<Vec<_>>(),
+        expected_conf_files
     );
 
+    let fixtures = mirror_fixtures_dir();
+    let extra_conf = MirrorConfFile::new(fixtures.path().join("test-mirror.properties"), true);
     let custom_mirror = Mirror::Maven(MavenMirror::new(
         "https://mirror.example/m",
         vec!["*".to_owned()],
     ));
-    let replaced_resolve = default_resolve.with_mirrors(vec![custom_mirror.clone()]);
-    let replaced_versions = default_versions.with_mirrors(vec![custom_mirror]);
+    let replaced_resolve = with_cache_resolve
+        .add_mirror_conf_files([extra_conf.clone()])
+        .with_mirrors(vec![custom_mirror.clone()]);
+    let replaced_versions = with_cache_versions
+        .add_mirror_conf_files([extra_conf])
+        .with_mirrors(vec![custom_mirror]);
     assert!(replaced_resolve.mirror_conf_files.is_empty());
     assert!(replaced_versions.mirror_conf_files.is_empty());
+    assert!(
+        env_resolve
+            .with_mirrors(Vec::new())
+            .mirror_conf_files
+            .is_empty()
+    );
+    assert!(
+        env_versions
+            .with_mirrors(Vec::new())
+            .mirror_conf_files
+            .is_empty()
+    );
 
-    let fixtures = mirror_fixtures_dir();
     let missing_required =
         MirrorConfFile::new(fixtures.path().join("does-not-exist.properties"), false);
     let err = Resolve::with_cache(MockCache::new())

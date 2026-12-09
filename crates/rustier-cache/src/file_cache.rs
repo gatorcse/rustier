@@ -20,9 +20,9 @@ use crate::clock::{Clock, SystemClock, Ttl, parse_duration};
 use crate::credentials::{Credentials, DirectCredentials, default_credentials};
 use crate::error::ArtifactError;
 use crate::http::{
-    DownloadParams, HttpRequestConfig, default_user_agent, do_download, extract_last_modified,
-    extract_retry_after, file_mtime_millis, held_off_error, is_retryable_status,
-    send_with_redirects_and_auth, set_mtime_millis, write_checked_file_async,
+    DETERMINISTIC_USER_AGENT, DownloadParams, HttpRequestConfig, default_user_agent, do_download,
+    extract_last_modified, extract_retry_after, file_mtime_millis, held_off_error,
+    is_retryable_status, send_with_redirects_and_auth, set_mtime_millis, write_checked_file_async,
 };
 use crate::locks::{
     InFlightGuard, InFlightOutcome, InFlightRegistry, InFlightWaiter, try_acquire_file_lock_async,
@@ -50,6 +50,11 @@ struct RetryConfig {
     max_http_retry_after: Option<Duration>,
 }
 
+const DEFAULT_MAX_HTTP_RETRY_AFTER: Duration = Duration::from_secs(5);
+const CI_MAX_HTTP_RETRY_AFTER: Duration = Duration::from_secs(60);
+const DEFAULT_MAX_THROTTLE_WAIT: Duration = Duration::from_secs(60);
+const CI_MAX_THROTTLE_WAIT: Duration = Duration::from_secs(300);
+
 impl Default for RetryConfig {
     fn default() -> Self {
         Self {
@@ -60,25 +65,9 @@ impl Default for RetryConfig {
             poll_max_delay: Some(Duration::from_millis(200)),
             http_backoff_initial_delay: Duration::from_secs(1),
             http_backoff_max_delay: Some(Duration::from_secs(600)),
-            max_throttle_wait: Some(default_max_throttle_wait()),
-            max_http_retry_after: Some(default_max_http_retry_after()),
+            max_throttle_wait: Some(DEFAULT_MAX_THROTTLE_WAIT),
+            max_http_retry_after: Some(DEFAULT_MAX_HTTP_RETRY_AFTER),
         }
-    }
-}
-
-fn default_max_http_retry_after() -> Duration {
-    if env::var_os("CI").is_none() {
-        Duration::from_secs(5)
-    } else {
-        Duration::from_secs(60)
-    }
-}
-
-fn default_max_throttle_wait() -> Duration {
-    if env::var_os("CI").is_none() {
-        Duration::from_secs(60)
-    } else {
-        Duration::from_secs(300)
     }
 }
 
@@ -173,11 +162,17 @@ impl Default for FileCache {
 
 impl FileCache {
     /// Creates a [`FileCache`] initialized from environment variables (`COURSIER_CACHE`,
-    /// `COURSIER_MODE`, `COURSIER_TTL`, `COURSIER_CHECKSUMS`, `COURSIER_CREDENTIALS`, timeouts,
-    /// and standard `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` proxy settings).
+    /// `COURSIER_MODE`, `COURSIER_TTL`, `COURSIER_CHECKSUMS`, `COURSIER_CREDENTIALS`, `CI`,
+    /// timeouts, and standard `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` proxy settings).
     #[must_use]
     pub fn new() -> Self {
         let mut cache = Self::with_location(default_cache_dir());
+
+        if env::var_os("CI").is_some() {
+            cache.retry.max_http_retry_after = Some(CI_MAX_HTTP_RETRY_AFTER);
+            cache.retry.max_throttle_wait = Some(CI_MAX_THROTTLE_WAIT);
+            cache = cache.rebuild_default_throttle();
+        }
 
         if let Ok(mode) = env::var("COURSIER_MODE")
             && !mode.trim().is_empty()
@@ -214,6 +209,7 @@ impl FileCache {
         }
 
         cache.proxy_config = ProxyConfig::SystemEnv;
+        cache.user_agent = Some(default_user_agent());
         cache.credentials = default_credentials();
         cache.resolved_credentials = Arc::new(std::sync::Mutex::new(None));
         cache
@@ -634,8 +630,10 @@ impl FileCache {
         out
     }
 
-    fn effective_user_agent(&self) -> String {
-        self.user_agent.clone().unwrap_or_else(default_user_agent)
+    fn effective_user_agent(&self) -> &str {
+        self.user_agent
+            .as_deref()
+            .unwrap_or(DETERMINISTIC_USER_AGENT)
     }
 
     fn is_in_cache_dir(&self, path: &Path) -> bool {
@@ -1270,7 +1268,7 @@ impl FileCache {
                     Method::HEAD,
                     artifact,
                     all_creds,
-                    &ua,
+                    ua,
                 ))
                 .await;
 
@@ -1434,7 +1432,7 @@ impl FileCache {
             Method::HEAD,
             artifact,
             all_creds,
-            &ua,
+            ua,
         ))
         .await;
 
@@ -1755,7 +1753,7 @@ impl FileCache {
                 follow_http_to_https: self.follow_http_to_https_redirections,
                 follow_https_to_http: self.follow_https_to_http_redirections,
                 max_redirections: self.max_redirections,
-                user_agent: &ua,
+                user_agent: ua,
                 client: &client,
                 clock: &self.clock,
                 host_throttle: &self.host_throttle,
@@ -2287,5 +2285,197 @@ fn read_local_directory(dir: &Path, links: bool) -> Result<String, ArtifactError
         Ok(names.join("\n"))
     } else {
         Ok(render_directory_html(&names))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+
+    static ENV_MUTEX: Mutex<()> = Mutex::new(());
+
+    struct EnvGuard {
+        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
+    }
+
+    impl EnvGuard {
+        fn set(vars: &[(&'static str, Option<&str>)]) -> Self {
+            let mut saved = Vec::with_capacity(vars.len());
+            for &(key, val) in vars {
+                saved.push((key, env::var_os(key)));
+                unsafe {
+                    match val {
+                        Some(v) => env::set_var(key, v),
+                        None => env::remove_var(key),
+                    }
+                }
+            }
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (key, prev) in self.saved.drain(..).rev() {
+                unsafe {
+                    match prev {
+                        Some(v) => env::set_var(key, v),
+                        None => env::remove_var(key),
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn with_location_uses_deterministic_non_ci_defaults() {
+        let _lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let _env = EnvGuard::set(&[
+            ("CI", Some("true")),
+            ("COURSIER_MODE", Some("offline")),
+            ("COURSIER_TTL", Some("0s")),
+            ("COURSIER_CHECKSUMS", Some("MD5")),
+            ("COURSIER_CREDENTIALS", Some("example.com user:pass")),
+            ("COURSIER_CONNECT_TIMEOUT", Some("1s")),
+            ("COURSIER_READ_TIMEOUT", Some("1s")),
+            ("COURSIER_MAX_HTTP_RETRY_AFTER", Some("inf")),
+            ("COURSIER_MAX_THROTTLE_WAIT", Some("300s")),
+            ("HTTP_PROXY", Some("http://127.0.0.1:9")),
+            ("HTTPS_PROXY", Some("http://127.0.0.1:9")),
+        ]);
+
+        let cache = FileCache::with_location(tmp.path().join("cache"));
+        assert_eq!(
+            cache.retry.max_http_retry_after,
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(cache.retry.max_throttle_wait, Some(Duration::from_secs(60)));
+        assert_eq!(
+            cache.effective_user_agent(),
+            "Coursier/2.1 (+https://github.com/coursier)"
+        );
+        assert!(matches!(cache.proxy_config, ProxyConfig::Disabled));
+        assert!(cache.credentials.is_empty());
+        assert_eq!(cache.cache_policies, CachePolicy::default_policies());
+        assert_eq!(cache.checksums, default_checksums());
+        assert_eq!(cache.ttl, Some(Ttl::default()));
+        assert_eq!(cache.connect_timeout, Some(Duration::from_secs(30)));
+        assert_eq!(cache.read_timeout, Some(Duration::from_secs(60)));
+
+        // Host throttle was built with the 5s max_http_retry_after cap, not CI's 60s.
+        let url = "https://example.com/artifact.jar";
+        cache
+            .host_throttle
+            .rate_limited(url, Some(Duration::from_secs(6)));
+        assert!(matches!(
+            cache.host_throttle.hold_off(url),
+            HoldOff::TooLong(_)
+        ));
+    }
+
+    #[test]
+    fn new_applies_ci_defaults_rebuilds_throttle_and_respects_overrides() {
+        let _lock = ENV_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = tempfile::tempdir().unwrap();
+        let cache_dir = tmp.path().join("cache");
+        let cache_str = cache_dir.to_str().unwrap();
+
+        {
+            let _env = EnvGuard::set(&[
+                ("COURSIER_CACHE", Some(cache_str)),
+                ("CI", Some("1")),
+                ("COURSIER_MAX_HTTP_RETRY_AFTER", None),
+                ("COURSIER_MAX_THROTTLE_WAIT", None),
+            ]);
+
+            let cache = FileCache::new();
+            assert_eq!(
+                cache.retry.max_http_retry_after,
+                Some(Duration::from_secs(60))
+            );
+            assert_eq!(
+                cache.retry.max_throttle_wait,
+                Some(Duration::from_secs(300))
+            );
+            assert_eq!(
+                cache.effective_user_agent(),
+                "Coursier/2.1 (+https://github.com/coursier; ci)"
+            );
+            assert!(matches!(cache.proxy_config, ProxyConfig::SystemEnv));
+
+            // Host throttle was rebuilt with CI's 60s cap: 10s waits, 61s is TooLong.
+            let url_wait = "https://example.com/wait.jar";
+            cache
+                .host_throttle
+                .rate_limited(url_wait, Some(Duration::from_secs(10)));
+            assert!(matches!(
+                cache.host_throttle.hold_off(url_wait),
+                HoldOff::Wait(_)
+            ));
+
+            let url_too_long = "https://example.com/too-long.jar";
+            cache
+                .host_throttle
+                .rate_limited(url_too_long, Some(Duration::from_secs(61)));
+            assert!(matches!(
+                cache.host_throttle.hold_off(url_too_long),
+                HoldOff::TooLong(_)
+            ));
+        }
+
+        {
+            let _env = EnvGuard::set(&[
+                ("COURSIER_CACHE", Some(cache_str)),
+                ("CI", None),
+                ("COURSIER_MAX_HTTP_RETRY_AFTER", None),
+                ("COURSIER_MAX_THROTTLE_WAIT", None),
+            ]);
+
+            let cache = FileCache::new();
+            assert_eq!(
+                cache.retry.max_http_retry_after,
+                Some(Duration::from_secs(5))
+            );
+            assert_eq!(cache.retry.max_throttle_wait, Some(Duration::from_secs(60)));
+            assert_eq!(
+                cache.effective_user_agent(),
+                "Coursier/2.1 (+https://github.com/coursier)"
+            );
+        }
+
+        {
+            let _env = EnvGuard::set(&[
+                ("COURSIER_CACHE", Some(cache_str)),
+                ("CI", Some("1")),
+                ("COURSIER_MAX_HTTP_RETRY_AFTER", Some("12s")),
+                ("COURSIER_MAX_THROTTLE_WAIT", Some("45s")),
+            ]);
+
+            let cache = FileCache::new();
+            assert_eq!(
+                cache.retry.max_http_retry_after,
+                Some(Duration::from_secs(12))
+            );
+            assert_eq!(cache.retry.max_throttle_wait, Some(Duration::from_secs(45)));
+            let url_ok = "https://example.com/ok.jar";
+            cache
+                .host_throttle
+                .rate_limited(url_ok, Some(Duration::from_secs(10)));
+            assert!(matches!(
+                cache.host_throttle.hold_off(url_ok),
+                HoldOff::Wait(_)
+            ));
+            let url_over = "https://example.com/over.jar";
+            cache
+                .host_throttle
+                .rate_limited(url_over, Some(Duration::from_secs(13)));
+            assert!(matches!(
+                cache.host_throttle.hold_off(url_over),
+                HoldOff::TooLong(_)
+            ));
+        }
     }
 }

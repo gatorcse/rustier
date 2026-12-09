@@ -11,6 +11,7 @@ use crate::cache_ext::{Cache, with_logger};
 use crate::defaults::{default_mirror_conf_files, default_repositories};
 use crate::error::CoursierError;
 use crate::mirror::{Mirror, MirrorConfFile};
+use crate::repositories::Repositories;
 
 /// High-level async version-listing builder (`coursier.Versions`).
 #[derive(Clone)]
@@ -29,22 +30,26 @@ impl Default for Versions<FileCache> {
 }
 
 impl Versions<FileCache> {
-    /// Creates a [`Versions`] builder using default [`FileCache`] and default repositories.
+    /// Creates a [`Versions`] builder using [`FileCache::new()`], default repositories,
+    /// and default mirror config files.
     #[must_use]
     pub fn new() -> Self {
         Self::with_cache(FileCache::new())
+            .with_repositories(default_repositories())
+            .add_mirror_conf_files(default_mirror_conf_files())
     }
 }
 
 impl<C: Cache> Versions<C> {
-    /// Creates a [`Versions`] builder using `cache`.
+    /// Creates a [`Versions`] builder using `cache` with deterministic defaults
+    /// (Maven Central only and no ambient mirror config files).
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
         Self {
             cache,
             module: None,
-            repositories: default_repositories(),
-            mirror_conf_files: default_mirror_conf_files(),
+            repositories: Repositories::hard_coded_default_repositories(),
+            mirror_conf_files: Vec::new(),
             mirrors: Vec::new(),
         }
     }
