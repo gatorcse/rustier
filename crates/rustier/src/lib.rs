@@ -25,8 +25,8 @@ pub use artifacts::{Artifacts, ArtifactsResult, fetch_artifacts};
 pub use cache_ext::Cache;
 pub use defaults::{
     DEFAULT_SCALA_VERSION, default_mirror_conf_files, default_mirrors, default_repositories,
-    default_repositories_from_str, default_scala_version_constraint, system_jdk_version,
-    system_os_info,
+    default_repositories_from_str, default_scala_version_constraint, os_info_for,
+    system_jdk_version, system_os_info,
 };
 pub use error::{CoursierError, FetchError, ResolutionError};
 pub use fetch::{Fetch, FetchResult};
