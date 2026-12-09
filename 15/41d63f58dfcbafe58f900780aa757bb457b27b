@@ -1,0 +1,18 @@
+.github/workflows/ci.yml
+  h_1f1269b1d0739b 52
+crates/rustier/tests/common/mod.rs
+  h_1f1269b1d0739b 284-308
+mise.toml
+  h_1f1269b1d0739b 16-19,26-40,43-50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1541d63f58dfcbafe58f900780aa757bb457b27b",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
