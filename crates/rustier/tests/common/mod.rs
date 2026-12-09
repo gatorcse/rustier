@@ -281,9 +281,31 @@ impl TestHttpServer {
             while !stop_flag.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        let mut buf = [0u8; 8192];
-                        let n = stream.read(&mut buf).unwrap_or(0);
-                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                        let mut buf = Vec::with_capacity(4096);
+                        let mut tmp = [0u8; 1024];
+                        loop {
+                            match stream.read(&mut tmp) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    buf.extend_from_slice(&tmp[..n]);
+                                    if buf.windows(4).any(|w| w == b"\r\n\r\n")
+                                        || buf.len() >= 16 * 1024
+                                    {
+                                        break;
+                                    }
+                                }
+                                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {
+                                    continue;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        if buf.is_empty() {
+                            continue;
+                        }
+                        let req = String::from_utf8_lossy(&buf);
                         let mut first_line = req.lines().next().unwrap_or("").split_whitespace();
                         let method = first_line.next().unwrap_or("GET");
                         let raw_path = first_line.next().unwrap_or("/");
