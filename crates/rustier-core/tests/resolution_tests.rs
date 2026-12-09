@@ -1,16 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use rustier_core::maven::{MavenRepository, default_configurations};
 use rustier_core::parse::parse_dependency;
 use rustier_core::resolution::{DependencyFilterFn, project_properties, resolve_properties_map};
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
-    Activation, ActivationOs, Artifact, ArtifactSource, ArtifactSourceRef, BomDependency,
-    Classifier, Configuration, Conflict, Dependency, DependencyManagementKey,
-    DependencyManagementValues, LayeredProperties, Module, ModuleName, Organization, Overrides,
-    Profile, Project, PropertyExpr, PropertyValueLookup, Repository, Resolution, ResolutionProcess,
-    SyncArtifactFetch, TestRepository,
+    Activation, ActivationOs, Artifact, ArtifactFetch, ArtifactSource, ArtifactSourceRef,
+    BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency,
+    DependencyManagementKey, DependencyManagementValues, LayeredProperties, Module, ModuleName,
+    Organization, Overrides, Profile, Project, PropertyExpr, PropertyValueLookup, Repository,
+    Resolution, ResolutionProcess, SyncArtifactFetch, TestRepository,
 };
 
 fn mod_(s: &str) -> Module {
@@ -1646,4 +1646,295 @@ fn errors_and_dependency_artifacts_non_classpath_order_are_deterministic() {
         .map(|(d, _, _)| d.module.name.as_str())
         .collect();
     assert_eq!(mod_names, vec!["a-mod", "z-mod"]);
+}
+
+type MultiPassHandler =
+    Box<dyn Fn(Option<usize>, &Artifact) -> Result<String, String> + Send + Sync>;
+
+struct MultiPassMockFetch {
+    passes: usize,
+    calls: Mutex<Vec<(Option<usize>, String)>>,
+    handler: MultiPassHandler,
+}
+
+impl MultiPassMockFetch {
+    fn new<F>(passes: usize, handler: F) -> Self
+    where
+        F: Fn(Option<usize>, &Artifact) -> Result<String, String> + Send + Sync + 'static,
+    {
+        Self {
+            passes,
+            calls: Mutex::new(Vec::new()),
+            handler: Box::new(handler),
+        }
+    }
+
+    fn calls(&self) -> Vec<(Option<usize>, String)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl ArtifactFetch for MultiPassMockFetch {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((None, artifact.url.clone()));
+        Box::pin(std::future::ready((self.handler)(None, &artifact)))
+    }
+
+    fn fetch_passes(&self) -> usize {
+        self.passes
+    }
+
+    fn fetch_pass<'a>(
+        &'a self,
+        pass: usize,
+        artifact: Artifact,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((Some(pass), artifact.url.clone()));
+        Box::pin(std::future::ready((self.handler)(Some(pass), &artifact)))
+    }
+}
+
+fn minimal_pom(group: &str, artifact: &str, version: &str) -> String {
+    format!(
+        r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>{group}</groupId>
+  <artifactId>{artifact}</artifactId>
+  <version>{version}</version>
+</project>"#
+    )
+}
+
+fn metadata_xml(group: &str, artifact: &str, latest: &str, versions: &[&str]) -> String {
+    let vers: String = versions
+        .iter()
+        .map(|v| format!("<version>{v}</version>"))
+        .collect::<Vec<_>>()
+        .join("");
+    format!(
+        r#"<metadata>
+  <groupId>{group}</groupId>
+  <artifactId>{artifact}</artifactId>
+  <versioning>
+    <latest>{latest}</latest>
+    <versions>{vers}</versions>
+  </versioning>
+</metadata>"#
+    )
+}
+
+#[test]
+fn fetch_one_uses_pass_outer_repo_inner_ordering() {
+    let repo1: Arc<dyn Repository> = Arc::new(MavenRepository::new("https://repo1.example/m2"));
+    let repo2: Arc<dyn Repository> = Arc::new(MavenRepository::new("https://repo2.example/m2"));
+    let repos = vec![repo1, repo2];
+
+    let module = mod_("com.example:demo");
+    let constraint = vc("1.0.0");
+
+    // Pass 0 hits repo2 (absent from repo1 in pass 0, even though repo1 would hit in pass 1).
+    let fetcher =
+        MultiPassMockFetch::new(2, |pass, artifact| match (pass, artifact.url.as_str()) {
+            (Some(0), "https://repo2.example/m2/com/example/demo/1.0.0/demo-1.0.0.pom") => {
+                Ok(minimal_pom("com.example", "demo", "1.0.0"))
+            }
+            (Some(1), "https://repo1.example/m2/com/example/demo/1.0.0/demo-1.0.0.pom") => {
+                Ok(minimal_pom("com.example", "demo", "1.0.0"))
+            }
+            (Some(p), url) => Err(format!("pass {p} miss for {url}")),
+            (None, url) => Err(format!("unexpected combined fetch for {url}")),
+        });
+
+    let (source, proj) = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+        &repos,
+        &module,
+        &constraint,
+        &fetcher,
+    ))
+    .expect("pass 0 on repo2 should succeed");
+
+    assert_eq!(proj.version, Version::new("1.0.0"));
+    assert!(source.repr().contains("https://repo2.example/m2"));
+    assert_eq!(
+        fetcher.calls(),
+        vec![
+            (
+                Some(0),
+                "https://repo1.example/m2/com/example/demo/1.0.0/demo-1.0.0.pom".to_owned(),
+            ),
+            (
+                Some(0),
+                "https://repo2.example/m2/com/example/demo/1.0.0/demo-1.0.0.pom".to_owned(),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn fetch_one_returns_last_pass_errors_on_total_failure() {
+    let repo1: Arc<dyn Repository> = Arc::new(MavenRepository::new("https://repo1.example/m2"));
+    let repo2: Arc<dyn Repository> = Arc::new(MavenRepository::new("https://repo2.example/m2"));
+    let repos = vec![repo1, repo2];
+
+    let module = mod_("com.example:missing");
+    let constraint = vc("1.0.0");
+
+    let fetcher = MultiPassMockFetch::new(2, |pass, artifact| {
+        let p = pass.expect("fetch_one should invoke fetch_pass");
+        let repo_tag = if artifact.url.contains("repo1.example") {
+            "repo1"
+        } else {
+            "repo2"
+        };
+        Err(format!("pass-{p} {repo_tag} error"))
+    });
+
+    let errs = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+        &repos,
+        &module,
+        &constraint,
+        &fetcher,
+    ))
+    .expect_err("all passes should fail");
+
+    assert_eq!(
+        errs,
+        vec![
+            "pass-1 repo1 error".to_owned(),
+            "pass-1 repo2 error".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn fetch_one_latest_integration_discovers_across_repos_and_fetches_pom_multipass() {
+    let repo1: Arc<dyn Repository> = Arc::new(MavenRepository::new("https://repo1.example/m2"));
+    let repo2: Arc<dyn Repository> = Arc::new(MavenRepository::new("https://repo2.example/m2"));
+    let repos = vec![repo1, repo2];
+
+    let module = mod_("com.example:snap");
+    let constraint = vc("latest.integration");
+
+    // 1) Discovery runs combined fetch() across all repos; winning POM fetch runs pass 0 -> pass 1 on repo2.
+    let fetcher =
+        MultiPassMockFetch::new(2, |pass, artifact| match (pass, artifact.url.as_str()) {
+            (None, "https://repo1.example/m2/com/example/snap/maven-metadata.xml") => Ok(
+                metadata_xml("com.example", "snap", "1.0-SNAPSHOT", &["1.0-SNAPSHOT"]),
+            ),
+            (None, "https://repo2.example/m2/com/example/snap/maven-metadata.xml") => Ok(
+                metadata_xml("com.example", "snap", "2.0-SNAPSHOT", &["2.0-SNAPSHOT"]),
+            ),
+            (
+                Some(0),
+                "https://repo2.example/m2/com/example/snap/2.0-SNAPSHOT/snap-2.0-SNAPSHOT.pom",
+            ) => Err("pass-0 local miss".to_owned()),
+            (
+                Some(1),
+                "https://repo2.example/m2/com/example/snap/2.0-SNAPSHOT/snap-2.0-SNAPSHOT.pom",
+            ) => Ok(minimal_pom("com.example", "snap", "2.0-SNAPSHOT")),
+            (Some(p), url) => Err(format!("pass-{p} miss for {url}")),
+            (None, url) => Err(format!("combined miss for {url}")),
+        });
+
+    let (source, proj) = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+        &repos,
+        &module,
+        &constraint,
+        &fetcher,
+    ))
+    .expect("latest.integration should resolve winning repo2 2.0-SNAPSHOT on pass 1");
+
+    assert_eq!(proj.version, Version::new("2.0-SNAPSHOT"));
+    assert!(source.repr().contains("https://repo2.example/m2"));
+    assert_eq!(
+        fetcher.calls(),
+        vec![
+            (
+                None,
+                "https://repo1.example/m2/com/example/snap/maven-metadata.xml".to_owned(),
+            ),
+            (
+                None,
+                "https://repo2.example/m2/com/example/snap/maven-metadata.xml".to_owned(),
+            ),
+            (
+                Some(0),
+                "https://repo2.example/m2/com/example/snap/2.0-SNAPSHOT/snap-2.0-SNAPSHOT.pom"
+                    .to_owned(),
+            ),
+            (
+                Some(0),
+                "https://repo2.example/m2/com/example/snap/2.0-SNAPSHOT/maven-metadata.xml"
+                    .to_owned(),
+            ),
+            (
+                Some(1),
+                "https://repo2.example/m2/com/example/snap/2.0-SNAPSHOT/snap-2.0-SNAPSHOT.pom"
+                    .to_owned(),
+            ),
+        ]
+    );
+
+    // 2) If all POM passes fail, Latest::Integration returns the last pass's error at selected_repo_idx.
+    let fail_pom_fetcher =
+        MultiPassMockFetch::new(2, |pass, artifact| match (pass, artifact.url.as_str()) {
+            (None, "https://repo1.example/m2/com/example/snap/maven-metadata.xml") => Ok(
+                metadata_xml("com.example", "snap", "1.0-SNAPSHOT", &["1.0-SNAPSHOT"]),
+            ),
+            (None, "https://repo2.example/m2/com/example/snap/maven-metadata.xml") => Ok(
+                metadata_xml("com.example", "snap", "2.0-SNAPSHOT", &["2.0-SNAPSHOT"]),
+            ),
+            (Some(p), _) => Err(format!("pom pass-{p} failed")),
+            (None, url) => Err(format!("combined miss for {url}")),
+        });
+
+    let errs = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+        &repos,
+        &module,
+        &constraint,
+        &fail_pom_fetcher,
+    ))
+    .expect_err("all POM passes failed");
+    assert_eq!(errs, vec![String::new(), "pom pass-1 failed".to_owned()]);
+}
+
+#[test]
+fn fetch_one_handles_zero_passes_gracefully() {
+    let mut map1 = HashMap::new();
+    map1.insert(
+        (mod_("com.example:zero"), vc("1.0-SNAPSHOT")),
+        project("com.example:zero", "1.0-SNAPSHOT"),
+    );
+    let repo1: Arc<dyn Repository> = Arc::new(TestRepository::with_name("repo1", map1));
+    let repo2: Arc<dyn Repository> = Arc::new(TestRepository::with_name("repo2", HashMap::new()));
+    let repos = vec![repo1, repo2];
+
+    let zero_fetcher = MultiPassMockFetch::new(0, |_, _| Err("should not be called".to_owned()));
+
+    let err_exact = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+        &repos,
+        &mod_("com.example:zero"),
+        &vc("1.0-SNAPSHOT"),
+        &zero_fetcher,
+    ))
+    .expect_err("0 passes should fail gracefully for exact constraint");
+    assert!(!err_exact.is_empty());
+
+    let err_latest = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+        &repos,
+        &mod_("com.example:zero"),
+        &vc("latest.integration"),
+        &zero_fetcher,
+    ))
+    .expect_err("0 passes should fail gracefully for latest.integration");
+    assert_eq!(err_latest.len(), 2);
+    assert!(!err_latest[0].is_empty());
+    assert_eq!(err_latest[1], "");
+    assert!(zero_fetcher.calls().is_empty());
 }
