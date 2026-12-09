@@ -1,0 +1,24 @@
+mise.toml
+  h_1f1269b1d0739b 1-26
+.github/workflows/ci.yml
+  h_1f1269b1d0739b 1-52
+.gitignore
+  h_1f1269b1d0739b 6
+.mbx.toml
+  h_1f1269b1d0739b 1-13
+Cargo.toml
+  h_1f1269b1d0739b 35-49
+rust-toolchain.toml
+  h_1f1269b1d0739b 1-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2e49bde75d86a4d29d3d70efd732f1dbb1778095",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
