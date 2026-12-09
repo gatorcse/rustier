@@ -1,0 +1,13 @@
+# Workspace-level Mr. Boxington (mbx) configuration.
+# Machine-specific budgets and paths belong in the global mbx config (`mbx settings`).
+
+[linker]
+default = "system"
+
+[linker.profiles.dev]
+x86_64-unknown-linux-gnu = "rust-lld"
+aarch64-unknown-linux-gnu = "rust-lld"
+
+[linker.profiles.test]
+x86_64-unknown-linux-gnu = "rust-lld"
+aarch64-unknown-linux-gnu = "rust-lld"

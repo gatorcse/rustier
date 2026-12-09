@@ -3,3 +3,4 @@
 /.worktrees/
 /tests/fixtures/
 .DS_Store
+mise.local.toml
