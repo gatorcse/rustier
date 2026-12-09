@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use common::{MockResponse, MockServer};
 use rustier_cache::{ArtifactError, CachePolicy, FileCache, FixedClock, Ttl};
-use rustier_core::Artifact;
+use rustier_core::{Artifact, ArtifactFetch};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalState {
@@ -442,4 +442,174 @@ async fn policy_matrix_covers_all_12_policies() {
         ExpectedOutcome::Forbidden,
     )
     .await;
+}
+
+#[tokio::test]
+async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_links() {
+    let server = MockServer::start(|req| match req.path.as_str() {
+        "/repo/ok.pom" => MockResponse::ok("<project/>").with_header("Last-Modified", LAST_MOD_1),
+        "/repo/missing.pom" => MockResponse::not_found(),
+        "/repo/unauth.pom" => MockResponse::status(401, "unauthorized")
+            .with_header("WWW-Authenticate", "Basic realm=\"nexus\""),
+        "/repo/forbidden.pom" => MockResponse::status(403, "forbidden"),
+        "/repo/versions/" => MockResponse::ok(
+            r#"<html><body><a href="1.0/">1.0/</a><a href="2.0/">2.0/</a></body></html>"#,
+        ),
+        _ => MockResponse::not_found(),
+    })
+    .await;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = FileCache::with_location(tmp.path().join("cache"))
+        .with_ttl(Some(Ttl::Finite(TTL)))
+        .with_checksums(Vec::new())
+        .with_clock(Arc::new(FixedClock::from_epoch_millis(SEED_MILLIS)));
+
+    // cache_policies() exposes defaults and custom policies
+    assert_eq!(
+        cache.cache_policies(),
+        CachePolicy::default_policies().as_slice()
+    );
+    assert_eq!(cache.fetch_passes(), 2);
+
+    let custom_policies = vec![CachePolicy::LocalOnly, CachePolicy::FetchMissing];
+    let custom_cache = cache.clone().with_cache_policies(custom_policies.clone());
+    assert_eq!(custom_cache.cache_policies(), custom_policies.as_slice());
+    assert_eq!(custom_cache.fetch_passes(), 2);
+
+    // 1. Local miss under LocalOnly -> NotFound { permanent: None }
+    let ok_url = format!("{}/repo/ok.pom", server.base_url);
+    let mut ok_art = Artifact::new(&ok_url);
+    ok_art.changing = true;
+    let err_local_miss = cache
+        .fetch_text_per_policy(&ok_art, CachePolicy::LocalOnly)
+        .await
+        .expect_err("expected local miss");
+    assert!(
+        matches!(
+            err_local_miss,
+            ArtifactError::NotFound {
+                permanent: None,
+                ..
+            }
+        ),
+        "expected NotFound {{ permanent: None }}, got {err_local_miss:?}"
+    );
+    assert!(server.requests().is_empty());
+
+    // 2. Remote 404 under FetchMissing -> NotFound { permanent: Some(true) }
+    let missing_art = Artifact::new(format!("{}/repo/missing.pom", server.base_url));
+    let err_remote_404 = cache
+        .fetch_text_per_policy(&missing_art, CachePolicy::FetchMissing)
+        .await
+        .expect_err("expected remote 404");
+    assert!(
+        matches!(
+            err_remote_404,
+            ArtifactError::NotFound {
+                permanent: Some(true),
+                ..
+            }
+        ),
+        "expected NotFound {{ permanent: Some(true) }}, got {err_remote_404:?}"
+    );
+
+    // 3. Expired local changing file under LocalOnlyIfValid -> FileTooOldOrNotFound
+    let fetched = cache
+        .fetch_text_per_policy(&ok_art, CachePolicy::FetchMissing)
+        .await
+        .expect("initial fetch should succeed");
+    assert_eq!(fetched, "<project/>");
+
+    let stale_cache = cache
+        .clone()
+        .with_clock(Arc::new(FixedClock::from_epoch_millis(STALE_MILLIS)));
+    let err_too_old = stale_cache
+        .fetch_text_per_policy(&ok_art, CachePolicy::LocalOnlyIfValid)
+        .await
+        .expect_err("expected FileTooOldOrNotFound");
+    assert!(
+        matches!(err_too_old, ArtifactError::FileTooOldOrNotFound { .. }),
+        "expected FileTooOldOrNotFound, got {err_too_old:?}"
+    );
+
+    // 4. Unauthorized (401) and Forbidden (403)
+    let unauth_art = Artifact::new(format!("{}/repo/unauth.pom", server.base_url));
+    let err_unauth = cache
+        .fetch_text_per_policy(&unauth_art, CachePolicy::FetchMissing)
+        .await
+        .expect_err("expected Unauthorized");
+    assert!(
+        matches!(
+            err_unauth,
+            ArtifactError::Unauthorized {
+                realm: Some(ref r),
+                ..
+            } if r == "nexus"
+        ),
+        "expected Unauthorized with realm nexus, got {err_unauth:?}"
+    );
+
+    let forbidden_art = Artifact::new(format!("{}/repo/forbidden.pom", server.base_url));
+    let err_forbidden = cache
+        .fetch_text_per_policy(&forbidden_art, CachePolicy::FetchMissing)
+        .await
+        .expect_err("expected Forbidden");
+    assert!(
+        matches!(err_forbidden, ArtifactError::Forbidden { .. }),
+        "expected Forbidden, got {err_forbidden:?}"
+    );
+
+    // 5. /.links suffix stripping (remote HTML listing + missing .directory local error)
+    let links_art = Artifact::new(format!("{}/repo/versions/.links", server.base_url));
+    let err_links_local = cache
+        .fetch_text_per_policy(&links_art, CachePolicy::LocalOnly)
+        .await
+        .expect_err("expected local miss before download");
+    assert!(matches!(
+        err_links_local,
+        ArtifactError::NotFound {
+            permanent: None,
+            ..
+        }
+    ));
+
+    let links_text = cache
+        .fetch_text_per_policy(&links_art, CachePolicy::FetchMissing)
+        .await
+        .expect("/.links fetch should parse directory listing");
+    assert_eq!(links_text, "1.0/\n2.0/");
+
+    // Cached directory entry without a `.directory` file maps to NotFound { permanent: None }.
+    let raw_dir_url = format!("{}/repo/raw-dir", server.base_url);
+    let raw_dir_path = cache.local_file(&raw_dir_url, None).unwrap();
+    std::fs::create_dir_all(&raw_dir_path).unwrap();
+    let err_missing_dot_dir = cache
+        .fetch_text_per_policy(&Artifact::new(&raw_dir_url), CachePolicy::LocalOnly)
+        .await
+        .expect_err("missing .directory should error");
+    assert!(
+        matches!(
+            err_missing_dot_dir,
+            ArtifactError::NotFound {
+                permanent: None,
+                ..
+            }
+        ),
+        "expected NotFound {{ permanent: None }}, got {err_missing_dot_dir:?}"
+    );
+
+    // 6. Local file:// directory with /.links
+    let local_dir = tmp.path().join("local-versions");
+    std::fs::create_dir_all(local_dir.join("1.0")).unwrap();
+    std::fs::create_dir_all(local_dir.join("2.0")).unwrap();
+    let local_dir_url = url::Url::from_directory_path(&local_dir)
+        .unwrap()
+        .to_string();
+    let local_links_art = Artifact::new(format!("{local_dir_url}.links"));
+    let local_links_text = cache
+        .fetch_text_per_policy(&local_links_art, CachePolicy::LocalOnly)
+        .await
+        .expect("local file:// /.links should list entries");
+    assert_eq!(local_links_text, "1.0/\n2.0/");
 }

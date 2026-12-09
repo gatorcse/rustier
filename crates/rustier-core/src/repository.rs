@@ -87,6 +87,24 @@ impl From<Arc<dyn ArtifactSource>> for ArtifactSourceRef {
 pub trait ArtifactFetch: Send + Sync {
     /// Fetches textual metadata (POM, `maven-metadata.xml`, directory listing) for `artifact`.
     fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>>;
+
+    /// Returns the number of sequential fetch passes (such as cache policy tiers) to try
+    /// across repositories before failing.
+    fn fetch_passes(&self) -> usize {
+        1
+    }
+
+    /// Fetches `artifact` using the specific 0-based `pass` index.
+    ///
+    /// Fetchers that do not distinguish passes fall back to [`ArtifactFetch::fetch`].
+    fn fetch_pass<'a>(
+        &'a self,
+        pass: usize,
+        artifact: Artifact,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        let _ = pass;
+        self.fetch(artifact)
+    }
 }
 
 /// Synchronous [`ArtifactFetch`] adapter wrapping a closure.

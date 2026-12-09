@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rustier_versions::{Latest, Version, VersionConstraint};
 
-use crate::definitions::{Module, Project};
+use crate::definitions::{Artifact, Module, Project};
 use crate::repository::{ArtifactFetch, ArtifactSourceRef, BoxFuture, Repository, block_on_ready};
 use crate::resolution::{ModuleVersionConstraint, Resolution};
 
@@ -133,8 +133,8 @@ impl ResolutionProcess {
         block_on_ready(self.run_async(|batch| std::future::ready(fetch(batch)), max_iterations))
     }
 
-    /// Resolves `module` / `constraint` against `repositories` left-to-right (with
-    /// cross-repository max selection when `constraint` uses [`Latest::Integration`]).
+    /// Resolves `module` / `constraint` against `repositories` left-to-right across fetch passes
+    /// (with cross-repository max selection when `constraint` uses [`Latest::Integration`]).
     pub fn fetch_one<'a>(
         repositories: &'a [Arc<dyn Repository>],
         module: &'a Module,
@@ -146,17 +146,30 @@ impl ResolutionProcess {
                 return fetch_one_latest_integration(repositories, module, constraint, fetch).await;
             }
 
-            let mut errors = Vec::with_capacity(repositories.len());
-            for repo in repositories {
-                match repo
-                    .find_from_version_constraint(module, constraint, fetch)
-                    .await
-                {
-                    Ok(found) => return Ok(found),
-                    Err(err) => errors.push(err),
-                }
+            let passes = fetch.fetch_passes();
+            if passes == 0 {
+                return Err(vec![format!(
+                    "No fetch passes configured for {}",
+                    module.repr()
+                )]);
             }
-            Err(errors)
+
+            let mut last_errors = Vec::new();
+            for pass in 0..passes {
+                let pass_fetch = PassArtifactFetch { inner: fetch, pass };
+                let mut errors = Vec::with_capacity(repositories.len());
+                for repo in repositories {
+                    match repo
+                        .find_from_version_constraint(module, constraint, &pass_fetch)
+                        .await
+                    {
+                        Ok(found) => return Ok(found),
+                        Err(err) => errors.push(err),
+                    }
+                }
+                last_errors = errors;
+            }
+            Err(last_errors)
         })
     }
 
@@ -172,6 +185,17 @@ impl ResolutionProcess {
             results.push(((module, constraint), outcome));
         }
         results
+    }
+}
+
+struct PassArtifactFetch<'a> {
+    inner: &'a dyn ArtifactFetch,
+    pass: usize,
+}
+
+impl ArtifactFetch for PassArtifactFetch<'_> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+        self.inner.fetch_pass(self.pass, artifact)
     }
 }
 
@@ -248,20 +272,30 @@ async fn fetch_one_latest_integration(
         return Err(errs);
     }
 
-    repositories[selected_repo_idx]
-        .find(module, &selected_ver, fetch)
-        .await
-        .map_err(|err| {
-            (0..repositories.len())
-                .map(|i| {
-                    if i == selected_repo_idx {
-                        err.clone()
-                    } else {
-                        String::new()
-                    }
-                })
-                .collect()
+    let passes = fetch.fetch_passes();
+    let mut last_err = None;
+    for pass in 0..passes {
+        let pass_fetch = PassArtifactFetch { inner: fetch, pass };
+        match repositories[selected_repo_idx]
+            .find(module, &selected_ver, &pass_fetch)
+            .await
+        {
+            Ok(found) => return Ok(found),
+            Err(err) => last_err = Some(err),
+        }
+    }
+
+    let err =
+        last_err.unwrap_or_else(|| format!("No fetch passes configured for {}", module.repr()));
+    Err((0..repositories.len())
+        .map(|i| {
+            if i == selected_repo_idx {
+                err.clone()
+            } else {
+                String::new()
+            }
         })
+        .collect())
 }
 
 fn add_ready_loop(

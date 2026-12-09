@@ -309,6 +309,12 @@ impl FileCache {
         &self.location
     }
 
+    /// Returns the configured sequence of cache policies tried on each fetch.
+    #[must_use]
+    pub fn cache_policies(&self) -> &[CachePolicy] {
+        &self.cache_policies
+    }
+
     #[must_use]
     pub fn logger(&self) -> &Arc<dyn CacheLogger> {
         &self.logger
@@ -1875,9 +1881,10 @@ impl FileCache {
         res
     }
 
-    /// Fetches textual metadata (POM, `maven-metadata.xml`, or directory listing / `/.links`)
-    /// using configured cache policies.
-    pub async fn fetch_text(&self, artifact: &Artifact) -> Result<String, String> {
+    async fn prepare_fetch_text(
+        &self,
+        artifact: &Artifact,
+    ) -> Result<(Artifact, bool, Vec<DirectCredentials>), ArtifactError> {
         self.logger.check_initialized();
 
         let (artifact0, links) = if let Some(stripped) = artifact.url.strip_suffix(".links")
@@ -1890,42 +1897,65 @@ impl FileCache {
             (artifact.clone(), false)
         };
 
-        let all_creds = self
-            .resolve_direct_credentials()
+        let all_creds = self.resolve_direct_credentials().await?;
+        let artifact1 = self.with_resolved_artifact_auth(&artifact0, &all_creds);
+        Ok((artifact1, links, all_creds))
+    }
+
+    /// Fetches textual metadata (POM, `maven-metadata.xml`, or directory listing / `/.links`)
+    /// using configured cache policies.
+    pub async fn fetch_text(&self, artifact: &Artifact) -> Result<String, String> {
+        let (artifact1, links, all_creds) = self
+            .prepare_fetch_text(artifact)
             .await
             .map_err(|e| e.describe())?;
-        let artifact1 = self.with_resolved_artifact_auth(&artifact0, &all_creds);
 
-        let mut last_err: Option<String> = None;
+        let mut last_err: Option<ArtifactError> = None;
         for &policy in &self.cache_policies {
             match self
-                .fetch_text_per_policy(&artifact1, links, policy, &all_creds)
+                .fetch_text_per_policy_internal(&artifact1, links, policy, &all_creds)
                 .await
             {
                 Ok(text) => return Ok(text),
                 Err(err) => last_err = Some(err),
             }
         }
-        Err(last_err
-            .unwrap_or_else(|| format!("No cache policies configured for {}", artifact.url)))
+        Err(last_err.map_or_else(
+            || format!("No cache policies configured for {}", artifact.url),
+            |e| e.describe(),
+        ))
     }
 
-    async fn fetch_text_per_policy(
+    /// Fetches textual metadata (POM, `maven-metadata.xml`, or directory listing / `/.links`)
+    /// using a single explicit [`CachePolicy`], preserving typed [`ArtifactError`]s.
+    pub async fn fetch_text_per_policy(
+        &self,
+        artifact: &Artifact,
+        policy: CachePolicy,
+    ) -> Result<String, ArtifactError> {
+        let (artifact1, links, all_creds) = self.prepare_fetch_text(artifact).await?;
+        self.fetch_text_per_policy_internal(&artifact1, links, policy, &all_creds)
+            .await
+    }
+
+    async fn fetch_text_per_policy_internal(
         &self,
         artifact: &Artifact,
         links: bool,
         policy: CachePolicy,
         all_creds: &[DirectCredentials],
-    ) -> Result<String, String> {
+    ) -> Result<String, ArtifactError> {
         let f = self
             .file_per_policy_internal(artifact, policy, all_creds, self.retry.count)
-            .await
-            .map_err(|e| e.describe())?;
+            .await?;
 
         let url = artifact.url.clone();
-        tokio::task::spawn_blocking(move || -> Result<String, String> {
+        tokio::task::spawn_blocking(move || -> Result<String, ArtifactError> {
             if !f.exists() {
-                return Err(format!("{} not found", f.display()));
+                return Err(ArtifactError::NotFound {
+                    file: f.display().to_string(),
+                    permanent: None,
+                });
             }
 
             if f.is_dir() {
@@ -1934,10 +1964,16 @@ impl FileCache {
                 }
                 let dir_file = f.join(".directory");
                 if !dir_file.exists() {
-                    return Err(format!("{} not found", dir_file.display()));
+                    return Err(ArtifactError::NotFound {
+                        file: dir_file.display().to_string(),
+                        permanent: None,
+                    });
                 }
                 if dir_file.is_dir() {
-                    return Err(format!("Woops: {} is a directory", f.display()));
+                    return Err(ArtifactError::download_error(format!(
+                        "Woops: {} is a directory",
+                        f.display()
+                    )));
                 }
                 return read_cached_text(&dir_file, &url, links);
             }
@@ -1945,7 +1981,11 @@ impl FileCache {
             read_cached_text(&f, &url, links)
         })
         .await
-        .map_err(|err| format!("fetch text task panicked or was cancelled: {err}"))?
+        .map_err(|err| {
+            ArtifactError::download_error(format!(
+                "fetch text task panicked or was cancelled: {err}"
+            ))
+        })?
     }
     fn in_flight_key(&self, file: &Path, auth: Option<&Authentication>) -> String {
         let base = canonicalize_best_effort(file)
@@ -1993,21 +2033,50 @@ impl ArtifactFetch for FileCache {
     fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
         Box::pin(async move { self.fetch_text(&artifact).await })
     }
+
+    fn fetch_passes(&self) -> usize {
+        self.cache_policies.len()
+    }
+
+    fn fetch_pass<'a>(
+        &'a self,
+        pass: usize,
+        artifact: Artifact,
+    ) -> BoxFuture<'a, Result<String, String>> {
+        Box::pin(async move {
+            let Some(&policy) = self.cache_policies.get(pass) else {
+                return Err(format!(
+                    "Invalid cache policy pass {pass} (configured policies: {}) for {}",
+                    self.cache_policies.len(),
+                    artifact.url
+                ));
+            };
+            self.fetch_text_per_policy(&artifact, policy)
+                .await
+                .map_err(|e| e.describe())
+        })
+    }
 }
 
-fn read_cached_text(file: &Path, url: &str, links: bool) -> Result<String, String> {
+fn map_io_read_error(path: &Path, label: &str, err: std::io::Error) -> ArtifactError {
+    let mut art_err = ArtifactError::from(err);
+    if let ArtifactError::DownloadError { reason, .. } = &mut art_err {
+        *reason = format!("Could not read {label}(file:{}): {reason}", path.display());
+    }
+    art_err
+}
+
+fn read_cached_text(file: &Path, url: &str, links: bool) -> Result<String, ArtifactError> {
     if links {
         let link_file = auxiliary_file(file, "links");
         if file.file_name().and_then(|n| n.to_str()) == Some(".directory") && link_file.is_file() {
             return fs::read_to_string(&link_file)
-                .map_err(|e| format!("Could not read (file:{}): {e}", link_file.display()));
+                .map_err(|e| map_io_read_error(&link_file, "", e));
         }
-        let html = fs::read_to_string(file)
-            .map_err(|e| format!("Could not read (file:{}): {e}", file.display()))?;
+        let html = fs::read_to_string(file).map_err(|e| map_io_read_error(file, "", e))?;
         Ok(rustier_core::maven::list_web_page_elements(url, &html).join("\n"))
     } else {
-        fs::read_to_string(file)
-            .map_err(|e| format!("Could not read (file:{}): {e}", file.display()))
+        fs::read_to_string(file).map_err(|e| map_io_read_error(file, "", e))
     }
 }
 
@@ -2135,9 +2204,9 @@ fn is_permanent_download_failure(err: &ArtifactError) -> bool {
     }
 }
 
-fn read_local_directory(dir: &Path, links: bool) -> Result<String, String> {
-    let names = sorted_directory_entries(dir)
-        .map_err(|e| format!("Could not read directory (file:{}): {e}", dir.display()))?;
+fn read_local_directory(dir: &Path, links: bool) -> Result<String, ArtifactError> {
+    let names =
+        sorted_directory_entries(dir).map_err(|e| map_io_read_error(dir, "directory ", e))?;
 
     if links {
         Ok(names.join("\n"))
