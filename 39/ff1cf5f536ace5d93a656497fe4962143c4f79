@@ -1,0 +1,26 @@
+Cargo.lock
+  h_1f1269b1d0739b 11-49,56-61,69,92-100,231-256,730-735,782-787,809-861,874-883,911-916,1033-1046,1095,1114-1122,1147,1151,1157,1195,1261,1324,1461-1471,1516-1545,1693-1698,1957-1984,2005,2026
+crates/rustier-cache/Cargo.toml
+  h_1f1269b1d0739b 26-30
+crates/rustier-cache/src/file_cache.rs
+  h_1f1269b1d0739b 38,142-143,162-163,176-177,216,222-223,254-255,271-272,277,425-504
+crates/rustier-cache/src/lib.rs
+  h_1f1269b1d0739b 14,39
+crates/rustier-cache/src/transport.rs
+  h_1f1269b1d0739b 1-296
+crates/rustier-cache/tests/file_cache_transport_tests.rs
+  h_1f1269b1d0739b 1-796
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 54-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "39ff1cf5f536ace5d93a656497fe4962143c4f79",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
