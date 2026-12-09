@@ -32,3 +32,18 @@ tempfile = "3"
 rustix = { version = "1", features = ["fs"] }
 hex = "0.4"
 html-escape = "0.2"
+
+[profile.dev]
+# Keep file:line in panic backtraces while cutting debuginfo generation,
+# link time, and mbx cache footprint. Override with CARGO_PROFILE_DEV_DEBUG=true
+# when full debugger symbols are needed.
+debug = "line-tables-only"
+
+# Strip debuginfo from third-party dependencies for faster builds, linking,
+# and smaller cache entries.
+[profile.dev.package."*"]
+debug = false
+
+# Keep build scripts and proc-macros lean in dev/test builds.
+[profile.dev.build-override]
+debug = false
