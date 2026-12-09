@@ -51,7 +51,10 @@ pub use rule::{
 pub use tree::{Tree, TreeRenderOptions};
 pub use versions_query::{Versions, VersionsResult};
 
-pub use rustier_cache::{CacheLogger, CachePolicy, FileCache, NopLogger};
+pub use rustier_cache::{
+    CacheLogger, CachePolicy, CertificateInput, FileCache, NopLogger, ProxyConfig, ProxyResolverFn,
+    TlsConfig,
+};
 pub use rustier_core::{
     Artifact, BomDependency, Classifier, Configuration, Conflict, Conflicted, Dependency,
     DependencyTreeNode, Extension, MavenRepository, Module, ModuleName, Organization, Project,
