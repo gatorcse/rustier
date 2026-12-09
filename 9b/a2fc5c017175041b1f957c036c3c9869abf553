@@ -1,0 +1,76 @@
+Cargo.lock
+  h_1f1269b1d0739b 827,831-834
+crates/rustier-cache/src/file_cache.rs
+  h_1f1269b1d0739b 312-316
+crates/rustier-core/src/graph.rs
+  h_1f1269b1d0739b 2-3,45-54,56,59,61,66,252-256,259-261,270-271,274-284,287-303,305-340,342-355,357-359,363-364,376,378,380-387,392-462,466-481,485-541,559-570,574-575,577-583
+crates/rustier-core/src/lib.rs
+  h_1f1269b1d0739b 38-40
+crates/rustier-core/src/maven/repository.rs
+  h_1f1269b1d0739b 61-67,474-477
+crates/rustier-core/src/repository.rs
+  h_1f1269b1d0739b 106-110
+crates/rustier/Cargo.toml
+  h_1f1269b1d0739b 12-18
+crates/rustier/src/artifacts.rs
+  h_1f1269b1d0739b 1-501
+crates/rustier/src/blocking.rs
+  h_1f1269b1d0739b 1-37
+crates/rustier/src/cache_ext.rs
+  h_1f1269b1d0739b 1-59
+crates/rustier/src/defaults.rs
+  h_1f1269b1d0739b 1-126
+crates/rustier/src/error.rs
+  h_1f1269b1d0739b 1-236
+crates/rustier/src/fetch.rs
+  h_1f1269b1d0739b 1-371
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 2-18,24-62
+crates/rustier/src/mirror.rs
+  h_1f1269b1d0739b 1-585
+crates/rustier/src/params.rs
+  h_1f1269b1d0739b 1-352
+crates/rustier/src/parse.rs
+  h_1f1269b1d0739b 1-454
+crates/rustier/src/print.rs
+  h_1f1269b1d0739b 1-601
+crates/rustier/src/repositories.rs
+  h_1f1269b1d0739b 1-137
+crates/rustier/src/resolve.rs
+  h_1f1269b1d0739b 1-656
+crates/rustier/src/rule.rs
+  h_1f1269b1d0739b 1-713
+crates/rustier/src/tree.rs
+  h_1f1269b1d0739b 1-141
+crates/rustier/src/versions_query.rs
+  h_1f1269b1d0739b 1-222
+crates/rustier/tests/common/mod.rs
+  h_1f1269b1d0739b 1-353
+crates/rustier/tests/differential_tests.rs
+  h_1f1269b1d0739b 1-513
+crates/rustier/tests/fetch_and_artifacts_tests.rs
+  h_1f1269b1d0739b 1-445
+crates/rustier/tests/mirror_tests.rs
+  h_1f1269b1d0739b 1-223
+crates/rustier/tests/parse_tests.rs
+  h_1f1269b1d0739b 1-474
+crates/rustier/tests/resolve_rules_tests.rs
+  h_1f1269b1d0739b 1-523
+crates/rustier/tests/resolve_tests.rs
+  h_1f1269b1d0739b 1-258
+crates/rustier/tests/tree_tests.rs
+  h_1f1269b1d0739b 1-142
+crates/rustier/tests/versions_tests.rs
+  h_1f1269b1d0739b 1-99
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9ba2fc5c017175041b1f957c036c3c9869abf553",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
