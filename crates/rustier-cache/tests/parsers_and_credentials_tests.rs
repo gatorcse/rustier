@@ -2,9 +2,9 @@ use std::io::{self, ErrorKind};
 use std::time::Duration;
 
 use rustier_cache::{
-    ArtifactError, CachePolicy, DirectCredentials, FileCredentials, Ttl, compute_digest,
-    default_checksums, digest_hex, parse_cache_policies, parse_cache_policy, parse_checksum,
-    parse_checksums_env, parse_credentials, parse_credentials_seq, parse_duration,
+    ArtifactError, CacheParseError, CachePolicy, DirectCredentials, FileCredentials, Ttl,
+    compute_digest, default_checksums, digest_hex, parse_cache_policies, parse_cache_policy,
+    parse_checksum, parse_checksums_env, parse_credentials, parse_credentials_seq, parse_duration,
     parse_raw_checksum, persisted_digest,
 };
 
@@ -55,7 +55,15 @@ fn cache_policy_parser_cases() {
         parse_cache_policy("force-no-changing").unwrap(),
         CachePolicy::NoChangingForceDownload
     );
-    assert!(parse_cache_policy("bogus").is_err());
+    assert_eq!(
+        parse_cache_policy("bogus").unwrap_err(),
+        CacheParseError::InvalidCachePolicy {
+            value: "bogus".to_owned()
+        }
+    );
+    let multi_policy_err = parse_cache_policies("bogus1,update,bogus2", None).unwrap_err();
+    assert!(matches!(multi_policy_err, CacheParseError::Multiple { .. }));
+    assert_eq!(multi_policy_err.flatten().len(), 2);
 
     let default = CachePolicy::default_policies();
     assert_eq!(
@@ -101,6 +109,14 @@ fn parse_duration_and_checksums_env_cases() {
         parse_duration("500ms").unwrap(),
         Ttl::Finite(Duration::from_millis(500))
     );
+    assert!(matches!(
+        parse_duration("10lightyears").unwrap_err(),
+        CacheParseError::InvalidDuration { .. }
+    ));
+    assert!(matches!(
+        parse_duration("").unwrap_err(),
+        CacheParseError::InvalidDuration { .. }
+    ));
 
     assert_eq!(
         parse_checksums_env("sha256,sha-1,none,SHA-256"),
@@ -200,6 +216,14 @@ fn credentials_parsing_and_host_matching() {
     assert_eq!(nested.realm.as_deref(), Some("foo (bar)"));
     assert_eq!(nested.username.as_deref(), Some("user"));
     assert_eq!(nested.password.as_deref(), Some("a) b"));
+
+    assert!(matches!(
+        parse_credentials("no-separator").unwrap_err(),
+        CacheParseError::MalformedCredentials { .. }
+    ));
+    let multi_cred_err = parse_credentials_seq("bad1\nbad2").unwrap_err();
+    assert!(matches!(multi_cred_err, CacheParseError::Multiple { .. }));
+    assert_eq!(multi_cred_err.flatten().len(), 2);
 
     let props = r#"
 repo1.host=https://repo.example.com:8443

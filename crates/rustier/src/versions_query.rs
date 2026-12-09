@@ -9,18 +9,18 @@ use rustier_versions::Version;
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::defaults::{default_mirror_conf_files, default_repositories};
-use crate::error::CoursierError;
+use crate::error::{CoursierError, MirrorError};
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::repositories::Repositories;
 
 /// High-level async version-listing builder (`coursier.Versions`).
 #[derive(Clone)]
 pub struct Versions<C = FileCache> {
-    pub cache: C,
-    pub module: Option<Module>,
-    pub repositories: Vec<Arc<dyn Repository>>,
-    pub mirror_conf_files: Vec<MirrorConfFile>,
-    pub mirrors: Vec<Mirror>,
+    cache: C,
+    module: Option<Module>,
+    repositories: Vec<Arc<dyn Repository>>,
+    mirror_conf_files: Vec<MirrorConfFile>,
+    mirrors: Vec<Mirror>,
 }
 
 impl Default for Versions<FileCache> {
@@ -30,18 +30,27 @@ impl Default for Versions<FileCache> {
 }
 
 impl Versions<FileCache> {
-    /// Creates a [`Versions`] builder using [`FileCache::new()`], default repositories,
-    /// and default mirror config files.
+    /// Creates a [`Versions`] builder initialized from environment defaults.
+    ///
+    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
+    /// for deterministic zero-env version queries.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_cache(FileCache::new())
+        Self::from_env()
+    }
+
+    /// Creates a [`Versions`] builder using [`FileCache::from_env()`], default repositories,
+    /// and default mirror config files.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::with_cache(FileCache::from_env())
             .with_repositories(default_repositories())
             .add_mirror_conf_files(default_mirror_conf_files())
     }
 }
 
 impl<C: Cache> Versions<C> {
-    /// Creates a [`Versions`] builder using `cache` with deterministic defaults
+    /// Creates a [`Versions`] builder using `cache` with deterministic zero-env defaults
     /// (Maven Central only and no ambient mirror config files).
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
@@ -52,6 +61,31 @@ impl<C: Cache> Versions<C> {
             mirror_conf_files: Vec::new(),
             mirrors: Vec::new(),
         }
+    }
+
+    #[must_use]
+    pub fn cache(&self) -> &C {
+        &self.cache
+    }
+
+    #[must_use]
+    pub fn module(&self) -> Option<&Module> {
+        self.module.as_ref()
+    }
+
+    #[must_use]
+    pub fn repositories(&self) -> &[Arc<dyn Repository>] {
+        &self.repositories
+    }
+
+    #[must_use]
+    pub fn mirrors(&self) -> &[Mirror] {
+        &self.mirrors
+    }
+
+    #[must_use]
+    pub fn mirror_conf_files(&self) -> &[MirrorConfFile] {
+        &self.mirror_conf_files
     }
 
     #[must_use]
@@ -110,6 +144,12 @@ impl<C: Cache> Versions<C> {
     }
 
     #[must_use]
+    pub fn with_mirror_conf_files(mut self, files: Vec<MirrorConfFile>) -> Self {
+        self.mirror_conf_files = files;
+        self
+    }
+
+    #[must_use]
     pub fn add_mirror_conf_files<I>(mut self, files: I) -> Self
     where
         I: IntoIterator<Item = MirrorConfFile>,
@@ -119,16 +159,16 @@ impl<C: Cache> Versions<C> {
     }
 
     /// Loads all configured mirrors (direct mirrors followed by [`Self::mirror_conf_files`]).
-    pub fn all_mirrors(&self) -> Result<Vec<Mirror>, CoursierError> {
+    pub fn all_mirrors(&self) -> Result<Vec<Mirror>, MirrorError> {
         let mut all = self.mirrors.clone();
         for file in &self.mirror_conf_files {
-            all.extend(file.mirrors().map_err(CoursierError::Other)?);
+            all.extend(file.mirrors()?);
         }
         Ok(all)
     }
 
     /// Returns repositories with mirrors applied.
-    pub fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, CoursierError> {
+    pub fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, MirrorError> {
         let mirrors = self.all_mirrors()?;
         Ok(Mirror::replace(&self.repositories, &mirrors))
     }

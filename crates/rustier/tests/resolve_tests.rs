@@ -10,7 +10,7 @@ use rustier::core::{Module, ModuleName, Organization};
 use rustier::versions::Latest;
 use rustier::{
     CachePolicy, FileCache, MavenRepository, Repositories, Repository, ResolutionError,
-    ResolutionParams, Resolve, VersionConstraint,
+    ResolutionParams, Resolve, ScalaVersionPolicy, VersionConstraint,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -733,4 +733,88 @@ async fn multipass_update_changing_refreshes_expired_metadata_and_snapshot_pom()
         "GET".to_owned(),
         "/m2/com/example/snap/maven-metadata.xml".to_owned()
     )));
+}
+
+#[test]
+fn scala_version_policy_and_resolution_params_getters() {
+    let default_params = ResolutionParams::new();
+    assert_eq!(
+        default_params.scala_version_policy(),
+        ScalaVersionPolicy::Auto
+    );
+    assert!(!default_params.do_force_scala_version());
+    assert!(!default_params.override_full_suffix());
+    assert!(!default_params.use_system_os_info());
+    assert!(!default_params.use_system_jdk_version());
+    assert_eq!(default_params.keep_provided_dependencies(), None);
+    assert_eq!(default_params.force_dep_mgmt_versions(), None);
+    assert_eq!(default_params.enable_dependency_overrides(), None);
+
+    let auto_with_sv = ResolutionParams::new().with_scala_version("2.13.14");
+    assert_eq!(
+        auto_with_sv.scala_version_policy(),
+        ScalaVersionPolicy::Auto
+    );
+    assert!(auto_with_sv.do_force_scala_version());
+
+    let preserved = ResolutionParams::new()
+        .with_scala_version("2.13.14")
+        .with_scala_version_policy(ScalaVersionPolicy::Preserve);
+    assert_eq!(
+        preserved.scala_version_policy(),
+        ScalaVersionPolicy::Preserve
+    );
+    assert!(!preserved.do_force_scala_version());
+
+    let forced_no_sv = ResolutionParams::new().with_scala_version_policy(ScalaVersionPolicy::Force);
+    assert_eq!(
+        forced_no_sv.scala_version_policy(),
+        ScalaVersionPolicy::Force
+    );
+    assert!(forced_no_sv.do_force_scala_version());
+
+    let via_bool_true = ResolutionParams::new().with_force_scala_version(true);
+    assert_eq!(
+        via_bool_true.scala_version_policy(),
+        ScalaVersionPolicy::Force
+    );
+    assert!(via_bool_true.do_force_scala_version());
+
+    let via_bool_false = ResolutionParams::new()
+        .with_scala_version("2.13.14")
+        .with_force_scala_version(false);
+    assert_eq!(
+        via_bool_false.scala_version_policy(),
+        ScalaVersionPolicy::Preserve
+    );
+    assert!(!via_bool_false.do_force_scala_version());
+
+    let configured = ResolutionParams::new()
+        .with_keep_optional_dependencies(true)
+        .with_max_iterations(42)
+        .with_override_full_suffix(true)
+        .with_keep_provided_dependencies(true)
+        .with_force_dep_mgmt_versions(false)
+        .with_enable_dependency_overrides(true)
+        .with_ignore_optional_from_dep_mgmt(true);
+    assert!(configured.keep_optional_dependencies());
+    assert_eq!(configured.max_iterations(), 42);
+    assert!(configured.override_full_suffix());
+    assert_eq!(configured.keep_provided_dependencies(), Some(true));
+    assert_eq!(configured.force_dep_mgmt_versions(), Some(false));
+    assert_eq!(configured.enable_dependency_overrides(), Some(true));
+    assert!(configured.ignore_optional_from_dep_mgmt());
+    assert!(configured.force_versions().is_empty());
+    assert!(configured.forced_properties().is_empty());
+    assert!(configured.profiles().is_empty());
+    assert!(configured.scala_version().is_none());
+    assert!(!configured.typelevel());
+    assert!(configured.rules().is_empty());
+    assert!(configured.reconciliation().is_empty());
+    assert!(configured.properties().is_empty());
+    assert!(configured.exclusions().is_empty());
+    assert!(configured.os_info().is_none());
+    assert!(configured.jdk_version().is_none());
+    assert!(configured.scala_organization_override().is_none());
+    let _ = configured.default_configuration();
 }

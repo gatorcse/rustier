@@ -2,6 +2,8 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::error::CacheParseError;
+
 /// Time source used by cache TTL expiration and host throttling.
 pub trait Clock: fmt::Debug + Send + Sync {
     /// Current wall-clock time in milliseconds since the Unix epoch.
@@ -79,10 +81,14 @@ impl Ttl {
 
 /// Parses a Scala-compatible duration string (`"0"`, `"inf"`, `"Inf"`, `"infinite"`,
 /// `"24h"`, `"24 hours"`, `"30m"`, `"30 min"`, `"10s"`, `"500ms"`, `"1d"`, `"100us"`, `"100ns"`).
-pub fn parse_duration(s: &str) -> Result<Ttl, String> {
+pub fn parse_duration(s: &str) -> Result<Ttl, CacheParseError> {
+    let err = |reason: String| CacheParseError::InvalidDuration {
+        input: s.to_owned(),
+        reason,
+    };
     let trimmed = s.trim();
     if trimmed.is_empty() {
-        return Err("Empty duration string".to_owned());
+        return Err(err("empty duration string".to_owned()));
     }
     if trimmed.bytes().all(|b| b == b'0') {
         return Ok(Ttl::Finite(Duration::ZERO));
@@ -100,17 +106,19 @@ pub fn parse_duration(s: &str) -> Result<Ttl, String> {
     let unit_part = trimmed[split_idx..].trim().to_ascii_lowercase();
 
     if num_part.is_empty() {
-        return Err(format!("Invalid duration: {s}"));
+        return Err(err("missing numeric value".to_owned()));
     }
     if unit_part.is_empty() {
-        return Err(format!("Missing duration unit in '{s}'"));
+        return Err(err("missing duration unit".to_owned()));
     }
 
     let value: f64 = num_part
         .parse()
-        .map_err(|e| format!("Invalid duration number in '{s}': {e}"))?;
+        .map_err(|e| err(format!("invalid duration number: {e}")))?;
     if !value.is_finite() || value < 0.0 {
-        return Err(format!("Invalid duration value in '{s}'"));
+        return Err(err(
+            "duration value must be finite and non-negative".to_owned()
+        ));
     }
 
     let nanos_per_unit: f64 = match unit_part.as_str() {
@@ -121,7 +129,7 @@ pub fn parse_duration(s: &str) -> Result<Ttl, String> {
         "m" | "min" | "mins" | "minute" | "minutes" => 60.0 * 1_000_000_000.0,
         "h" | "hr" | "hrs" | "hour" | "hours" => 3_600.0 * 1_000_000_000.0,
         "d" | "day" | "days" => 86_400.0 * 1_000_000_000.0,
-        _ => return Err(format!("Unknown duration unit '{unit_part}' in '{s}'")),
+        _ => return Err(err(format!("unknown duration unit '{unit_part}'"))),
     };
 
     let total_nanos = value * nanos_per_unit;

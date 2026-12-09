@@ -3,9 +3,11 @@ mod common;
 use std::sync::Arc;
 
 use common::{MockCache, assert_resolution_clean, dep_};
+use rustier::mirror::parse_mirror_properties;
 use rustier::{
-    MavenMirror, MavenSettings, MavenSettingsMirror, Mirror, MirrorConfFile, Repositories,
-    ResolutionError, ResolutionParams, Resolve, TreeMirror, Versions, default_mirror_conf_files,
+    CoursierError, MavenMirror, MavenSettings, MavenSettingsMirror, Mirror, MirrorConfFile,
+    MirrorError, Repositories, ResolutionError, ResolutionParams, Resolve, TreeMirror, Versions,
+    default_mirror_conf_files,
 };
 
 fn mirror_fixtures_dir() -> tempfile::TempDir {
@@ -185,10 +187,10 @@ async fn resolve_with_maven_tree_and_conf_file_mirrors() {
 async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
     let with_cache_resolve = Resolve::with_cache(MockCache::new());
     let with_cache_versions = Versions::with_cache(MockCache::new());
-    assert!(with_cache_resolve.mirrors.is_empty());
-    assert!(with_cache_versions.mirrors.is_empty());
-    assert!(with_cache_resolve.mirror_conf_files.is_empty());
-    assert!(with_cache_versions.mirror_conf_files.is_empty());
+    assert!(with_cache_resolve.mirrors().is_empty());
+    assert!(with_cache_versions.mirrors().is_empty());
+    assert!(with_cache_resolve.mirror_conf_files().is_empty());
+    assert!(with_cache_versions.mirror_conf_files().is_empty());
 
     let env_resolve = Resolve::new();
     let env_versions = Versions::new();
@@ -196,11 +198,11 @@ async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
         .into_iter()
         .map(|f| (f.path, f.optional))
         .collect();
-    assert!(env_resolve.mirrors.is_empty());
-    assert!(env_versions.mirrors.is_empty());
+    assert!(env_resolve.mirrors().is_empty());
+    assert!(env_versions.mirrors().is_empty());
     assert_eq!(
         env_resolve
-            .mirror_conf_files
+            .mirror_conf_files()
             .iter()
             .map(|f| (f.path.clone(), f.optional))
             .collect::<Vec<_>>(),
@@ -208,7 +210,7 @@ async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
     );
     assert_eq!(
         env_versions
-            .mirror_conf_files
+            .mirror_conf_files()
             .iter()
             .map(|f| (f.path.clone(), f.optional))
             .collect::<Vec<_>>(),
@@ -227,18 +229,18 @@ async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
     let replaced_versions = with_cache_versions
         .add_mirror_conf_files([extra_conf])
         .with_mirrors(vec![custom_mirror]);
-    assert!(replaced_resolve.mirror_conf_files.is_empty());
-    assert!(replaced_versions.mirror_conf_files.is_empty());
+    assert!(replaced_resolve.mirror_conf_files().is_empty());
+    assert!(replaced_versions.mirror_conf_files().is_empty());
     assert!(
         env_resolve
             .with_mirrors(Vec::new())
-            .mirror_conf_files
+            .mirror_conf_files()
             .is_empty()
     );
     assert!(
         env_versions
             .with_mirrors(Vec::new())
-            .mirror_conf_files
+            .mirror_conf_files()
             .is_empty()
     );
 
@@ -246,10 +248,43 @@ async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
         MirrorConfFile::new(fixtures.path().join("does-not-exist.properties"), false);
     let err = Resolve::with_cache(MockCache::new())
         .no_mirrors()
-        .add_mirror_conf_files([missing_required])
+        .add_mirror_conf_files([missing_required.clone()])
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .run()
         .await
         .expect_err("expected MirrorError");
-    assert!(matches!(err, ResolutionError::MirrorError { .. }));
+    assert!(matches!(
+        &err,
+        ResolutionError::MirrorError {
+            source: MirrorError::Io { .. },
+            ..
+        }
+    ));
+
+    let versions_err = Versions::with_cache(MockCache::new())
+        .no_mirrors()
+        .add_mirror_conf_files([missing_required])
+        .result()
+        .await
+        .expect_err("expected CoursierError::Mirror");
+    assert!(matches!(
+        versions_err,
+        CoursierError::Mirror(MirrorError::Io { .. })
+    ));
+}
+
+#[test]
+fn mirror_error_variants() {
+    assert!(matches!(
+        Mirror::parse("missing-equals").unwrap_err(),
+        MirrorError::InvalidMirrorSpec { .. }
+    ));
+    assert!(matches!(
+        parse_mirror_properties("a.to=https://mirror.example\n").unwrap_err(),
+        MirrorError::InvalidProperties { path: None, .. }
+    ));
+    assert!(matches!(
+        MavenSettings::parse("<other/>").unwrap_err(),
+        MirrorError::InvalidMavenSettings { .. }
+    ));
 }

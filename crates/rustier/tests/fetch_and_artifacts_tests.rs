@@ -6,8 +6,8 @@ use std::sync::Arc;
 use common::{MockCache, TestHttpServer, dep_, handmade_metadata_base, sha1_hex, unique_urls};
 use rustier::core::{Classifier, Configuration, MavenRepository, Type};
 use rustier::{
-    Artifacts, Cache, CoursierError, Fetch, FetchError, FileCache, Repositories, Repository,
-    Resolve,
+    Artifacts, Cache, CoursierError, Fetch, FetchError, FileCache, MainArtifacts, Repositories,
+    Repository, Resolve,
 };
 
 fn base_fetch() -> Fetch<MockCache> {
@@ -46,7 +46,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
     let main_and_sources_res = base_fetch()
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .add_classifiers([Classifier::sources()])
-        .with_main_artifacts(Some(true))
+        .with_main_artifacts(MainArtifacts::Include)
         .run_result()
         .await
         .unwrap();
@@ -75,7 +75,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
     let main_and_javadoc_res = base_fetch()
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .add_classifiers([Classifier::javadoc()])
-        .with_main_artifacts(Some(true))
+        .with_main_artifacts(MainArtifacts::Include)
         .run_result()
         .await
         .unwrap();
@@ -347,9 +347,13 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .unwrap();
     let mut aws_arts: Vec<_> = Vec::new();
     let mut seen_aws = std::collections::HashSet::new();
-    for (_, _, art) in
-        Artifacts::<MockCache>::resolution_artifacts(&res_aws, &BTreeSet::new(), None, None, true)
-    {
+    for (_, _, art) in Artifacts::<MockCache>::resolution_artifacts(
+        &res_aws,
+        &BTreeSet::new(),
+        MainArtifacts::Auto,
+        None,
+        true,
+    ) {
         if seen_aws.insert(art.clone()) {
             aws_arts.push(art);
         }
@@ -442,4 +446,50 @@ fn live_http_file_cache_fetch_other_caches_and_blocking() {
     assert_eq!(std::fs::read(&fallback_files[0]).unwrap(), jar);
 
     let _unused: BTreeSet<Type> = BTreeSet::new();
+}
+
+#[test]
+fn main_artifacts_policy_and_artifacts_getters() {
+    assert!(MainArtifacts::Auto.resolve(false));
+    assert!(!MainArtifacts::Auto.resolve(true));
+    assert!(MainArtifacts::Include.resolve(false));
+    assert!(MainArtifacts::Include.resolve(true));
+    assert!(!MainArtifacts::Exclude.resolve(false));
+    assert!(!MainArtifacts::Exclude.resolve(true));
+    assert_eq!(MainArtifacts::default(), MainArtifacts::Auto);
+
+    let no_classifiers = BTreeSet::new();
+    let with_sources: BTreeSet<Classifier> = [Classifier::sources()].into_iter().collect();
+    assert!(
+        Artifacts::<MockCache>::default_types(&no_classifiers, MainArtifacts::Auto)
+            .contains(&Type::jar())
+    );
+    assert!(
+        !Artifacts::<MockCache>::default_types(&with_sources, MainArtifacts::Auto)
+            .contains(&Type::jar())
+    );
+    assert!(
+        Artifacts::<MockCache>::default_types(&with_sources, MainArtifacts::Include)
+            .contains(&Type::jar())
+    );
+    assert!(
+        Artifacts::<MockCache>::default_types(&no_classifiers, MainArtifacts::Exclude).is_empty()
+    );
+
+    let cache = MockCache::new();
+    let other: Arc<dyn Cache> = Arc::new(MockCache::new());
+    let arts = Artifacts::with_cache(cache)
+        .add_classifiers([Classifier::sources()])
+        .with_main_artifacts(MainArtifacts::Include)
+        .add_artifact_types([Type::jar(), Type::source()])
+        .with_other_caches(vec![other])
+        .with_classpath_order(false);
+
+    assert!(arts.resolutions().is_empty());
+    assert!(arts.classifiers().contains(&Classifier::sources()));
+    assert_eq!(arts.main_artifacts(), MainArtifacts::Include);
+    assert_eq!(arts.artifact_types().expect("types").len(), 2);
+    assert_eq!(arts.other_caches().len(), 1);
+    assert!(!arts.classpath_order());
+    let _ = arts.cache();
 }

@@ -9,11 +9,13 @@ use rustier_core::{
 };
 use rustier_versions::VersionConstraint;
 
-use crate::artifacts::{Artifacts, ArtifactsResult, ExtraArtifactsFn, TransformArtifactsFn};
+use crate::artifacts::{
+    Artifacts, ArtifactsResult, ExtraArtifactsFn, MainArtifacts, TransformArtifactsFn,
+};
 use crate::blocking::block_on;
 use crate::cache_ext::Cache;
 use crate::error::CoursierError;
-use crate::mirror::Mirror;
+use crate::mirror::{Mirror, MirrorConfFile};
 use crate::params::ResolutionParams;
 use crate::resolve::{BatchFetcher, Resolve};
 
@@ -32,10 +34,20 @@ impl Default for Fetch<FileCache, FileCache> {
 
 impl Fetch<FileCache, FileCache> {
     /// Creates a [`Fetch`] builder initialized from environment defaults, sharing a single
-    /// [`FileCache::new()`] instance between dependency resolution and artifact downloading.
+    /// [`FileCache::from_env()`] instance between dependency resolution and artifact downloading.
+    ///
+    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
+    /// for deterministic zero-env fetching.
     #[must_use]
     pub fn new() -> Self {
-        let cache = FileCache::new();
+        Self::from_env()
+    }
+
+    /// Creates a [`Fetch`] builder initialized from environment defaults, sharing a single
+    /// [`FileCache::from_env()`] instance between dependency resolution and artifact downloading.
+    #[must_use]
+    pub fn from_env() -> Self {
+        let cache = FileCache::from_env();
         Self {
             resolve: Resolve::with_cache(cache.clone()).with_env_defaults(),
             artifacts: Artifacts::with_cache(cache),
@@ -72,27 +84,42 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
 
     #[must_use]
     pub fn dependencies(&self) -> &[Dependency] {
-        &self.resolve.dependencies
+        self.resolve.dependencies()
     }
 
     #[must_use]
     pub fn repositories(&self) -> &[Arc<dyn Repository>] {
-        &self.resolve.repositories
+        self.resolve.repositories()
     }
 
     #[must_use]
     pub fn mirrors(&self) -> &[Mirror] {
-        &self.resolve.mirrors
+        self.resolve.mirrors()
+    }
+
+    #[must_use]
+    pub fn mirror_conf_files(&self) -> &[MirrorConfFile] {
+        self.resolve.mirror_conf_files()
     }
 
     #[must_use]
     pub fn resolution_params(&self) -> &ResolutionParams {
-        &self.resolve.resolution_params
+        self.resolve.resolution_params()
+    }
+
+    #[must_use]
+    pub fn boms(&self) -> &[BomDependency] {
+        self.resolve.boms()
     }
 
     #[must_use]
     pub fn classifiers(&self) -> &BTreeSet<Classifier> {
-        &self.artifacts.classifiers
+        self.artifacts.classifiers()
+    }
+
+    #[must_use]
+    pub fn main_artifacts(&self) -> MainArtifacts {
+        self.artifacts.main_artifacts()
     }
 
     #[must_use]
@@ -161,6 +188,26 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         self
     }
 
+    #[must_use]
+    pub fn with_mirror_conf_files(mut self, files: Vec<MirrorConfFile>) -> Self {
+        self.resolve = self.resolve.with_mirror_conf_files(files);
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirror_conf_files<I>(mut self, files: I) -> Self
+    where
+        I: IntoIterator<Item = MirrorConfFile>,
+    {
+        self.resolve = self.resolve.add_mirror_conf_files(files);
+        self
+    }
+
+    /// Replaces [`Self::resolution_params`] wholesale.
+    ///
+    /// Note that [`ResolutionParams::new()`] disables `use_system_os_info` and
+    /// `use_system_jdk_version`; when customizing a [`Fetch::from_env()`] builder,
+    /// prefer [`Self::map_resolution_params`] or [`ResolutionParams::from_env()`].
     #[must_use]
     pub fn with_resolution_params(mut self, params: ResolutionParams) -> Self {
         self.resolve = self.resolve.with_resolution_params(params);
@@ -231,7 +278,7 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
-    pub fn with_main_artifacts(mut self, main_artifacts: Option<bool>) -> Self {
+    pub fn with_main_artifacts(mut self, main_artifacts: MainArtifacts) -> Self {
         self.artifacts = self.artifacts.with_main_artifacts(main_artifacts);
         self
     }
@@ -268,7 +315,7 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
 
     #[must_use]
     pub fn with_extra_artifacts(mut self, extra: Vec<ExtraArtifactsFn>) -> Self {
-        self.artifacts.extra_artifacts = extra;
+        self.artifacts = self.artifacts.with_extra_artifacts(extra);
         self
     }
 
@@ -292,7 +339,7 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
 
     #[must_use]
     pub fn with_transform_artifacts(mut self, transforms: Vec<TransformArtifactsFn>) -> Self {
-        self.artifacts.transform_artifacts = transforms;
+        self.artifacts = self.artifacts.with_transform_artifacts(transforms);
         self
     }
 

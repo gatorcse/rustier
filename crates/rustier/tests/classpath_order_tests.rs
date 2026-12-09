@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use common::{MockCache, TestHttpServer, dep_, handmade_metadata_base, sha1_hex};
 use rustier::core::{Classifier, Configuration, MavenRepository, ModuleName, Organization};
-use rustier::{Fetch, FileCache, Repositories, Repository, Version, os_info_for};
+use rustier::{Fetch, FileCache, MainArtifacts, Repositories, Repository, Version, os_info_for};
 
 fn base_mock_fetch() -> Fetch<MockCache> {
     Fetch::with_cache(MockCache::new())
@@ -846,7 +846,7 @@ fn offline_http_os_jdk_profiles_and_classifiers_order() {
     let main_and_sources = fetch
         .add_dependencies([dep_("com.ex:os-jdk-app:1.0.0")])
         .add_classifiers([Classifier::sources()])
-        .with_main_artifacts(Some(true))
+        .with_main_artifacts(MainArtifacts::Include)
         .map_resolution_params(|p| {
             p.with_os_info(os_info_for("macos", "aarch64"))
                 .with_jdk_version(Version::new("21.0.2"))

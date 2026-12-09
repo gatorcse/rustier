@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use rustier_core::Authentication;
 use url::Url;
 
-use crate::error::ArtifactError;
+use crate::error::{ArtifactError, CacheParseError};
 use crate::paths::default_config_dirs;
 
 /// Direct username/password credentials scoped by host, optional scheme/port, and optional realm.
@@ -337,11 +337,14 @@ impl Credentials {
 }
 
 /// Parses a single `COURSIER_CREDENTIALS` line (`host[(realm)] user:password`).
-pub fn parse_credentials(s: &str) -> Result<DirectCredentials, String> {
+pub fn parse_credentials(s: &str) -> Result<DirectCredentials, CacheParseError> {
+    let malformed = |reason: &str| CacheParseError::MalformedCredentials {
+        reason: reason.to_owned(),
+    };
     // Do not right-trim: passwords may contain trailing spaces.
     let s = s.trim_start_matches(|c: char| c.is_whitespace());
     let Some(host_end) = s.find([' ', '(']) else {
-        return Err("Malformed credentials".to_owned());
+        return Err(malformed("missing separator between host and credentials"));
     };
     let host = &s[..host_end];
     if let (_, parsed_host, _) = parse_host(host)
@@ -351,7 +354,7 @@ pub fn parse_credentials(s: &str) -> Result<DirectCredentials, String> {
             .rsplit_once(':')
             .is_some_and(|(_, p)| p.parse::<u16>().is_ok())
     {
-        return Err("Malformed credentials".to_owned());
+        return Err(malformed("invalid host"));
     }
 
     let rest = &s[host_end..];
@@ -372,7 +375,7 @@ pub fn parse_credentials(s: &str) -> Result<DirectCredentials, String> {
             }
         }
         let Some((r, after)) = matched else {
-            return Err("Malformed credentials".to_owned());
+            return Err(malformed("invalid or unclosed realm"));
         };
         (Some(r), after)
     } else {
@@ -380,10 +383,10 @@ pub fn parse_credentials(s: &str) -> Result<DirectCredentials, String> {
     };
 
     let Some((user, password)) = after_spaces.split_once(':') else {
-        return Err("Malformed credentials".to_owned());
+        return Err(malformed("missing ':' in user:password"));
     };
     if user.is_empty() || user.contains(' ') {
-        return Err("Malformed credentials".to_owned());
+        return Err(malformed("empty or whitespace username"));
     }
 
     Ok(DirectCredentials {
@@ -396,7 +399,7 @@ pub fn parse_credentials(s: &str) -> Result<DirectCredentials, String> {
 }
 
 /// Parses multi-line `COURSIER_CREDENTIALS` input into a sequence of [`DirectCredentials`].
-pub fn parse_credentials_seq(input: &str) -> Result<Vec<DirectCredentials>, String> {
+pub fn parse_credentials_seq(input: &str) -> Result<Vec<DirectCredentials>, CacheParseError> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
     for line in input.lines() {
@@ -410,7 +413,7 @@ pub fn parse_credentials_seq(input: &str) -> Result<Vec<DirectCredentials>, Stri
         }
     }
     if !errors.is_empty() {
-        return Err(errors.join(", "));
+        return Err(CacheParseError::from_errors(errors));
     }
     Ok(out)
 }

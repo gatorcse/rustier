@@ -8,8 +8,8 @@ use std::sync::Arc;
 use common::{TestHttpServer, dep_, mod_, sha1_hex};
 use rustier::core::ActivationOs;
 use rustier::{
-    CachePolicy, Fetch, FileCache, MavenRepository, Repositories, Repository, ResolutionParams,
-    Resolve, Version, Versions, system_os_info,
+    CachePolicy, CoursierEnv, Fetch, FileCache, MavenRepository, Repositories, Repository,
+    ResolutionParams, Resolve, Version, Versions, system_os_info,
 };
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -205,51 +205,72 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
         ("CI", Some("true")),
     ]);
 
-    // Standalone ResolutionParams::new() retains Coursier defaults.
+    // Standalone ResolutionParams::new() is deterministic by default, while ::from_env() opts in.
     let standalone_params = ResolutionParams::new();
-    assert!(standalone_params.use_system_os_info);
-    assert!(standalone_params.use_system_jdk_version);
+    assert!(!standalone_params.use_system_os_info());
+    assert!(!standalone_params.use_system_jdk_version());
+    let env_params = ResolutionParams::from_env();
+    assert!(env_params.use_system_os_info());
+    assert!(env_params.use_system_jdk_version());
 
     let cache = FileCache::with_location(&isolated_cache_dir);
 
-    // map_resolution_params preserves zero-env flags, while with_resolution_params replaces wholesale.
+    // map_resolution_params and with_resolution_params(ResolutionParams::new()) both stay 100% env-isolated.
     let mapped_resolve =
         Resolve::with_cache(cache.clone()).map_resolution_params(|p| p.with_max_iterations(50));
-    assert!(!mapped_resolve.resolution_params.use_system_os_info);
-    assert!(!mapped_resolve.resolution_params.use_system_jdk_version);
-    assert_eq!(mapped_resolve.resolution_params.max_iterations, 50);
+    assert!(!mapped_resolve.resolution_params().use_system_os_info());
+    assert!(!mapped_resolve.resolution_params().use_system_jdk_version());
+    assert_eq!(mapped_resolve.resolution_params().max_iterations(), 50);
 
     let replaced_resolve =
         Resolve::with_cache(cache.clone()).with_resolution_params(ResolutionParams::new());
-    assert!(replaced_resolve.resolution_params.use_system_os_info);
-    assert!(replaced_resolve.resolution_params.use_system_jdk_version);
+    assert!(!replaced_resolve.resolution_params().use_system_os_info());
+    assert!(
+        !replaced_resolve
+            .resolution_params()
+            .use_system_jdk_version()
+    );
+    let replaced_init = replaced_resolve.initial_resolution();
+    assert_eq!(replaced_init.os_info, ActivationOs::empty());
+    assert!(replaced_init.jdk_version.is_none());
+    let replaced_res = replaced_resolve
+        .with_repositories(vec![Arc::clone(&repo)])
+        .add_dependencies([dep_("com.example:app:1.0.0")])
+        .run_blocking()
+        .expect("Resolve::with_cache + ResolutionParams::new() must stay env-isolated");
+    let replaced_mods: Vec<String> = replaced_res
+        .dependencies()
+        .iter()
+        .map(|d| d.module.repr())
+        .collect();
+    assert_eq!(replaced_mods, vec!["com.example:app"]);
 
     let resolve = Resolve::with_cache(cache.clone());
     assert_eq!(
-        resolve.repositories.len(),
+        resolve.repositories().len(),
         Repositories::hard_coded_default_repositories().len()
     );
     assert_eq!(
-        resolve.repositories[0].as_maven().unwrap().root_url(),
+        resolve.repositories()[0].as_maven().unwrap().root_url(),
         Repositories::central().root_url()
     );
-    assert!(resolve.mirror_conf_files.is_empty());
-    assert!(resolve.mirrors.is_empty());
-    assert!(!resolve.resolution_params.use_system_os_info);
-    assert!(!resolve.resolution_params.use_system_jdk_version);
+    assert!(resolve.mirror_conf_files().is_empty());
+    assert!(resolve.mirrors().is_empty());
+    assert!(!resolve.resolution_params().use_system_os_info());
+    assert!(!resolve.resolution_params().use_system_jdk_version());
     let init_res = resolve.initial_resolution();
     assert_eq!(init_res.os_info, ActivationOs::empty());
     assert!(init_res.jdk_version.is_none());
     assert!(resolve.all_mirrors().unwrap().is_empty());
 
     let versions = Versions::with_cache(cache.clone());
-    assert_eq!(versions.repositories.len(), 1);
+    assert_eq!(versions.repositories().len(), 1);
     assert_eq!(
-        versions.repositories[0].as_maven().unwrap().root_url(),
+        versions.repositories()[0].as_maven().unwrap().root_url(),
         Repositories::central().root_url()
     );
-    assert!(versions.mirror_conf_files.is_empty());
-    assert!(versions.mirrors.is_empty());
+    assert!(versions.mirror_conf_files().is_empty());
+    assert!(versions.mirrors().is_empty());
     assert!(versions.all_mirrors().unwrap().is_empty());
 
     let fetch = Fetch::with_cache(cache.clone());
@@ -258,10 +279,25 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
         fetch.repositories()[0].as_maven().unwrap().root_url(),
         Repositories::central().root_url()
     );
-    assert!(fetch.resolve_builder().mirror_conf_files.is_empty());
+    assert!(fetch.resolve_builder().mirror_conf_files().is_empty());
     assert!(fetch.mirrors().is_empty());
-    assert!(!fetch.resolution_params().use_system_os_info);
-    assert!(!fetch.resolution_params().use_system_jdk_version);
+    assert!(!fetch.resolution_params().use_system_os_info());
+    assert!(!fetch.resolution_params().use_system_jdk_version());
+
+    // CoursierEnv::from_process() captures malformed COURSIER_REPOSITORIES into warnings() without panicking.
+    let captured_env = CoursierEnv::from_process();
+    assert_eq!(captured_env.warnings().len(), 1);
+    assert!(captured_env.warnings()[0].contains("COURSIER_REPOSITORIES"));
+    assert_eq!(captured_env.jdk_version(), Some(&Version::new("17.0.5")));
+    assert_eq!(captured_env.os_info(), &system_os_info());
+    assert_eq!(
+        captured_env.repositories()[0]
+            .as_maven()
+            .unwrap()
+            .root_url(),
+        Repositories::central().root_url()
+    );
+    assert_eq!(captured_env.mirror_conf_files().len(), 2);
 
     // End-to-end resolution, version listing, and fetch ignore hostile env & system OS/JDK.
     let res = resolve
@@ -328,12 +364,12 @@ fn new_constructors_read_env_vars_and_system_activation() {
         ("CI", Some("1")),
     ]);
 
-    // Resolve::new() reads env repos, mirrors, cache, and enables system OS/JDK activation.
-    let resolve = Resolve::new();
-    assert_eq!(resolve.cache.location(), env_cache_dir.as_path());
-    assert_eq!(resolve.mirror_conf_files.len(), 1);
-    assert!(resolve.resolution_params.use_system_os_info);
-    assert!(resolve.resolution_params.use_system_jdk_version);
+    // Resolve::from_env() / ::new() reads env repos, mirrors, cache, and enables system OS/JDK activation.
+    let resolve = Resolve::from_env();
+    assert_eq!(resolve.cache().location(), env_cache_dir.as_path());
+    assert_eq!(resolve.mirror_conf_files().len(), 1);
+    assert!(resolve.resolution_params().use_system_os_info());
+    assert!(resolve.resolution_params().use_system_jdk_version());
     let init_res = resolve.initial_resolution();
     assert_eq!(init_res.os_info, system_os_info());
     assert_eq!(init_res.jdk_version, Some(Version::new("17.0.5")));
@@ -341,7 +377,7 @@ fn new_constructors_read_env_vars_and_system_activation() {
     let res = resolve
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run_blocking()
-        .expect("Resolve::new() should use env mirror and system OS/JDK");
+        .expect("Resolve::from_env() should use env mirror and system OS/JDK");
     let mut mods: Vec<String> = res.dependencies().iter().map(|d| d.module.repr()).collect();
     mods.sort();
     assert_eq!(
@@ -353,14 +389,14 @@ fn new_constructors_read_env_vars_and_system_activation() {
         ]
     );
 
-    // Versions::new() reads env repos, mirrors, and cache.
-    let versions = Versions::new();
-    assert_eq!(versions.cache.location(), env_cache_dir.as_path());
-    assert_eq!(versions.mirror_conf_files.len(), 1);
+    // Versions::from_env() reads env repos, mirrors, and cache.
+    let versions = Versions::from_env();
+    assert_eq!(versions.cache().location(), env_cache_dir.as_path());
+    assert_eq!(versions.mirror_conf_files().len(), 1);
     let vers = versions
         .with_module(mod_("com.example:app"))
         .run_blocking()
-        .expect("Versions::new() should use env mirror");
+        .expect("Versions::from_env() should use env mirror");
     assert_eq!(
         vers.available
             .iter()
@@ -369,7 +405,7 @@ fn new_constructors_read_env_vars_and_system_activation() {
         vec!["1.0.0", "1.1.0"]
     );
 
-    // Fetch::new() shares FileCache::new() across resolve and artifacts and applies env defaults.
+    // Fetch::from_env() shares FileCache::from_env() across resolve and artifacts and applies env defaults.
     let fresh_cache_dir = tmp.path().join("fetch-env-cache");
     let _env_fetch = EnvGuard::set(&[
         ("COURSIER_CACHE", Some(fresh_cache_dir.to_str().unwrap())),
@@ -377,32 +413,97 @@ fn new_constructors_read_env_vars_and_system_activation() {
         ("COURSIER_MIRRORS", None),
         ("COURSIER_CONFIG_DIR", Some(tmp.path().to_str().unwrap())),
     ]);
-    let fetch = Fetch::new();
+    let fetch = Fetch::from_env();
     assert_eq!(
-        fetch.resolve_builder().cache.location(),
+        fetch.resolve_builder().cache().location(),
         fresh_cache_dir.as_path()
     );
     assert_eq!(
-        fetch.artifacts_builder().cache.location(),
+        fetch.artifacts_builder().cache().location(),
         fresh_cache_dir.as_path()
     );
     assert_eq!(
-        fetch.artifacts_builder().cache.cache_policies(),
+        fetch.artifacts_builder().cache().cache_policies(),
         CachePolicy::default_policies().as_slice()
     );
     assert_eq!(
         fetch.repositories()[0].as_maven().unwrap().root_url(),
         repo_url
     );
-    assert!(fetch.resolution_params().use_system_os_info);
-    assert!(fetch.resolution_params().use_system_jdk_version);
+    assert!(fetch.resolution_params().use_system_os_info());
+    assert!(fetch.resolution_params().use_system_jdk_version());
 
     let files = fetch
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run_blocking()
-        .expect("Fetch::new() should resolve and download via env defaults");
+        .expect("Fetch::from_env() should resolve and download via env defaults");
     assert_eq!(files.len(), 3);
     assert!(files.iter().all(|p| p.starts_with(&fresh_cache_dir)));
+
+    // CoursierEnv::from_process() helpers build working Resolve / Versions / Fetch and apply_to_*.
+    let env_adapter = CoursierEnv::from_process();
+    assert!(env_adapter.warnings().is_empty());
+    assert_eq!(
+        env_adapter.file_cache().location(),
+        fresh_cache_dir.as_path()
+    );
+    let env_res = env_adapter
+        .resolve()
+        .add_dependencies([dep_("com.example:app:1.0.0")])
+        .run_blocking()
+        .unwrap();
+    assert_eq!(env_res.dependencies().len(), 3);
+    let env_vers = env_adapter
+        .versions()
+        .with_module(mod_("com.example:app"))
+        .run_blocking()
+        .unwrap();
+    assert_eq!(env_vers.available.len(), 2);
+    let env_files = env_adapter
+        .fetch()
+        .add_dependencies([dep_("com.example:app:1.0.0")])
+        .run_blocking()
+        .unwrap();
+    assert_eq!(env_files.len(), 3);
+
+    let custom_cache = FileCache::with_location(tmp.path().join("custom-applied-cache"));
+    let applied_fetch = env_adapter.apply_to_fetch(Fetch::with_cache(custom_cache.clone()));
+    let applied_files = applied_fetch
+        .add_dependencies([dep_("com.example:app:1.0.0")])
+        .run_blocking()
+        .unwrap();
+    assert_eq!(applied_files.len(), 3);
+    assert!(
+        applied_files
+            .iter()
+            .all(|p| p.starts_with(custom_cache.location()))
+    );
+    let applied_vers = env_adapter
+        .apply_to_versions(Versions::with_cache(custom_cache.clone()))
+        .with_module(mod_("com.example:app"))
+        .run_blocking()
+        .unwrap();
+    assert_eq!(applied_vers.available.len(), 2);
+
+    // apply_to_resolve / apply_to_fetch preserve explicit os_info/jdk_version and don't duplicate mirror files.
+    let explicit_jdk = Version::new("21.0.1");
+    let explicit_os = rustier::os_info_for("windows", "x86_64");
+    let preconfigured = Resolve::from_env()
+        .with_new_cache(custom_cache)
+        .map_resolution_params(|p| {
+            p.with_os_info(explicit_os.clone())
+                .with_jdk_version(explicit_jdk.clone())
+        });
+    let preserved = env_adapter.apply_to_resolve(preconfigured);
+    assert_eq!(preserved.resolution_params().os_info(), Some(&explicit_os));
+    assert_eq!(
+        preserved.resolution_params().jdk_version(),
+        Some(&explicit_jdk)
+    );
+    assert_eq!(
+        preserved.mirror_conf_files().len(),
+        env_adapter.mirror_conf_files().len()
+    );
 }
 
 #[test]
@@ -452,7 +553,16 @@ fn subprocess_with_cache_has_zero_stderr_under_hostile_env() {
         "expected zero stderr under with_location + with_cache, got:\n{isolated_stderr}"
     );
 
-    // 2. Sanity check: ::new() under the exact same malformed env emits COURSIER_REPOSITORIES warning on stderr.
+    // 2. CoursierEnv::from_process() under the same malformed env captures warnings without stderr.
+    let env_out = run_child("coursier_env_silent");
+    let env_stderr = String::from_utf8_lossy(&env_out.stderr);
+    assert!(env_out.status.success());
+    assert!(
+        env_stderr.is_empty(),
+        "expected CoursierEnv::from_process() to emit zero stderr, got:\n{env_stderr}"
+    );
+
+    // 3. Sanity check: ::new() under the exact same malformed env emits COURSIER_REPOSITORIES warning on stderr.
     let new_out = run_child("new_warns");
     let new_stderr = String::from_utf8_lossy(&new_out.stderr);
     assert!(new_out.status.success());
@@ -495,6 +605,10 @@ fn subprocess_env_isolation_child() {
             .run_blocking()
             .unwrap();
         assert_eq!(files.len(), 1);
+    } else if mode == "coursier_env_silent" {
+        let env = CoursierEnv::from_process();
+        assert_eq!(env.warnings().len(), 1);
+        assert!(env.warnings()[0].contains("COURSIER_REPOSITORIES"));
     } else if mode == "new_warns" {
         let _resolve = Resolve::new();
     } else {

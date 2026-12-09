@@ -7,6 +7,8 @@ use rustier_core::maven::{XmlNode, parse_xml};
 use rustier_core::{Authentication, Repository};
 use url::Url;
 
+use crate::error::MirrorError;
+
 /// Minimal Maven `settings.xml` model for mirror/server parsing (`coursier.maven.MavenSettings`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MavenSettings {
@@ -38,13 +40,17 @@ impl MavenSettings {
         self.servers.iter().find(|s| s.id == id)
     }
 
-    pub fn parse(content: &str) -> Result<Self, String> {
-        let root = parse_xml(content).map_err(|e| e.to_string())?;
+    pub fn parse(content: &str) -> Result<Self, MirrorError> {
+        let root = parse_xml(content).map_err(|e| MirrorError::InvalidMavenSettings {
+            reason: e.to_string(),
+        })?;
         if root.label() != "settings" {
-            return Err(format!(
-                "Expected a settings element at the root, got '{}'",
-                root.label()
-            ));
+            return Err(MirrorError::InvalidMavenSettings {
+                reason: format!(
+                    "expected a settings element at the root, got '{}'",
+                    root.label()
+                ),
+            });
         }
 
         let mut mirrors = Vec::new();
@@ -54,9 +60,13 @@ impl MavenSettings {
                 .as_deref()
                 .map_or_else(|| "mirror".to_owned(), |id| format!("mirror '{id}'"));
             let blocked = text_opt(node, "blocked").is_some_and(|v| v.eq_ignore_ascii_case("true"));
-            let url = text_opt(node, "url").ok_or_else(|| format!("No url found in {descr}"))?;
-            let mirror_of = text_opt(node, "mirrorOf")
-                .ok_or_else(|| format!("No mirrorOf found in {descr}"))?;
+            let url = text_opt(node, "url").ok_or_else(|| MirrorError::InvalidMavenSettings {
+                reason: format!("no url found in {descr}"),
+            })?;
+            let mirror_of =
+                text_opt(node, "mirrorOf").ok_or_else(|| MirrorError::InvalidMavenSettings {
+                    reason: format!("no mirrorOf found in {descr}"),
+                })?;
             mirrors.push(MavenSettingsMirrorEntry {
                 id: id_opt.unwrap_or_default(),
                 url,
@@ -68,7 +78,9 @@ impl MavenSettings {
 
         let mut servers = Vec::new();
         for node in section_elements(&root, "servers", "server") {
-            let id = text_opt(node, "id").ok_or_else(|| "No id found in server".to_owned())?;
+            let id = text_opt(node, "id").ok_or_else(|| MirrorError::InvalidMavenSettings {
+                reason: "no id found in server".to_owned(),
+            })?;
             servers.push(MavenSettingsServer {
                 id,
                 username: text_opt(node, "username"),
@@ -383,25 +395,29 @@ impl Mirror {
     }
 
     /// Parses a mirror specification (`"[tree:|maven:]dest=source1;source2;..."`).
-    pub fn parse(input: &str) -> Result<Self, String> {
+    pub fn parse(input: &str) -> Result<Self, MirrorError> {
         if let Some(rest) = input.strip_prefix("tree:") {
-            let (dest, froms) = parse_mirror_string(rest)?;
+            let (dest, froms) = parse_mirror_string(input, rest)?;
             Ok(Self::Tree(TreeMirror::new(dest, froms)))
         } else if let Some(rest) = input.strip_prefix("maven:") {
-            let (dest, froms) = parse_mirror_string(rest)?;
+            let (dest, froms) = parse_mirror_string(input, rest)?;
             Ok(Self::Maven(MavenMirror::new(dest, froms)))
         } else {
-            let (dest, froms) = parse_mirror_string(input)?;
+            let (dest, froms) = parse_mirror_string(input, input)?;
             Ok(Self::Maven(MavenMirror::new(dest, froms)))
         }
     }
 }
 
-fn parse_mirror_string(input: &str) -> Result<(String, Vec<String>), String> {
+fn parse_mirror_string(
+    full_input: &str,
+    input: &str,
+) -> Result<(String, Vec<String>), MirrorError> {
     let Some((dest, froms)) = input.split_once('=') else {
-        return Err(format!(
-            "Invalid mirror definition '{input}', expected 'dest=source1;source2;...'"
-        ));
+        return Err(MirrorError::InvalidMirrorSpec {
+            input: full_input.to_owned(),
+            reason: "expected 'dest=source1;source2;...'".to_owned(),
+        });
     };
     let sources: Vec<String> = froms
         .split(';')
@@ -429,22 +445,32 @@ impl MirrorConfFile {
     }
 
     /// Reads and parses mirrors from [`Self::path`].
-    pub fn mirrors(&self) -> Result<Vec<Mirror>, String> {
+    pub fn mirrors(&self) -> Result<Vec<Mirror>, MirrorError> {
         if self.path.is_file() {
-            let content = fs::read_to_string(&self.path)
-                .map_err(|e| format!("Failed to read mirror file {}: {e}", self.path.display()))?;
-            parse_mirror_properties(&content)
-                .map_err(|e| format!("Parsing {}: {e}", self.path.display()))
+            let content = fs::read_to_string(&self.path).map_err(|e| MirrorError::Io {
+                path: self.path.clone(),
+                message: e.to_string(),
+            })?;
+            parse_mirror_properties(&content).map_err(|err| match err {
+                MirrorError::InvalidProperties { reason, .. } => MirrorError::InvalidProperties {
+                    path: Some(self.path.clone()),
+                    reason,
+                },
+                other => other,
+            })
         } else if self.optional {
             Ok(Vec::new())
         } else {
-            Err(format!("Mirror file {} not found", self.path.display()))
+            Err(MirrorError::Io {
+                path: self.path.clone(),
+                message: "mirror file not found".to_owned(),
+            })
         }
     }
 }
 
 /// Parses a Coursier `mirror.properties` file.
-pub fn parse_mirror_properties(content: &str) -> Result<Vec<Mirror>, String> {
+pub fn parse_mirror_properties(content: &str) -> Result<Vec<Mirror>, MirrorError> {
     let props = parse_java_properties(content);
     let mut prefixes: Vec<String> = props
         .keys()
@@ -460,7 +486,10 @@ pub fn parse_mirror_properties(content: &str) -> Result<Vec<Mirror>, String> {
 
         let raw_from = props
             .get(&from_key)
-            .ok_or_else(|| format!("Property {from_key} not found"))?;
+            .ok_or_else(|| MirrorError::InvalidProperties {
+                path: None,
+                reason: format!("property {from_key} not found"),
+            })?;
         let froms: Vec<String> = raw_from
             .split(';')
             .filter(|s| !s.is_empty())
@@ -477,7 +506,10 @@ pub fn parse_mirror_properties(content: &str) -> Result<Vec<Mirror>, String> {
             "maven" => mirrors.push(Mirror::Maven(MavenMirror::new(to, froms))),
             "tree" => mirrors.push(Mirror::Tree(TreeMirror::new(to, froms))),
             _ => {
-                return Err(format!("Invalid value for property {type_key}"));
+                return Err(MirrorError::InvalidProperties {
+                    path: None,
+                    reason: format!("invalid value for property {type_key}"),
+                });
             }
         }
     }

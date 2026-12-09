@@ -20,18 +20,42 @@ pub type TransformArtifactsFn = Arc<
         + Sync,
 >;
 
+/// Controls whether main (non-classifier) artifacts are fetched alongside classifiers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MainArtifacts {
+    /// Include main artifacts only when no classifiers are requested.
+    #[default]
+    Auto,
+    /// Always include main artifacts, even when classifiers are requested.
+    Include,
+    /// Exclude main artifacts.
+    Exclude,
+}
+
+impl MainArtifacts {
+    /// Resolves whether main artifacts should be included given `has_classifiers`.
+    #[must_use]
+    pub fn resolve(self, has_classifiers: bool) -> bool {
+        match self {
+            Self::Auto => !has_classifiers,
+            Self::Include => true,
+            Self::Exclude => false,
+        }
+    }
+}
+
 /// High-level async artifact downloader (`coursier.Artifacts`).
 #[derive(Clone)]
 pub struct Artifacts<C = FileCache> {
-    pub cache: C,
-    pub resolutions: Vec<Resolution>,
-    pub classifiers: BTreeSet<Classifier>,
-    pub main_artifacts: Option<bool>,
-    pub artifact_types: Option<BTreeSet<Type>>,
-    pub other_caches: Vec<Arc<dyn Cache>>,
-    pub extra_artifacts: Vec<ExtraArtifactsFn>,
-    pub transform_artifacts: Vec<TransformArtifactsFn>,
-    pub classpath_order: bool,
+    cache: C,
+    resolutions: Vec<Resolution>,
+    classifiers: BTreeSet<Classifier>,
+    main_artifacts: MainArtifacts,
+    artifact_types: Option<BTreeSet<Type>>,
+    other_caches: Vec<Arc<dyn Cache>>,
+    extra_artifacts: Vec<ExtraArtifactsFn>,
+    transform_artifacts: Vec<TransformArtifactsFn>,
+    classpath_order: bool,
 }
 
 impl Default for Artifacts<FileCache> {
@@ -41,26 +65,74 @@ impl Default for Artifacts<FileCache> {
 }
 
 impl Artifacts<FileCache> {
+    /// Creates an [`Artifacts`] builder initialized from environment defaults via
+    /// [`FileCache::from_env()`].
+    ///
+    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
+    /// for deterministic zero-env artifact downloading.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_cache(FileCache::new())
+        Self::from_env()
+    }
+
+    /// Creates an [`Artifacts`] builder initialized from environment defaults via
+    /// [`FileCache::from_env()`].
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::with_cache(FileCache::from_env())
     }
 }
 
 impl<C: Cache> Artifacts<C> {
+    /// Creates an [`Artifacts`] builder backed by `cache` with deterministic zero-env defaults.
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
         Self {
             cache,
             resolutions: Vec::new(),
             classifiers: BTreeSet::new(),
-            main_artifacts: None,
+            main_artifacts: MainArtifacts::Auto,
             artifact_types: None,
             other_caches: Vec::new(),
             extra_artifacts: Vec::new(),
             transform_artifacts: Vec::new(),
             classpath_order: true,
         }
+    }
+
+    #[must_use]
+    pub fn cache(&self) -> &C {
+        &self.cache
+    }
+
+    #[must_use]
+    pub fn resolutions(&self) -> &[Resolution] {
+        &self.resolutions
+    }
+
+    #[must_use]
+    pub fn classifiers(&self) -> &BTreeSet<Classifier> {
+        &self.classifiers
+    }
+
+    #[must_use]
+    pub fn main_artifacts(&self) -> MainArtifacts {
+        self.main_artifacts
+    }
+
+    #[must_use]
+    pub fn artifact_types(&self) -> Option<&BTreeSet<Type>> {
+        self.artifact_types.as_ref()
+    }
+
+    #[must_use]
+    pub fn other_caches(&self) -> &[Arc<dyn Cache>] {
+        &self.other_caches
+    }
+
+    #[must_use]
+    pub fn classpath_order(&self) -> bool {
+        self.classpath_order
     }
 
     #[must_use]
@@ -106,7 +178,7 @@ impl<C: Cache> Artifacts<C> {
     }
 
     #[must_use]
-    pub fn with_main_artifacts(mut self, main_artifacts: Option<bool>) -> Self {
+    pub fn with_main_artifacts(mut self, main_artifacts: MainArtifacts) -> Self {
         self.main_artifacts = main_artifacts;
         self
     }
@@ -151,6 +223,12 @@ impl<C: Cache> Artifacts<C> {
     }
 
     #[must_use]
+    pub fn with_extra_artifacts(mut self, extra: Vec<ExtraArtifactsFn>) -> Self {
+        self.extra_artifacts = extra;
+        self
+    }
+
+    #[must_use]
     pub fn no_extra_artifacts(mut self) -> Self {
         self.extra_artifacts.clear();
         self
@@ -169,6 +247,12 @@ impl<C: Cache> Artifacts<C> {
     }
 
     #[must_use]
+    pub fn with_transform_artifacts(mut self, transforms: Vec<TransformArtifactsFn>) -> Self {
+        self.transform_artifacts = transforms;
+        self
+    }
+
+    #[must_use]
     pub fn with_classpath_order(mut self, classpath_order: bool) -> Self {
         self.classpath_order = classpath_order;
         self
@@ -178,9 +262,9 @@ impl<C: Cache> Artifacts<C> {
     #[must_use]
     pub fn default_types(
         classifiers: &BTreeSet<Classifier>,
-        main_artifacts: Option<bool>,
+        main_artifacts: MainArtifacts,
     ) -> BTreeSet<Type> {
-        let main0 = main_artifacts.unwrap_or(classifiers.is_empty());
+        let main0 = main_artifacts.resolve(!classifiers.is_empty());
         let mut types = if main0 {
             default_types()
         } else {
@@ -201,11 +285,11 @@ impl<C: Cache> Artifacts<C> {
     pub fn resolution_artifacts(
         resolution: &Resolution,
         classifiers: &BTreeSet<Classifier>,
-        main_artifacts: Option<bool>,
+        main_artifacts: MainArtifacts,
         artifact_types: Option<&BTreeSet<Type>>,
         classpath_order: bool,
     ) -> Vec<(Dependency, Publication, Artifact)> {
-        let main0 = main_artifacts.unwrap_or(classifiers.is_empty());
+        let main0 = main_artifacts.resolve(!classifiers.is_empty());
         let types0 = artifact_types
             .cloned()
             .unwrap_or_else(|| Self::default_types(classifiers, main_artifacts));
