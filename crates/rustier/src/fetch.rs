@@ -31,13 +31,20 @@ impl Default for Fetch<FileCache, FileCache> {
 }
 
 impl Fetch<FileCache, FileCache> {
+    /// Creates a [`Fetch`] builder initialized from environment defaults, sharing a single
+    /// [`FileCache::new()`] instance between dependency resolution and artifact downloading.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_cache(FileCache::new())
+        let cache = FileCache::new();
+        Self {
+            resolve: Resolve::with_cache(cache.clone()).with_env_defaults(),
+            artifacts: Artifacts::with_cache(cache),
+        }
     }
 }
 
 impl<C: Cache + Clone + 'static> Fetch<C, C> {
+    /// Creates a [`Fetch`] builder backed by `cache` with deterministic zero-env defaults.
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
         Self {

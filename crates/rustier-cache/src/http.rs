@@ -33,13 +33,16 @@ const CHECKSUM_HEADERS: [(&str, &str); 3] = [
     ("SHA-256", "X-Checksum-SHA256"),
 ];
 
+pub(crate) const DETERMINISTIC_USER_AGENT: &str = "Coursier/2.1 (+https://github.com/coursier)";
+const CI_USER_AGENT: &str = "Coursier/2.1 (+https://github.com/coursier; ci)";
+
 /// Coursier's default `User-Agent` string (with `; ci` when the `CI` env var is set).
 #[must_use]
 pub fn default_user_agent() -> String {
     if std::env::var_os("CI").is_some() {
-        "Coursier/2.1 (+https://github.com/coursier; ci)".to_owned()
+        CI_USER_AGENT.to_owned()
     } else {
-        "Coursier/2.1 (+https://github.com/coursier)".to_owned()
+        DETERMINISTIC_USER_AGENT.to_owned()
     }
 }
 

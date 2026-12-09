@@ -22,6 +22,7 @@ use crate::defaults::{
 use crate::error::ResolutionError;
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::params::ResolutionParams;
+use crate::repositories::Repositories;
 use crate::rule::{Rule, RuleOutcome, RuleResolution, UnsatisfiedRule};
 
 /// Async batch fetcher hook used by [`Resolve::with_transform_fetcher`].
@@ -54,29 +55,46 @@ impl Default for Resolve<FileCache> {
 
 impl Resolve<FileCache> {
     /// Creates a [`Resolve`] builder initialized from defaults (`FileCache::new()`,
-    /// default repositories, and default mirrors).
+    /// default repositories, default mirrors, and system OS/JDK activation).
     #[must_use]
     pub fn new() -> Self {
-        Self::with_cache(FileCache::new())
+        Self::with_cache(FileCache::new()).with_env_defaults()
     }
 }
 
 impl<C: Cache + 'static> Resolve<C> {
-    /// Creates a [`Resolve`] builder backed by `cache`.
+    /// Creates a [`Resolve`] builder backed by `cache` with deterministic defaults
+    /// (Maven Central only, no ambient mirror config files, and system OS/JDK reads disabled
+    /// via `use_system_os_info = false` and `use_system_jdk_version = false`).
+    ///
+    /// Prefer [`Self::map_resolution_params`] when customizing parameters while preserving these
+    /// zero-env defaults, because standalone [`ResolutionParams::new`] defaults both system flags
+    /// to `true` and [`Self::with_resolution_params`] replaces `resolution_params` wholesale.
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
         Self {
             cache,
             dependencies: Vec::new(),
-            repositories: default_repositories(),
-            mirror_conf_files: default_mirror_conf_files(),
+            repositories: Repositories::hard_coded_default_repositories(),
+            mirror_conf_files: Vec::new(),
             mirrors: Vec::new(),
-            resolution_params: ResolutionParams::new(),
+            resolution_params: ResolutionParams::new()
+                .with_use_system_os_info(false)
+                .with_use_system_jdk_version(false),
             initial_resolution: None,
             map_dependencies: None,
             boms: Vec::new(),
             transform_fetcher: None,
         }
+    }
+
+    pub(crate) fn with_env_defaults(self) -> Self {
+        self.with_repositories(default_repositories())
+            .add_mirror_conf_files(default_mirror_conf_files())
+            .map_resolution_params(|p| {
+                p.with_use_system_os_info(true)
+                    .with_use_system_jdk_version(true)
+            })
     }
 
     #[must_use]
@@ -184,6 +202,9 @@ impl<C: Cache + 'static> Resolve<C> {
         self
     }
 
+    /// Replaces [`Self::resolution_params`] wholesale. To customize fields while preserving
+    /// [`Self::with_cache`]'s disabled `use_system_os_info` / `use_system_jdk_version` flags,
+    /// prefer [`Self::map_resolution_params`].
     #[must_use]
     pub fn with_resolution_params(mut self, params: ResolutionParams) -> Self {
         self.resolution_params = params;
