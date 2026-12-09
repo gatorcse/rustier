@@ -12,6 +12,7 @@ pub use rustier_core::parse::{
     parse_java_or_scala_module, parse_module, parse_module_version, scala_binary_version,
 };
 
+use crate::error::ParseError;
 use crate::repositories::{LocalRepositories, Repositories};
 use crate::rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleResolution, SameVersion, Strict,
@@ -19,7 +20,7 @@ use crate::rule::{
 
 /// Parses a repository shorthand or URL into a [`MavenRepository`]
 /// (`coursier.parse.RepositoryParser.repository`).
-pub fn parse_repository(input: &str) -> Result<MavenRepository, String> {
+pub fn parse_repository(input: &str) -> Result<MavenRepository, ParseError> {
     if input == "m2Local" || input == "m2local" {
         return Ok(LocalRepositories::maven2_local());
     }
@@ -32,7 +33,9 @@ pub fn parse_repository(input: &str) -> Result<MavenRepository, String> {
         || input.starts_with("typesafe:ivy-")
         || input.starts_with("sbt-plugin:")
     {
-        return Err(format!("Ivy repositories are not supported: {input}"));
+        return Err(ParseError::UnsupportedRepository {
+            input: input.to_owned(),
+        });
     }
 
     let mut repo = if input == "central" {
@@ -77,25 +80,33 @@ pub fn parse_repository(input: &str) -> Result<MavenRepository, String> {
     };
 
     let raw_url = repo.root_url().to_owned();
+    let invalid_repo = |reason: String| ParseError::InvalidRepository {
+        input: input.to_owned(),
+        reason,
+    };
     let parsed_url = match Url::parse(&raw_url) {
         Ok(u) => u,
         Err(err) => {
-            let msg = format!("Error parsing URL {raw_url} ({err})");
+            let msg = format!("error parsing URL {raw_url} ({err})");
             if raw_url.contains(std::path::MAIN_SEPARATOR) || raw_url.contains('/') {
                 let p = Path::new(&raw_url);
                 if p.exists() && !p.is_dir() {
-                    return Err(format!("{msg}, and {raw_url} not a directory"));
+                    return Err(invalid_repo(format!(
+                        "{msg}, and {raw_url} not a directory"
+                    )));
                 }
                 let abs = if p.is_absolute() {
                     p.to_path_buf()
                 } else {
-                    std::env::current_dir().map_err(|_| msg.clone())?.join(p)
+                    std::env::current_dir()
+                        .map_err(|_| invalid_repo(msg.clone()))?
+                        .join(p)
                 };
-                let file_url = Url::from_directory_path(&abs).map_err(|()| msg)?;
+                let file_url = Url::from_directory_path(&abs).map_err(|()| invalid_repo(msg))?;
                 repo = repo.with_root(file_url.as_str());
                 file_url
             } else {
-                return Err(msg);
+                return Err(invalid_repo(msg));
             }
         }
     };
@@ -126,9 +137,9 @@ pub fn parse_repository(input: &str) -> Result<MavenRepository, String> {
 pub fn parse_repositories(
     inputs: &[&str],
     default_repositories: Option<&[Arc<dyn Repository>]>,
-) -> Result<Vec<Arc<dyn Repository>>, Vec<String>> {
+) -> Result<Vec<Arc<dyn Repository>>, ParseError> {
     let mut repos: Vec<Arc<dyn Repository>> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
+    let mut errors: Vec<ParseError> = Vec::new();
 
     for input in inputs {
         if *input == "default"
@@ -146,7 +157,7 @@ pub fn parse_repositories(
     if errors.is_empty() {
         Ok(repos)
     } else {
-        Err(errors)
+        Err(ParseError::from_errors(errors))
     }
 }
 
@@ -154,13 +165,16 @@ pub fn parse_repositories(
 pub fn parse_reconciliation(
     inputs: &[&str],
     default_scala_version: &str,
-) -> Result<Vec<(ModuleMatchers, ConstraintReconciliation)>, Vec<String>> {
+) -> Result<Vec<(ModuleMatchers, ConstraintReconciliation)>, ParseError> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
 
     for input in inputs {
         match parse_module_version(input, default_scala_version) {
-            Err(err) => errors.push(err),
+            Err(reason) => errors.push(ParseError::InvalidReconciliation {
+                input: (*input).to_owned(),
+                reason,
+            }),
             Ok((module, ver)) => {
                 let matchers = if module.organization.as_str() == "*"
                     && module.name.as_str() == "*"
@@ -176,7 +190,10 @@ pub fn parse_reconciliation(
                 };
                 match ConstraintReconciliation::parse(ver.as_str()) {
                     Some(rec) => out.push((matchers, rec)),
-                    None => errors.push(format!("Unknown reconciliation '{}'", ver.as_str())),
+                    None => errors.push(ParseError::InvalidReconciliation {
+                        input: (*input).to_owned(),
+                        reason: format!("unknown reconciliation '{}'", ver.as_str()),
+                    }),
                 }
             }
         }
@@ -185,7 +202,7 @@ pub fn parse_reconciliation(
     if errors.is_empty() {
         Ok(out)
     } else {
-        Err(errors)
+        Err(ParseError::from_errors(errors))
     }
 }
 
@@ -193,14 +210,14 @@ pub fn parse_reconciliation(
 pub fn parse_rule(
     input: &str,
     default_resolution: RuleResolution,
-) -> Result<(Rule, RuleResolution), String> {
+) -> Result<(Rule, RuleResolution), ParseError> {
     let mut parser = RuleScanner::new(input);
     let rule = parser.parse_rule(default_resolution)?;
     if !parser.is_eof() {
-        return Err(format!(
-            "Unexpected characters at end of rule: '{}'",
+        return Err(parser.err(format!(
+            "unexpected characters at end of rule: '{}'",
             parser.rest()
-        ));
+        )));
     }
     Ok(rule)
 }
@@ -209,7 +226,7 @@ pub fn parse_rule(
 pub fn parse_rules(
     input: &str,
     default_resolution: RuleResolution,
-) -> Result<Vec<(Rule, RuleResolution)>, String> {
+) -> Result<Vec<(Rule, RuleResolution)>, ParseError> {
     let mut parser = RuleScanner::new(input);
     let mut rules = vec![parser.parse_rule(default_resolution)?];
     while parser.eat_char(',') {
@@ -217,10 +234,10 @@ pub fn parse_rules(
         rules.push(parser.parse_rule(default_resolution)?);
     }
     if !parser.is_eof() {
-        return Err(format!(
-            "Unexpected characters at end of rules: '{}'",
+        return Err(parser.err(format!(
+            "unexpected characters at end of rules: '{}'",
             parser.rest()
-        ));
+        )));
     }
     Ok(rules)
 }
@@ -237,6 +254,13 @@ impl<'a> RuleScanner<'a> {
 
     fn rest(&self) -> &'a str {
         &self.src[self.pos..]
+    }
+
+    fn err(&self, reason: String) -> ParseError {
+        ParseError::InvalidRule {
+            input: self.src.to_owned(),
+            reason,
+        }
     }
 
     fn is_eof(&self) -> bool {
@@ -271,28 +295,28 @@ impl<'a> RuleScanner<'a> {
         c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '*')
     }
 
-    fn parse_identifier(&mut self) -> Result<&'a str, String> {
+    fn parse_identifier(&mut self) -> Result<&'a str, ParseError> {
         let start = self.pos;
         for (off, ch) in self.rest().char_indices() {
             if !Self::is_ident_char(ch) {
                 if off == 0 {
-                    return Err(format!("Expected identifier at '{}'", self.rest()));
+                    return Err(self.err(format!("expected identifier at '{}'", self.rest())));
                 }
                 self.pos += off;
                 return Ok(&self.src[start..self.pos]);
             }
         }
         if start == self.src.len() {
-            return Err("Unexpected end of input while reading identifier".to_owned());
+            return Err(self.err("unexpected end of input while reading identifier".to_owned()));
         }
         self.pos = self.src.len();
         Ok(&self.src[start..self.pos])
     }
 
-    fn parse_module(&mut self) -> Result<Module, String> {
+    fn parse_module(&mut self) -> Result<Module, ParseError> {
         let org = self.parse_identifier()?;
         if !self.eat_char(':') {
-            return Err(format!("Expected ':' after '{org}' at '{}'", self.rest()));
+            return Err(self.err(format!("expected ':' after '{org}' at '{}'", self.rest())));
         }
         let name = self.parse_identifier()?;
         Module::try_new(
@@ -300,17 +324,18 @@ impl<'a> RuleScanner<'a> {
             ModuleName::new(name),
             Default::default(),
         )
+        .map_err(|reason| self.err(reason))
     }
 
-    fn parse_module_or_excluded(&mut self) -> Result<(bool, Module), String> {
+    fn parse_module_or_excluded(&mut self) -> Result<(bool, Module), ParseError> {
         let negated = self.eat_char('!');
         let m = self.parse_module()?;
         Ok((negated, m))
     }
 
-    fn parse_matcher_list(&mut self) -> Result<BTreeSet<ModuleMatcher>, String> {
+    fn parse_matcher_list(&mut self) -> Result<BTreeSet<ModuleMatcher>, ParseError> {
         if !self.eat_char('[') {
-            return Err(format!("Expected '[' at '{}'", self.rest()));
+            return Err(self.err(format!("expected '[' at '{}'", self.rest())));
         }
         self.skip_spaces();
         let mut set = BTreeSet::new();
@@ -332,7 +357,7 @@ impl<'a> RuleScanner<'a> {
         }
         self.skip_spaces();
         if !self.eat_char(']') {
-            return Err(format!("Expected ']' at '{}'", self.rest()));
+            return Err(self.err(format!("expected ']' at '{}'", self.rest())));
         }
         Ok(set)
     }
@@ -354,7 +379,7 @@ impl<'a> RuleScanner<'a> {
     fn parse_rule(
         &mut self,
         default_resolution: RuleResolution,
-    ) -> Result<(Rule, RuleResolution), String> {
+    ) -> Result<(Rule, RuleResolution), ParseError> {
         let resolution = self.parse_resolution_prefix(default_resolution);
         let rule = if self.eat_str("AlwaysFail") {
             Rule::AlwaysFail(AlwaysFail::default())
@@ -368,7 +393,7 @@ impl<'a> RuleScanner<'a> {
                 matchers.insert(ModuleMatcher::new(m.organization.0, m.name.0));
             }
             if !self.eat_char(')') {
-                return Err(format!("Expected ')' at '{}'", self.rest()));
+                return Err(self.err(format!("expected ')' at '{}'", self.rest())));
             }
             Rule::SameVersion(SameVersion::new(matchers))
         } else if self.eat_str("DontBumpRootDependencies") {
@@ -380,22 +405,22 @@ impl<'a> RuleScanner<'a> {
                         if self.eat_str("exclude") {
                             self.skip_spaces();
                             if !self.eat_char('=') {
-                                return Err(format!("Expected '=' at '{}'", self.rest()));
+                                return Err(self.err(format!("expected '=' at '{}'", self.rest())));
                             }
                             self.skip_spaces();
                             exclude.extend(self.parse_matcher_list()?);
                         } else if self.eat_str("include") {
                             self.skip_spaces();
                             if !self.eat_char('=') {
-                                return Err(format!("Expected '=' at '{}'", self.rest()));
+                                return Err(self.err(format!("expected '=' at '{}'", self.rest())));
                             }
                             self.skip_spaces();
                             include.extend(self.parse_matcher_list()?);
                         } else {
-                            return Err(format!(
-                                "Expected 'exclude' or 'include' at '{}'",
+                            return Err(self.err(format!(
+                                "expected 'exclude' or 'include' at '{}'",
                                 self.rest()
-                            ));
+                            )));
                         }
                         if self.eat_char(',') {
                             self.skip_spaces();
@@ -405,7 +430,7 @@ impl<'a> RuleScanner<'a> {
                     }
                 }
                 if !self.eat_char(')') {
-                    return Err(format!("Expected ')' at '{}'", self.rest()));
+                    return Err(self.err(format!("expected ')' at '{}'", self.rest())));
                 }
                 ModuleMatchers::with_include_and_default(exclude, include, true)
             } else {
@@ -436,7 +461,7 @@ impl<'a> RuleScanner<'a> {
                     }
                 }
                 if !self.eat_char(')') {
-                    return Err(format!("Expected ')' at '{}'", self.rest()));
+                    return Err(self.err(format!("expected ')' at '{}'", self.rest())));
                 }
                 if include.is_empty() {
                     include.insert(ModuleMatcher::all());
@@ -446,7 +471,7 @@ impl<'a> RuleScanner<'a> {
                 Rule::Strict(Strict::default())
             }
         } else {
-            return Err(format!("Unrecognized rule at '{}'", self.rest()));
+            return Err(self.err(format!("unrecognized rule at '{}'", self.rest())));
         };
 
         Ok((rule, resolution))

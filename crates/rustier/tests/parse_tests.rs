@@ -4,9 +4,9 @@ use std::sync::Arc;
 use rustier::core::{ArtifactSource, Authentication, Module, ModuleName, Organization};
 use rustier::{
     AlwaysFail, ConstraintReconciliation, DontBumpRootDependencies, FileCache, LocalRepositories,
-    ModuleMatcher, ModuleMatchers, Repositories, Resolve, Rule, RuleResolution, SameVersion,
-    Strict, parse_dependency, parse_reconciliation, parse_repositories, parse_repository,
-    parse_rule, parse_rules,
+    ModuleMatcher, ModuleMatchers, ParseError, Repositories, Resolve, Rule, RuleResolution,
+    SameVersion, Strict, default_repositories_from_str, parse_dependency, parse_reconciliation,
+    parse_repositories, parse_repository, parse_rule, parse_rules,
 };
 
 fn m(s: &str) -> Module {
@@ -86,8 +86,12 @@ fn repository_parser_shorthands() {
         parse_repository("apache:releases").unwrap(),
         Repositories::apache("releases")
     );
-    assert!(parse_repository("ivy:http://repo/[defaultPattern]").is_err());
-    assert!(parse_repository("ivy2local").is_err());
+    let ivy_err = parse_repository("ivy:http://repo/[defaultPattern]").unwrap_err();
+    assert!(matches!(ivy_err, ParseError::UnsupportedRepository { .. }));
+    assert!(matches!(
+        parse_repository("ivy2local").unwrap_err(),
+        ParseError::UnsupportedRepository { .. }
+    ));
 }
 
 #[test]
@@ -188,13 +192,16 @@ fn repositories_default_expansion_and_errors() {
     assert_eq!(parsed[0].repr(), Repositories::central().repr());
     assert_eq!(parsed[1].repr(), Repositories::jitpack().repr());
 
-    assert!(parse_repositories(&["default"], None).is_err());
-    assert_eq!(
-        parse_repositories(&["bad", "also-bad"], None)
-            .unwrap_err()
-            .len(),
-        2
-    );
+    assert!(matches!(
+        parse_repositories(&["default"], None).unwrap_err(),
+        ParseError::InvalidRepository { .. }
+    ));
+    let multi_repo_err = parse_repositories(&["bad", "also-bad"], None).unwrap_err();
+    assert!(matches!(multi_repo_err, ParseError::Multiple { .. }));
+    assert_eq!(multi_repo_err.flatten().len(), 2);
+
+    let default_str_err = default_repositories_from_str("bad|also-bad").unwrap_err();
+    assert_eq!(default_str_err.flatten().len(), 2);
 }
 
 #[test]
@@ -228,7 +235,10 @@ fn reconciliation_parser() {
         )
     );
 
-    assert!(parse_reconciliation(&["*:*:bogus"], "2.13.16").is_err());
+    assert!(matches!(
+        parse_reconciliation(&["*:*:bogus"], "2.13.16").unwrap_err(),
+        ParseError::InvalidReconciliation { .. }
+    ));
 }
 
 #[test]
@@ -240,7 +250,10 @@ fn rule_parser_always_fail() {
             RuleResolution::TryResolve
         ))
     );
-    assert!(parse_rule("AlwaysFailz", RuleResolution::TryResolve).is_err());
+    assert!(matches!(
+        parse_rule("AlwaysFailz", RuleResolution::TryResolve).unwrap_err(),
+        ParseError::InvalidRule { .. }
+    ));
 }
 
 #[test]
@@ -462,7 +475,10 @@ fn rule_parser_explicit_resolution_and_rules_lists() {
         ])
     );
 
-    assert!(parse_rules("AlwaysFail, AlwaysFailzzz", RuleResolution::TryResolve).is_err());
+    assert!(matches!(
+        parse_rules("AlwaysFail, AlwaysFailzzz", RuleResolution::TryResolve).unwrap_err(),
+        ParseError::InvalidRule { .. }
+    ));
     assert!(parse_rules("AlwaysFail, AlwaysFail zzz", RuleResolution::TryResolve).is_err());
     assert!(
         parse_rules(

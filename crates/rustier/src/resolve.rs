@@ -19,7 +19,7 @@ use crate::cache_ext::{Cache, with_logger};
 use crate::defaults::{
     default_mirror_conf_files, default_repositories, system_jdk_version, system_os_info,
 };
-use crate::error::ResolutionError;
+use crate::error::{MirrorError, ResolutionError};
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::params::ResolutionParams;
 use crate::repositories::Repositories;
@@ -35,16 +35,16 @@ pub type BatchFetcher = Arc<
 /// High-level async Maven dependency resolver (`coursier.Resolve`).
 #[derive(Clone)]
 pub struct Resolve<C = FileCache> {
-    pub cache: C,
-    pub dependencies: Vec<Dependency>,
-    pub repositories: Vec<Arc<dyn Repository>>,
-    pub mirror_conf_files: Vec<MirrorConfFile>,
-    pub mirrors: Vec<Mirror>,
-    pub resolution_params: ResolutionParams,
-    pub initial_resolution: Option<Resolution>,
-    pub map_dependencies: Option<DependencyMapFn>,
-    pub boms: Vec<BomDependency>,
-    pub transform_fetcher: Option<Arc<dyn Fn(BatchFetcher) -> BatchFetcher + Send + Sync>>,
+    cache: C,
+    dependencies: Vec<Dependency>,
+    repositories: Vec<Arc<dyn Repository>>,
+    mirror_conf_files: Vec<MirrorConfFile>,
+    mirrors: Vec<Mirror>,
+    resolution_params: ResolutionParams,
+    initial_resolution: Option<Resolution>,
+    map_dependencies: Option<DependencyMapFn>,
+    boms: Vec<BomDependency>,
+    transform_fetcher: Option<Arc<dyn Fn(BatchFetcher) -> BatchFetcher + Send + Sync>>,
 }
 
 impl Default for Resolve<FileCache> {
@@ -54,22 +54,27 @@ impl Default for Resolve<FileCache> {
 }
 
 impl Resolve<FileCache> {
-    /// Creates a [`Resolve`] builder initialized from defaults (`FileCache::new()`,
-    /// default repositories, default mirrors, and system OS/JDK activation).
+    /// Creates a [`Resolve`] builder initialized from environment defaults.
+    ///
+    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
+    /// for deterministic zero-env resolution.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_cache(FileCache::new()).with_env_defaults()
+        Self::from_env()
+    }
+
+    /// Creates a [`Resolve`] builder initialized from environment defaults (`FileCache::from_env()`,
+    /// default repositories, default mirror config files, and system OS/JDK activation).
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::with_cache(FileCache::from_env()).with_env_defaults()
     }
 }
 
 impl<C: Cache + 'static> Resolve<C> {
-    /// Creates a [`Resolve`] builder backed by `cache` with deterministic defaults
-    /// (Maven Central only, no ambient mirror config files, and system OS/JDK reads disabled
-    /// via `use_system_os_info = false` and `use_system_jdk_version = false`).
-    ///
-    /// Prefer [`Self::map_resolution_params`] when customizing parameters while preserving these
-    /// zero-env defaults, because standalone [`ResolutionParams::new`] defaults both system flags
-    /// to `true` and [`Self::with_resolution_params`] replaces `resolution_params` wholesale.
+    /// Creates a [`Resolve`] builder backed by `cache` with deterministic zero-env defaults
+    /// (Maven Central only, no ambient mirror config files, and [`ResolutionParams::new()`] with
+    /// `use_system_os_info = false` and `use_system_jdk_version = false`).
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
         Self {
@@ -78,9 +83,7 @@ impl<C: Cache + 'static> Resolve<C> {
             repositories: Repositories::hard_coded_default_repositories(),
             mirror_conf_files: Vec::new(),
             mirrors: Vec::new(),
-            resolution_params: ResolutionParams::new()
-                .with_use_system_os_info(false)
-                .with_use_system_jdk_version(false),
+            resolution_params: ResolutionParams::new(),
             initial_resolution: None,
             map_dependencies: None,
             boms: Vec::new(),
@@ -95,6 +98,41 @@ impl<C: Cache + 'static> Resolve<C> {
                 p.with_use_system_os_info(true)
                     .with_use_system_jdk_version(true)
             })
+    }
+
+    #[must_use]
+    pub fn cache(&self) -> &C {
+        &self.cache
+    }
+
+    #[must_use]
+    pub fn dependencies(&self) -> &[Dependency] {
+        &self.dependencies
+    }
+
+    #[must_use]
+    pub fn repositories(&self) -> &[Arc<dyn Repository>] {
+        &self.repositories
+    }
+
+    #[must_use]
+    pub fn mirrors(&self) -> &[Mirror] {
+        &self.mirrors
+    }
+
+    #[must_use]
+    pub fn mirror_conf_files(&self) -> &[MirrorConfFile] {
+        &self.mirror_conf_files
+    }
+
+    #[must_use]
+    pub fn resolution_params(&self) -> &ResolutionParams {
+        &self.resolution_params
+    }
+
+    #[must_use]
+    pub fn boms(&self) -> &[BomDependency] {
+        &self.boms
     }
 
     #[must_use]
@@ -194,6 +232,12 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
+    pub fn with_mirror_conf_files(mut self, files: Vec<MirrorConfFile>) -> Self {
+        self.mirror_conf_files = files;
+        self
+    }
+
+    #[must_use]
     pub fn add_mirror_conf_files<I>(mut self, files: I) -> Self
     where
         I: IntoIterator<Item = MirrorConfFile>,
@@ -202,9 +246,11 @@ impl<C: Cache + 'static> Resolve<C> {
         self
     }
 
-    /// Replaces [`Self::resolution_params`] wholesale. To customize fields while preserving
-    /// [`Self::with_cache`]'s disabled `use_system_os_info` / `use_system_jdk_version` flags,
-    /// prefer [`Self::map_resolution_params`].
+    /// Replaces [`Self::resolution_params`] wholesale.
+    ///
+    /// Note that [`ResolutionParams::new()`] disables `use_system_os_info` and
+    /// `use_system_jdk_version`; when customizing a [`Resolve::from_env()`] builder,
+    /// prefer [`Self::map_resolution_params`] or [`ResolutionParams::from_env()`].
     #[must_use]
     pub fn with_resolution_params(mut self, params: ResolutionParams) -> Self {
         self.resolution_params = params;
@@ -245,7 +291,7 @@ impl<C: Cache + 'static> Resolve<C> {
     #[must_use]
     pub fn final_dependencies(&self) -> Vec<Dependency> {
         let exclusions =
-            MinimizedExclusions::from_exclusions(self.resolution_params.exclusions.clone());
+            MinimizedExclusions::from_exclusions(self.resolution_params.exclusions().clone());
         self.dependencies
             .iter()
             .filter(|dep| exclusions.allows(&dep.module.organization, &dep.module.name))
@@ -258,7 +304,7 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     /// Loads all configured mirrors (direct mirrors followed by [`Self::mirror_conf_files`]).
-    pub fn all_mirrors(&self) -> Result<Vec<Mirror>, String> {
+    pub fn all_mirrors(&self) -> Result<Vec<Mirror>, MirrorError> {
         let mut all = self.mirrors.clone();
         for file in &self.mirror_conf_files {
             all.extend(file.mirrors()?);
@@ -267,7 +313,7 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     /// Returns repositories with mirrors applied.
-    pub fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, String> {
+    pub fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, MirrorError> {
         let mirrors = self.all_mirrors()?;
         Ok(Mirror::replace(&self.repositories, &mirrors))
     }
@@ -294,10 +340,10 @@ impl<C: Cache + 'static> Resolve<C> {
         boms: Vec<BomDependency>,
     ) -> Resolution {
         let scala_org = params
-            .scala_organization_override
-            .clone()
+            .scala_organization_override()
+            .cloned()
             .unwrap_or_else(|| {
-                if params.typelevel {
+                if params.typelevel() {
                     Organization::new("org.typelevel")
                 } else {
                     Organization::new("org.scala-lang")
@@ -371,7 +417,7 @@ impl<C: Cache + 'static> Resolve<C> {
                 }))
             };
 
-        let typelevel_swap: Option<DependencyMapFn> = if params.typelevel {
+        let typelevel_swap: Option<DependencyMapFn> = if params.typelevel() {
             let main_org = Organization::new("org.scala-lang");
             let typelevel_org = Organization::new("org.typelevel");
             let swap_mods: BTreeSet<ModuleName> = [
@@ -413,7 +459,7 @@ impl<C: Cache + 'static> Resolve<C> {
                 scala_org,
             )));
         }
-        if params.do_override_full_suffix() {
+        if params.override_full_suffix() {
             map_fns.push(Arc::new(override_full_suffix(
                 selected_sv.as_str().to_owned(),
             )));
@@ -452,37 +498,37 @@ impl<C: Cache + 'static> Resolve<C> {
             }))
         };
 
-        let mut force_versions = params.force_versions.clone();
+        let mut force_versions = params.force_versions().clone();
         for (m, vc) in force_scala_versions {
             force_versions.insert(m, vc);
         }
 
-        let keep_optional = params.keep_optional_dependencies;
+        let keep_optional = params.keep_optional_dependencies();
         let filter: DependencyFilterFn =
             Arc::new(move |dep: &Dependency| keep_optional || dep.optional != Some(true));
 
-        let os_info = params.os_info.clone().unwrap_or_else(|| {
-            if params.use_system_os_info {
+        let os_info = params.os_info().cloned().unwrap_or_else(|| {
+            if params.use_system_os_info() {
                 system_os_info()
             } else {
                 Default::default()
             }
         });
 
-        let jdk_version = params.jdk_version.clone().or_else(|| {
-            if params.use_system_jdk_version {
+        let jdk_version = params.jdk_version().cloned().or_else(|| {
+            if params.use_system_jdk_version() {
                 system_jdk_version()
             } else {
                 None
             }
         });
 
-        let user_activations = if params.profiles.is_empty() {
+        let user_activations = if params.profiles().is_empty() {
             None
         } else {
             Some(
                 params
-                    .profiles
+                    .profiles()
                     .iter()
                     .map(|p| match p.strip_prefix('!') {
                         Some(name) => (name.to_owned(), false),
@@ -503,17 +549,17 @@ impl<C: Cache + 'static> Resolve<C> {
         res.jdk_version = jdk_version;
         res.user_activations = user_activations;
         res.map_dependencies = map_dependencies;
-        res.extra_properties = params.properties.clone();
-        res.force_properties = params.forced_properties.clone();
-        res.default_configuration = params.default_configuration.clone();
-        if let Some(keep_provided) = params.keep_provided_dependencies {
+        res.extra_properties = params.properties().to_vec();
+        res.force_properties = params.forced_properties().clone();
+        res.default_configuration = params.default_configuration().clone();
+        if let Some(keep_provided) = params.keep_provided_dependencies() {
             res.keep_provided_dependencies = keep_provided;
         }
-        if let Some(force_dep_mgmt) = params.force_dep_mgmt_versions {
+        if let Some(force_dep_mgmt) = params.force_dep_mgmt_versions() {
             res.force_dep_mgmt_versions = force_dep_mgmt;
         }
-        res.ignore_optional_from_dep_mgmt = params.ignore_optional_from_dep_mgmt;
-        if let Some(enable_overrides) = params.enable_dependency_overrides {
+        res.ignore_optional_from_dep_mgmt = params.ignore_optional_from_dep_mgmt();
+        if let Some(enable_overrides) = params.enable_dependency_overrides() {
             res.enable_dependency_overrides = enable_overrides;
         }
         res.boms = boms;
@@ -543,7 +589,7 @@ impl<C: Cache + 'static> Resolve<C> {
             errors.push(ResolutionError::ConflictingDependencies {
                 resolution: Box::new(resolution.clone()),
                 conflicts: resolution.conflicts.iter().cloned().collect(),
-                render_module_version: params.render_module_version.clone(),
+                render_module_version: params.render_module_version().cloned(),
             });
         }
         if errors.is_empty() {
@@ -582,7 +628,7 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     async fn run_process(&self, res: Resolution, fetcher: &BatchFetcher) -> Resolution {
-        let max_iterations = self.resolution_params.max_iterations;
+        let max_iterations = self.resolution_params.max_iterations();
         let logger = self.cache.logger();
         with_logger(logger, None, async {
             ResolutionProcess::new(res)
@@ -602,9 +648,9 @@ impl<C: Cache + 'static> Resolve<C> {
     {
         let repos = self
             .final_repositories()
-            .map_err(|message| ResolutionError::MirrorError {
+            .map_err(|source| ResolutionError::MirrorError {
                 resolution: Box::new(self.initial_resolution()),
-                message,
+                source,
             })?;
         let fetcher = self.build_fetcher(repos);
         let initial_res = self.initial_resolution();

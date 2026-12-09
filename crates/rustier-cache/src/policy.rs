@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::fmt;
 
+use crate::error::CacheParseError;
+
 /// Artifact resolution and cache update policy (port of `coursier.cache.CachePolicy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CachePolicy {
@@ -119,7 +121,7 @@ impl CachePolicy {
 }
 
 /// Parses a single `COURSIER_MODE` / `--mode` cache policy name.
-pub fn parse_cache_policy(input: &str) -> Result<CachePolicy, String> {
+pub fn parse_cache_policy(input: &str) -> Result<CachePolicy, CacheParseError> {
     match input.trim() {
         "offline" => Ok(CachePolicy::LocalOnly),
         "offline-no-changing" => Ok(CachePolicy::NoChangingLocalOnly),
@@ -133,7 +135,9 @@ pub fn parse_cache_policy(input: &str) -> Result<CachePolicy, String> {
         "missing-no-changing" => Ok(CachePolicy::NoChangingFetchMissing),
         "force" => Ok(CachePolicy::ForceDownload),
         "force-no-changing" => Ok(CachePolicy::NoChangingForceDownload),
-        other => Err(format!("Unrecognized cache policy: {other}")),
+        other => Err(CacheParseError::InvalidCachePolicy {
+            value: other.to_owned(),
+        }),
     }
 }
 
@@ -142,7 +146,7 @@ pub fn parse_cache_policy(input: &str) -> Result<CachePolicy, String> {
 pub fn parse_cache_policies(
     input: &str,
     default: Option<&[CachePolicy]>,
-) -> Result<Vec<CachePolicy>, String> {
+) -> Result<Vec<CachePolicy>, CacheParseError> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
 
@@ -169,7 +173,7 @@ pub fn parse_cache_policies(
     }
 
     if !errors.is_empty() {
-        return Err(errors.join(", "));
+        return Err(CacheParseError::from_errors(errors));
     }
     Ok(out)
 }

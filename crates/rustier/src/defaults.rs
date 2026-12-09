@@ -7,6 +7,7 @@ use rustier_cache::default_config_dirs;
 use rustier_core::{ActivationOs, Repository};
 use rustier_versions::{Version, VersionConstraint};
 
+use crate::error::ParseError;
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::parse::parse_repositories;
 use crate::repositories::Repositories;
@@ -22,7 +23,7 @@ pub fn default_scala_version_constraint() -> VersionConstraint {
 
 /// Parses default repositories from a `COURSIER_REPOSITORIES`-formatted string
 /// (whitespace-separated or `|`-separated, supporting `"default"`).
-pub fn default_repositories_from_str(raw: &str) -> Result<Vec<Arc<dyn Repository>>, Vec<String>> {
+pub fn default_repositories_from_str(raw: &str) -> Result<Vec<Arc<dyn Repository>>, ParseError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(Repositories::hard_coded_default_repositories());
@@ -39,23 +40,31 @@ pub fn default_repositories_from_str(raw: &str) -> Result<Vec<Arc<dyn Repository
     parse_repositories(&parts, Some(&hard_coded))
 }
 
-/// Computes default repositories from `COURSIER_REPOSITORIES` or falls back to Maven Central.
-#[must_use]
-pub fn default_repositories() -> Vec<Arc<dyn Repository>> {
+pub(crate) fn load_default_repositories_with_warnings() -> (Vec<Arc<dyn Repository>>, Vec<String>) {
+    let mut warnings = Vec::new();
     if let Ok(raw) = env::var("COURSIER_REPOSITORIES")
         && !raw.trim().is_empty()
     {
         match default_repositories_from_str(&raw) {
-            Ok(repos) => return repos,
-            Err(errs) => {
-                eprintln!(
-                    "Ignoring COURSIER_REPOSITORIES, error parsing repositories from it:\n{}",
-                    errs.join("\n")
-                );
+            Ok(repos) => return (repos, warnings),
+            Err(err) => {
+                warnings.push(format!(
+                    "Ignoring COURSIER_REPOSITORIES, error parsing repositories from it:\n{err}"
+                ));
             }
         }
     }
-    Repositories::hard_coded_default_repositories()
+    (Repositories::hard_coded_default_repositories(), warnings)
+}
+
+/// Computes default repositories from `COURSIER_REPOSITORIES` or falls back to Maven Central.
+#[must_use]
+pub fn default_repositories() -> Vec<Arc<dyn Repository>> {
+    let (repos, warnings) = load_default_repositories_with_warnings();
+    for warning in warnings {
+        eprintln!("{warning}");
+    }
+    repos
 }
 
 /// Computes default mirror config files from `COURSIER_MIRRORS`, `default_config_dirs()`,

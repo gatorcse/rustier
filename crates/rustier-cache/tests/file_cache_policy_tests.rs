@@ -612,4 +612,32 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
         .await
         .expect("local file:// /.links should list entries");
     assert_eq!(local_links_text, "1.0/\n2.0/");
+
+    // 7. FileCache::fetch_text preserves typed ArtifactError and falls back across cache policies.
+    let typed_ok = cache
+        .fetch_text(&ok_art)
+        .await
+        .expect("fetch_text should succeed across configured policies");
+    assert_eq!(typed_ok, "<project/>");
+    let typed_missing_err = cache
+        .fetch_text(&missing_art)
+        .await
+        .expect_err("fetch_text should return typed ArtifactError on 404");
+    assert!(
+        matches!(typed_missing_err, ArtifactError::NotFound { .. }),
+        "expected ArtifactError::NotFound, got {typed_missing_err:?}"
+    );
+    let empty_policy_cache =
+        FileCache::with_location(tmp.path().join("empty-policies")).with_cache_policies(Vec::new());
+    let empty_err = empty_policy_cache
+        .fetch_text(&ok_art)
+        .await
+        .expect_err("empty cache policies should return DownloadError");
+    assert!(matches!(
+        empty_err,
+        ArtifactError::DownloadError {
+            retryable: false,
+            ..
+        }
+    ));
 }

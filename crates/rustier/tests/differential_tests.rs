@@ -7,9 +7,9 @@ use std::sync::{Arc, OnceLock};
 
 use common::{TestHttpServer, dep_, mod_, sha1_hex};
 use rustier::{
-    CachePolicy, Classifier, Fetch, FileCache, MavenRepository, ModuleName, Organization, Print,
-    Repositories, Repository, Resolve, TreeOptions, Version, VersionConstraint, Versions,
-    system_os_info,
+    CachePolicy, Classifier, Fetch, FileCache, MainArtifacts, MavenRepository, ModuleName,
+    Organization, Print, Repositories, Repository, Resolve, TreeOptions, Version,
+    VersionConstraint, Versions, system_os_info,
 };
 
 static CS_VERSION_CHECKED: OnceLock<()> = OnceLock::new();
@@ -689,7 +689,7 @@ fn diff_cs_fetch_and_shared_v1_cache() {
         .with_repositories(vec![repo])
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .add_classifiers([Classifier::sources()])
-        .with_main_artifacts(Some(true))
+        .with_main_artifacts(MainArtifacts::Include)
         .map_resolution_params(|p| {
             p.with_os_info(system_os_info())
                 .with_jdk_version(Version::new("21.0.2"))

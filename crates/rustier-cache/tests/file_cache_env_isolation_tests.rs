@@ -236,8 +236,14 @@ async fn file_cache_new_reads_env_and_default_user_agent_stays_ci_aware() {
     );
 
     let cache = FileCache::new();
+    let from_env_cache = FileCache::from_env();
     assert_eq!(cache.location(), env_cache_dir.as_path());
+    assert_eq!(from_env_cache.location(), env_cache_dir.as_path());
     assert_eq!(cache.cache_policies(), &[CachePolicy::ForceDownload]);
+    assert_eq!(
+        from_env_cache.cache_policies(),
+        &[CachePolicy::ForceDownload]
+    );
 
     let ua_path = cache
         .file(&Artifact::new(format!("{}/ua", server.base_url)))

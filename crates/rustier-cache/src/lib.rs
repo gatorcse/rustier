@@ -22,7 +22,7 @@ pub use credentials::{
     Credentials, DirectCredentials, FileCredentials, default_credentials, parse_credentials,
     parse_credentials_seq, parse_host,
 };
-pub use error::ArtifactError;
+pub use error::{ArtifactError, CacheParseError};
 pub use file_cache::{FileCache, parse_max_wait_env_value, parse_timeout_env_value};
 pub use http::{
     default_user_agent, is_retryable_status, parse_http_date, parse_retry_after,

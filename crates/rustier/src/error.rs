@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use rustier_cache::ArtifactError;
 use rustier_core::{Artifact, Dependency, Module, Resolution};
@@ -39,10 +40,11 @@ pub enum ResolutionError {
         conflict: Box<UnsatisfiedRule>,
     },
 
-    #[error("Mirror configuration error: {message}")]
+    #[error("Mirror configuration error: {source}")]
     MirrorError {
         resolution: Box<Resolution>,
-        message: String,
+        #[source]
+        source: MirrorError,
     },
 
     #[error("{}", format_several(.errors))]
@@ -90,13 +92,10 @@ impl fmt::Debug for ResolutionError {
                 .field("resolution", resolution)
                 .field("conflict", conflict)
                 .finish(),
-            Self::MirrorError {
-                resolution,
-                message,
-            } => f
+            Self::MirrorError { resolution, source } => f
                 .debug_struct("MirrorError")
                 .field("resolution", resolution)
-                .field("message", message)
+                .field("source", source)
                 .finish(),
             Self::Several { errors } => f.debug_struct("Several").field("errors", errors).finish(),
         }
@@ -203,13 +202,99 @@ fn format_downloading_artifacts(errors: &[(Artifact, ArtifactError)]) -> String 
     out
 }
 
-/// Top-level error returned by high-level [`Fetch`](crate::Fetch) operations.
+fn format_optional_path(path: Option<&Path>) -> String {
+    match path {
+        Some(p) => format!(" in {}", p.display()),
+        None => String::new(),
+    }
+}
+
+fn format_parse_errors(errors: &[ParseError]) -> String {
+    errors
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Errors produced while loading or parsing repository mirror configurations.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum MirrorError {
+    #[error("failed to read mirror file {}: {message}", path.display())]
+    Io { path: PathBuf, message: String },
+
+    #[error("invalid mirror specification '{input}': {reason}")]
+    InvalidMirrorSpec { input: String, reason: String },
+
+    #[error("invalid mirror properties{}: {reason}", format_optional_path(.path.as_deref()))]
+    InvalidProperties {
+        path: Option<PathBuf>,
+        reason: String,
+    },
+
+    #[error("invalid Maven settings XML: {reason}")]
+    InvalidMavenSettings { reason: String },
+}
+
+/// Errors produced while parsing repository specs, reconciliation rules, or resolution rules.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum ParseError {
+    #[error("Ivy repositories are not supported: {input}")]
+    UnsupportedRepository { input: String },
+
+    #[error("invalid repository '{input}': {reason}")]
+    InvalidRepository { input: String, reason: String },
+
+    #[error("invalid module reconciliation '{input}': {reason}")]
+    InvalidReconciliation { input: String, reason: String },
+
+    #[error("invalid rule at '{input}': {reason}")]
+    InvalidRule { input: String, reason: String },
+
+    #[error("{}", format_parse_errors(.errors))]
+    Multiple { errors: Vec<ParseError> },
+}
+
+impl ParseError {
+    /// Collapses one or more parse errors into a single [`ParseError`].
+    #[must_use]
+    pub(crate) fn from_errors(errors: Vec<Self>) -> Self {
+        assert!(
+            !errors.is_empty(),
+            "ParseError::from_errors requires non-empty input"
+        );
+        if errors.len() == 1 {
+            errors.into_iter().next().expect("len 1")
+        } else {
+            Self::Multiple { errors }
+        }
+    }
+
+    /// Flattens nested `Multiple` errors into leaf [`ParseError`] values.
+    #[must_use]
+    pub fn flatten(&self) -> Vec<Self> {
+        let mut out = Vec::new();
+        match self {
+            Self::Multiple { errors } => {
+                for err in errors {
+                    out.extend(err.flatten());
+                }
+            }
+            other => out.push(other.clone()),
+        }
+        out
+    }
+}
+
+/// Top-level error returned by high-level [`Fetch`](crate::Fetch) and [`Versions`](crate::Versions) operations.
 #[derive(Clone, Debug, Error)]
 pub enum CoursierError {
     #[error(transparent)]
     Resolution(#[from] Box<ResolutionError>),
     #[error(transparent)]
     Fetch(#[from] FetchError),
+    #[error(transparent)]
+    Mirror(#[from] MirrorError),
     #[error("{0}")]
     Other(String),
 }
@@ -232,5 +317,7 @@ pub(crate) fn _assert_error_is_send_sync() {
     fn assert_ss<T: Send + Sync + fmt::Display>() {}
     assert_ss::<ResolutionError>();
     assert_ss::<FetchError>();
+    assert_ss::<MirrorError>();
+    assert_ss::<ParseError>();
     assert_ss::<CoursierError>();
 }

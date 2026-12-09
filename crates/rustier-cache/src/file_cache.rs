@@ -164,8 +164,19 @@ impl FileCache {
     /// Creates a [`FileCache`] initialized from environment variables (`COURSIER_CACHE`,
     /// `COURSIER_MODE`, `COURSIER_TTL`, `COURSIER_CHECKSUMS`, `COURSIER_CREDENTIALS`, `CI`,
     /// timeouts, and standard `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` proxy settings).
+    ///
+    /// Delegates to [`Self::from_env`]; use [`Self::with_location`] for deterministic zero-env
+    /// cache creation.
     #[must_use]
     pub fn new() -> Self {
+        Self::from_env()
+    }
+
+    /// Creates a [`FileCache`] initialized from environment variables (`COURSIER_CACHE`,
+    /// `COURSIER_MODE`, `COURSIER_TTL`, `COURSIER_CHECKSUMS`, `COURSIER_CREDENTIALS`, `CI`,
+    /// timeouts, and standard `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` proxy settings).
+    #[must_use]
+    pub fn from_env() -> Self {
         let mut cache = Self::with_location(default_cache_dir());
 
         if env::var_os("CI").is_some() {
@@ -1977,11 +1988,8 @@ impl FileCache {
 
     /// Fetches textual metadata (POM, `maven-metadata.xml`, or directory listing / `/.links`)
     /// using configured cache policies.
-    pub async fn fetch_text(&self, artifact: &Artifact) -> Result<String, String> {
-        let (artifact1, links, all_creds) = self
-            .prepare_fetch_text(artifact)
-            .await
-            .map_err(|e| e.describe())?;
+    pub async fn fetch_text(&self, artifact: &Artifact) -> Result<String, ArtifactError> {
+        let (artifact1, links, all_creds) = self.prepare_fetch_text(artifact).await?;
 
         let mut last_err: Option<ArtifactError> = None;
         for &policy in &self.cache_policies {
@@ -1993,10 +2001,12 @@ impl FileCache {
                 Err(err) => last_err = Some(err),
             }
         }
-        Err(last_err.map_or_else(
-            || format!("No cache policies configured for {}", artifact.url),
-            |e| e.describe(),
-        ))
+        Err(last_err.unwrap_or_else(|| {
+            ArtifactError::download_error(format!(
+                "No cache policies configured for {}",
+                artifact.url
+            ))
+        }))
     }
 
     /// Fetches textual metadata (POM, `maven-metadata.xml`, or directory listing / `/.links`)
@@ -2104,7 +2114,7 @@ impl FileCache {
 
 impl ArtifactFetch for FileCache {
     fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.fetch_text(&artifact).await })
+        Box::pin(async move { self.fetch_text(&artifact).await.map_err(|e| e.describe()) })
     }
 
     fn fetch_passes(&self) -> usize {
