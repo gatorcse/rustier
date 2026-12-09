@@ -35,6 +35,7 @@ use crate::paths::{
 };
 use crate::policy::{CachePolicy, parse_cache_policies};
 use crate::throttle::{HoldOff, HostThrottle, cap_duration, scale_duration};
+use crate::transport::{CertificateInput, ProxyConfig, TlsConfig, build_http_client};
 
 #[derive(Clone, Debug)]
 struct RetryConfig {
@@ -79,23 +80,6 @@ fn default_max_throttle_wait() -> Duration {
     } else {
         Duration::from_secs(300)
     }
-}
-
-fn build_http_client(
-    connect_timeout: Option<Duration>,
-    read_timeout: Option<Duration>,
-) -> Result<Arc<Client>, String> {
-    let mut builder = Client::builder().redirect(reqwest::redirect::Policy::none());
-    if let Some(ct) = connect_timeout {
-        builder = builder.connect_timeout(ct);
-    }
-    if let Some(rt) = read_timeout {
-        builder = builder.read_timeout(rt);
-    }
-    builder
-        .build()
-        .map(Arc::new)
-        .map_err(|err| format!("failed to build HTTP client: {err}"))
 }
 
 /// Parses an environment timeout value (`"30s"`, `"0"`, `"inf"`).
@@ -155,6 +139,8 @@ pub struct FileCache {
     retry: RetryConfig,
     connect_timeout: Option<Duration>,
     read_timeout: Option<Duration>,
+    proxy_config: ProxyConfig,
+    tls_config: TlsConfig,
     user_agent: Option<String>,
     auth_realm: Option<String>,
     reject_non_authoritative_responses: bool,
@@ -173,6 +159,8 @@ impl fmt::Debug for FileCache {
             .field("cache_policies", &self.cache_policies)
             .field("checksums", &self.checksums)
             .field("ttl", &self.ttl)
+            .field("proxy_config", &self.proxy_config)
+            .field("tls_config", &self.tls_config)
             .finish_non_exhaustive()
     }
 }
@@ -185,7 +173,8 @@ impl Default for FileCache {
 
 impl FileCache {
     /// Creates a [`FileCache`] initialized from environment variables (`COURSIER_CACHE`,
-    /// `COURSIER_MODE`, `COURSIER_TTL`, `COURSIER_CHECKSUMS`, `COURSIER_CREDENTIALS`, timeouts).
+    /// `COURSIER_MODE`, `COURSIER_TTL`, `COURSIER_CHECKSUMS`, `COURSIER_CREDENTIALS`, timeouts,
+    /// and standard `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` proxy settings).
     #[must_use]
     pub fn new() -> Self {
         let mut cache = Self::with_location(default_cache_dir());
@@ -224,12 +213,14 @@ impl FileCache {
             cache.retry.max_throttle_wait = max_throttle_wait;
         }
 
+        cache.proxy_config = ProxyConfig::SystemEnv;
         cache.credentials = default_credentials();
         cache.resolved_credentials = Arc::new(std::sync::Mutex::new(None));
         cache
     }
 
-    /// Creates a [`FileCache`] rooted at `location` with deterministic default settings.
+    /// Creates a [`FileCache`] rooted at `location` with deterministic default settings
+    /// (ignoring ambient environment configuration, including proxy environment variables).
     #[must_use]
     pub fn with_location(location: impl Into<PathBuf>) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -260,6 +251,8 @@ impl FileCache {
             retry,
             connect_timeout,
             read_timeout,
+            proxy_config: ProxyConfig::Disabled,
+            tls_config: TlsConfig::PlatformDefault,
             user_agent: None,
             auth_realm: None,
             reject_non_authoritative_responses: false,
@@ -275,11 +268,13 @@ impl FileCache {
     async fn http_client(&self) -> Result<Arc<Client>, ArtifactError> {
         let connect_timeout = self.connect_timeout;
         let read_timeout = self.read_timeout;
+        let proxy_config = self.proxy_config.clone();
+        let tls_config = self.tls_config.clone();
         let res = self
             .client
             .get_or_init(|| async move {
                 tokio::task::spawn_blocking(move || {
-                    build_http_client(connect_timeout, read_timeout)
+                    build_http_client(connect_timeout, read_timeout, &proxy_config, &tls_config)
                 })
                 .await
                 .unwrap_or_else(|err| Err(format!("HTTP client init task failed: {err}")))
@@ -429,6 +424,86 @@ impl FileCache {
     #[must_use]
     pub fn with_read_timeout(mut self, timeout: Option<Duration>) -> Self {
         self.read_timeout = timeout;
+        self.client = Arc::new(OnceCell::new());
+        self
+    }
+
+    /// Configures proxy routing for HTTP/HTTPS requests made by this cache.
+    #[must_use]
+    pub fn with_proxy_config(mut self, proxy_config: ProxyConfig) -> Self {
+        self.proxy_config = proxy_config;
+        self.client = Arc::new(OnceCell::new());
+        self
+    }
+
+    /// Sets the `no_proxy` exclusion list when using [`ProxyConfig::Explicit`].
+    ///
+    /// Has no effect for other [`ProxyConfig`] variants (`SystemEnv`, `Disabled`, or `Custom`).
+    #[must_use]
+    pub fn with_no_proxy(mut self, no_proxy: impl Into<String>) -> Self {
+        let value = no_proxy.into();
+        let normalized = (!value.trim().is_empty()).then_some(value);
+        if let ProxyConfig::Explicit { no_proxy: slot, .. } = &mut self.proxy_config
+            && *slot != normalized
+        {
+            *slot = normalized;
+            self.client = Arc::new(OnceCell::new());
+        }
+        self
+    }
+
+    /// Configures TLS root trust behavior for HTTPS requests made by this cache.
+    #[must_use]
+    pub fn with_tls_config(mut self, tls_config: TlsConfig) -> Self {
+        self.tls_config = tls_config;
+        self.client = Arc::new(OnceCell::new());
+        self
+    }
+
+    /// Adds PEM-encoded root certificates (single certificate or bundle).
+    ///
+    /// When the current configuration is [`TlsConfig::PlatformDefault`], switches to
+    /// [`TlsConfig::Merge`]; when already [`TlsConfig::Merge`] or [`TlsConfig::Only`], appends
+    /// to the configured certificate list while preserving the current trust mode.
+    #[must_use]
+    pub fn with_root_certificates_pem(mut self, pem: impl Into<Vec<u8>>) -> Self {
+        let input = CertificateInput::pem(pem);
+        match &mut self.tls_config {
+            TlsConfig::Merge(certs) | TlsConfig::Only(certs) => certs.push(input),
+            TlsConfig::PlatformDefault => self.tls_config = TlsConfig::Merge(vec![input]),
+        }
+        self.client = Arc::new(OnceCell::new());
+        self
+    }
+
+    /// Adds a DER-encoded root certificate.
+    ///
+    /// When the current configuration is [`TlsConfig::PlatformDefault`], switches to
+    /// [`TlsConfig::Merge`]; when already [`TlsConfig::Merge`] or [`TlsConfig::Only`], appends
+    /// to the configured certificate list while preserving the current trust mode.
+    #[must_use]
+    pub fn with_root_certificates_der(mut self, der: impl Into<Vec<u8>>) -> Self {
+        let input = CertificateInput::der(der);
+        match &mut self.tls_config {
+            TlsConfig::Merge(certs) | TlsConfig::Only(certs) => certs.push(input),
+            TlsConfig::PlatformDefault => self.tls_config = TlsConfig::Merge(vec![input]),
+        }
+        self.client = Arc::new(OnceCell::new());
+        self
+    }
+
+    /// Configures TLS to trust only the provided PEM-encoded certificates or bundle.
+    #[must_use]
+    pub fn with_tls_certs_only_pem(mut self, pem: impl Into<Vec<u8>>) -> Self {
+        self.tls_config = TlsConfig::only_pem(pem);
+        self.client = Arc::new(OnceCell::new());
+        self
+    }
+
+    /// Configures TLS to trust only the provided DER-encoded certificate.
+    #[must_use]
+    pub fn with_tls_certs_only_der(mut self, der: impl Into<Vec<u8>>) -> Self {
+        self.tls_config = TlsConfig::only_der(der);
         self.client = Arc::new(OnceCell::new());
         self
     }

@@ -11,6 +11,7 @@ pub mod logger;
 pub mod paths;
 pub mod policy;
 pub mod throttle;
+pub mod transport;
 
 pub use checksum::{
     ExpectedChecksum, compute_digest, default_checksums, digest_hex, parse_checksum,
@@ -35,3 +36,4 @@ pub use paths::{
 };
 pub use policy::{CachePolicy, parse_cache_policies, parse_cache_policy};
 pub use throttle::{HoldOff, HostThrottle};
+pub use transport::{CertificateInput, ProxyConfig, ProxyResolverFn, TlsConfig};
