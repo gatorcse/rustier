@@ -1,0 +1,20 @@
+crates/rustier/src/defaults.rs
+  h_1f1269b1d0739b 94-99,101-102,105-106,109-122,127,132-146,157-230
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 28-29
+crates/rustier/tests/classpath_order_tests.rs
+  h_1f1269b1d0739b 1-868
+crates/rustier/tests/differential_tests.rs
+  h_1f1269b1d0739b 3-4,6,11-12,15-220,334-423,474-513,535,543,548-551,555-566,568,577-578,582-596,608-611,614-628,634,638,642,649-651,654-655,657-661,671,675-679,681-683,687,693-697,699,701,703,706,715-717,720-742,746,764,780-1096
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "50d73f9d96a46031aa6007f56fa651e8daab9663",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
