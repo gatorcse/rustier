@@ -13,14 +13,38 @@ run = "cargo fmt --all -- --check"
 description = "Run clippy across all targets"
 run = "cargo clippy --workspace --all-targets -- -D warnings"
 
+[tasks.clippy-fix]
+description = "Apply rustc and clippy machine-applicable fixes"
+run = "cargo clippy --fix --workspace --all-targets --allow-dirty --allow-staged"
+
 [tasks.fetch-fixtures]
 description = "Fetch pinned Coursier metadata test fixtures"
 run = "./scripts/fetch-test-fixtures.sh"
 
 [tasks.test]
 description = "Run workspace tests"
-run = "cargo test --workspace"
+run = "cargo nextest run --workspace"
+
+[tasks.fix]
+description = "Apply compiler/clippy fixes, then format workspace"
+run = [
+  { task = "clippy-fix" },
+  { task = "fmt" },
+]
+
+[tasks.verify]
+description = "Validate formatting and clippy lints (no changes)"
+run = [
+  { task = "fmt-check" },
+  { task = "clippy" },
+]
 
 [tasks.check]
-description = "Run formatting, clippy, and test checks"
-depends = ["fmt-check", "clippy", "test"]
+description = "Validate formatting, clippy, and workspace tests sequentially"
+run = [
+  { task = "verify" },
+  { task = "test" },
+]
+
+[tools]
+cargo-nextest = "0.9.152"
