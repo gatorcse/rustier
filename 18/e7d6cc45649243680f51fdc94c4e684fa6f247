@@ -1,0 +1,18 @@
+.github/workflows/release.yml
+  h_1f1269b1d0739b 1-128
+RELEASING.md
+  h_1f1269b1d0739b 1-85
+mise.toml
+  h_1f1269b1d0739b 59-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "18e7d6cc45649243680f51fdc94c4e684fa6f247",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
