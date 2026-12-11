@@ -2,8 +2,13 @@
 name = "rustier-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
 description = "Pure, sans-IO Maven dependency model, lenient POM/metadata parsers, and resolution engine ported from coursier-core"
+keywords = ["maven", "coursier", "pom", "dependency-resolution", "jvm"]
+categories = ["development-tools", "parser-implementations"]
 
 [dependencies]
 rustier-versions.workspace = true

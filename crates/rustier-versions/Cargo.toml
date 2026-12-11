@@ -2,5 +2,10 @@
 name = "rustier-versions"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
 description = "Version parsing, ordering, intervals, constraints, and reconciliation ported from coursier/versions"
+keywords = ["maven", "coursier", "version", "semver", "jvm"]
+categories = ["development-tools", "parser-implementations"]
