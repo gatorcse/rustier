@@ -1,5 +1,54 @@
 //! High-level async Maven dependency resolution and artifact fetching library
 //! ported from Coursier (`Versions`, `Resolve`, `Fetch`, `Artifacts`).
+//!
+//! # Deterministic vs. Process Environment Builders
+//!
+//! - Use [`FileCache::with_location`] with [`Resolve::with_cache`], [`Fetch::with_cache`],
+//!   [`Versions::with_cache`], or [`Artifacts::with_cache`] for reproducible, zero-env builds
+//!   (Maven Central only, no ambient mirror files or host OS/JDK reads).
+//! - Use [`CoursierEnv::from_process`] (or `::from_env()` / `::new()`) when you want
+//!   `COURSIER_CACHE`, `COURSIER_REPOSITORIES`, `COURSIER_MIRRORS`, proxy variables, and host
+//!   OS/JDK profile activation.
+//!
+//! # Examples
+//!
+//! Parse Java and Scala coordinates and repository specs offline:
+//!
+//! ```
+//! use rustier::{
+//!     DEFAULT_SCALA_VERSION, JavaOrScalaModule, parse_dependency, parse_java_or_scala_module,
+//!     parse_repository,
+//! };
+//!
+//! let dep = parse_dependency("org.typelevel::cats-core:2.12.0", DEFAULT_SCALA_VERSION).unwrap();
+//! assert_eq!(dep.module.name.as_str(), "cats-core_2.13");
+//!
+//! let parsed = parse_java_or_scala_module("com.example::lib").unwrap();
+//! assert!(matches!(parsed, JavaOrScalaModule::Scala { .. }));
+//!
+//! let central = parse_repository("central").unwrap();
+//! assert_eq!(central.root_url(), "https://repo1.maven.org/maven2");
+//! ```
+//!
+//! Resolve and fetch artifacts asynchronously:
+//!
+//! ```no_run
+//! use std::path::PathBuf;
+//! use rustier::{DEFAULT_SCALA_VERSION, Fetch, FileCache, parse_dependency};
+//!
+//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+//! let dep = parse_dependency("org.slf4j:slf4j-api:2.0.16", DEFAULT_SCALA_VERSION)?;
+//! let cache = FileCache::with_location(PathBuf::from("/tmp/rustier-cache"));
+//!
+//! let files = Fetch::with_cache(cache)
+//!     .add_dependencies([dep])
+//!     .run()
+//!     .await?;
+//!
+//! println!("Downloaded {} artifacts", files.len());
+//! # Ok(())
+//! # }
+//! ```
 
 pub mod artifacts;
 mod blocking;

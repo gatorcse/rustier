@@ -1,4 +1,36 @@
 //! Async Coursier `v1`-compatible disk cache and HTTP/`file://` artifact fetcher.
+//!
+//! Implements Coursier's on-disk `v1` layout, sidecar TTL/error/checksum files,
+//! cross-process file locks, in-flight request coalescing, [`CachePolicy`] evaluation,
+//! credentials, proxy configuration, and custom TLS trust roots.
+//!
+//! Use [`FileCache::with_location`] for deterministic, environment-isolated cache
+//! construction, or [`FileCache::from_env`] to load standard Coursier and proxy
+//! environment settings.
+//!
+//! # Examples
+//!
+//! ```
+//! use std::path::PathBuf;
+//! use std::time::Duration;
+//! use rustier_cache::{CachePolicy, FileCache, Ttl, escape_path, parse_cache_policy, parse_duration};
+//!
+//! let policy = parse_cache_policy("update-changing").unwrap();
+//! assert_eq!(policy, CachePolicy::UpdateChanging);
+//!
+//! let ttl = parse_duration("24h").unwrap();
+//! assert_eq!(ttl, Ttl::Finite(Duration::from_secs(24 * 60 * 60)));
+//!
+//! assert_eq!(
+//!     escape_path("https/repo1.maven.org/maven2/foo+bar.jar"),
+//!     "https/repo1.maven.org/maven2/foo%2Bbar.jar"
+//! );
+//!
+//! let cache = FileCache::with_location(PathBuf::from("/tmp/rustier-cache"))
+//!     .with_cache_policies(vec![policy])
+//!     .with_ttl(Some(ttl));
+//! assert_eq!(cache.cache_policies(), &[CachePolicy::UpdateChanging]);
+//! ```
 
 pub mod checksum;
 pub mod clock;

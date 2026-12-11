@@ -25,6 +25,14 @@ run = "./scripts/fetch-test-fixtures.sh"
 description = "Run workspace tests"
 run = "cargo nextest run --workspace"
 
+[tasks.doc]
+description = "Build workspace rustdoc with warnings denied"
+run = "RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps"
+
+[tasks.doctest]
+description = "Run workspace doctests"
+run = "cargo test --doc --workspace"
+
 [tasks.fix]
 description = "Apply compiler/clippy fixes, then format workspace"
 run = [
@@ -33,17 +41,19 @@ run = [
 ]
 
 [tasks.verify]
-description = "Validate formatting and clippy lints (no changes)"
+description = "Validate formatting, clippy lints, and rustdoc (no changes)"
 run = [
   { task = "fmt-check" },
   { task = "clippy" },
+  { task = "doc" },
 ]
 
 [tasks.check]
-description = "Validate formatting, clippy, and workspace tests sequentially"
+description = "Validate formatting, clippy, rustdoc, tests, and doctests sequentially"
 run = [
   { task = "verify" },
   { task = "test" },
+  { task = "doctest" },
 ]
 
 [tools]

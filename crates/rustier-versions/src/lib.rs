@@ -3,6 +3,32 @@
 //! Provides version parsing, total ordering, semantic comparison, version
 //! intervals, constraints, `latest.*` selectors, compatibility/reconciliation
 //! strategies, module glob matchers, and previous-version helpers.
+//!
+//! # Examples
+//!
+//! Parse and compare versions using Coursier's ordering rules:
+//!
+//! ```
+//! use rustier_versions::{Version, VersionParse};
+//!
+//! let rc = Version::new("1.2.0-RC1");
+//! let final_ver = Version::new("1.2.0");
+//! assert!(rc < final_ver);
+//!
+//! let constraint = VersionParse::version_constraint("[1.0,2.0)");
+//! assert!(constraint.interval().contains(&final_ver));
+//! assert!(!constraint.interval().contains(&Version::new("2.0.0")));
+//! ```
+//!
+//! Match Maven coordinates with glob patterns:
+//!
+//! ```
+//! use rustier_versions::ModuleMatcher;
+//!
+//! let matcher = ModuleMatcher::new("org.scala-lang", "*");
+//! assert!(matcher.matches("org.scala-lang", "scala-library"));
+//! assert!(!matcher.matches("com.example", "demo"));
+//! ```
 
 pub mod big_uint;
 pub mod compatibility;
