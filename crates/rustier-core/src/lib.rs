@@ -3,6 +3,56 @@
 //! Contains the core dependency model, lenient XML / POM / `maven-metadata.xml`
 //! parsers, property interpolation, profile activations, Scala cross-version
 //! coordinate parsing, and the deterministic dependency resolution state machine.
+//!
+//! For high-level async resolution and artifact fetching with disk caching, see the
+//! `rustier` crate.
+//!
+//! # Examples
+//!
+//! Parse a Maven `pom.xml` document into a [`Project`]:
+//!
+//! ```
+//! use rustier_core::maven::parse_pom;
+//! use rustier_core::{ModuleName, Organization};
+//!
+//! let pom_xml = r#"
+//! <project>
+//!   <groupId>com.example</groupId>
+//!   <artifactId>demo</artifactId>
+//!   <version>1.0.0</version>
+//! </project>
+//! "#;
+//!
+//! let project = parse_pom(pom_xml).unwrap();
+//! assert_eq!(project.module.organization, Organization::new("com.example"));
+//! assert_eq!(project.module.name, ModuleName::new("demo"));
+//! assert_eq!(project.version.as_str(), "1.0.0");
+//! ```
+//!
+//! Parse `maven-metadata.xml` version listings:
+//!
+//! ```
+//! use rustier_core::maven::parse_versions;
+//!
+//! let metadata_xml = r#"
+//! <metadata>
+//!   <groupId>com.example</groupId>
+//!   <artifactId>demo</artifactId>
+//!   <versioning>
+//!     <latest>1.2.0</latest>
+//!     <release>1.2.0</release>
+//!     <versions>
+//!       <version>1.0.0</version>
+//!       <version>1.2.0</version>
+//!     </versions>
+//!   </versioning>
+//! </metadata>
+//! "#;
+//!
+//! let versions = parse_versions(metadata_xml).unwrap();
+//! assert_eq!(versions.latest.as_str(), "1.2.0");
+//! assert_eq!(versions.available.len(), 2);
+//! ```
 
 pub mod activation;
 pub mod definitions;
