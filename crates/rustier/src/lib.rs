@@ -11,6 +11,13 @@
 //!   want `COURSIER_CACHE`, `COURSIER_REPOSITORIES`, `COURSIER_MIRRORS`, proxy variables, and
 //!   host OS/JDK profile activation.
 //!
+//! # Cargo Features
+//!
+//! - **`blocking`** *(enabled by default)*: Enables `*_blocking` synchronous wrappers
+//!   (`Resolve::run_blocking`, `Fetch::run_blocking`, `Artifacts::run_blocking`,
+//!   `Versions::run_blocking`) backed by Tokio's multi-threaded runtime. Disable with
+//!   `default-features = false` when using async APIs directly.
+//!
 //! # Examples
 //!
 //! Parse Java and Scala coordinates and repository specs offline:
@@ -62,22 +69,23 @@
 //! # }
 //! ```
 
-pub mod artifacts;
+mod artifacts;
+#[cfg(feature = "blocking")]
 mod blocking;
-pub mod cache_ext;
-pub mod defaults;
-pub mod env;
+mod cache_ext;
+mod defaults;
+mod env;
 pub mod error;
-pub mod fetch;
+mod fetch;
 pub mod mirror;
-pub mod params;
+mod params;
 pub mod parse;
 pub mod print;
 pub mod repositories;
-pub mod resolve;
+mod resolve;
 pub mod rule;
-pub mod tree;
-pub mod versions_query;
+mod tree;
+mod versions_query;
 
 pub use rustier_cache as cache;
 pub use rustier_core as core;
@@ -119,9 +127,9 @@ pub use rustier_cache::{
 };
 pub use rustier_core::{
     Artifact, BomDependency, Classifier, Configuration, Conflict, Conflicted, Dependency,
-    DependencyTreeNode, Extension, MavenRepository, Module, ModuleName, Organization, Project,
-    Publication, Repository, RepositoryError, Resolution, ReverseModuleTree, Type,
-    Versions as ModuleVersions,
+    DependencyTreeNode, Extension, FetchedVersions, MavenRepository, Module, ModuleName,
+    Organization, Project, Publication, Repository, RepositoryError, Resolution, ReverseModuleTree,
+    Type, Versions as ModuleVersions,
 };
 pub use rustier_versions::{
     ConstraintReconciliation, ModuleMatcher, ModuleMatchers, Version, VersionConstraint,

@@ -10,13 +10,13 @@ For high-level Maven dependency resolution and artifact fetching, see the [`rust
 
 ```rust
 use std::path::Path;
-use rustier_cache::{CachePolicy, FileCache, parse_cache_policy};
+use rustier_cache::{CachePolicy, FileCache};
 
-let policy = parse_cache_policy("update-changing").unwrap();
+let policy: CachePolicy = "update-changing".parse().unwrap();
 assert_eq!(policy, CachePolicy::UpdateChanging);
 
 let cache = FileCache::with_location("/tmp/rustier-cache")
-    .with_cache_policies(vec![policy]);
+    .with_cache_policies([policy]);
 assert_eq!(cache.location(), Path::new("/tmp/rustier-cache"));
 ```
 

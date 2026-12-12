@@ -13,6 +13,7 @@ use rustier_versions::VersionConstraint;
 use crate::artifacts::{
     Artifacts, ArtifactsResult, ExtraArtifactsFn, MainArtifacts, TransformArtifactsFn,
 };
+#[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::Cache;
 use crate::error::Error;
@@ -420,11 +421,13 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     /// Blocking wrapper around [`Self::run_result`].
+    #[cfg(feature = "blocking")]
     pub fn run_result_blocking(&self) -> Result<FetchResult, Error> {
         block_on(self.run_result())
     }
 
     /// Blocking wrapper around [`Self::run`].
+    #[cfg(feature = "blocking")]
     pub fn run_blocking(&self) -> Result<Vec<PathBuf>, Error> {
         block_on(self.run())
     }

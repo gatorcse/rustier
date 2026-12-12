@@ -7,6 +7,7 @@ use rustier_cache::FileCache;
 use rustier_core::{Module, Repository, RepositoryError, Versions as CoreVersions};
 use rustier_versions::Version;
 
+#[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::defaults::{default_mirror_conf_files, default_repositories};
@@ -220,7 +221,7 @@ impl<C: Cache> Versions<C> {
                 let repo = Arc::clone(repo);
                 let cache = &self.cache;
                 async move {
-                    let res = repo.fetch_versions(module, cache).await.map(|(v, _)| v);
+                    let res = repo.fetch_versions(module, cache).await.map(|f| f.versions);
                     (repo, res)
                 }
             });
@@ -266,11 +267,13 @@ impl<C: Cache> Versions<C> {
     }
 
     /// Blocking wrapper around [`Self::run_result`].
+    #[cfg(feature = "blocking")]
     pub fn run_result_blocking(&self) -> Result<VersionsResult, Error> {
         block_on(self.run_result())
     }
 
     /// Blocking wrapper around [`Self::run`].
+    #[cfg(feature = "blocking")]
     pub fn run_blocking(&self) -> Result<CoreVersions, Error> {
         block_on(self.run())
     }

@@ -5,14 +5,14 @@ use std::sync::{Arc, Mutex};
 
 use rustier_core::maven::{MavenRepository, default_configurations};
 use rustier_core::parse::parse_dependency;
-use rustier_core::resolution::{DependencyFilterFn, project_properties, resolve_properties_map};
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
     Activation, ActivationOs, Artifact, ArtifactFetch, ArtifactSource, ArtifactSourceRef,
-    BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency,
+    BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency, DependencyFilterFn,
     DependencyManagementKey, DependencyManagementValues, LayeredProperties, Module, ModuleName,
     Organization, Overrides, Profile, Project, PropertyExpr, PropertyValueLookup, Repository,
     RepositoryError, Resolution, ResolutionProcess, SyncArtifactFetch, TestRepository,
+    project_properties, resolve_properties_map,
 };
 
 fn mod_(s: &str) -> Module {
@@ -579,7 +579,7 @@ fn clear_project_properties(res: &mut Resolution) {
         "parent.artifactId",
         "parent.version",
     ];
-    for (_, proj) in res.project_cache.values_mut() {
+    for (_, proj) in res.project_cache_mut().values_mut() {
         proj.properties
             .retain(|(k, _)| !PROJ_PROPS.contains(&k.as_str()));
     }
@@ -617,7 +617,7 @@ fn missing_pom() {
     let direct_dep_errors: Vec<_> = res
         .dependencies()
         .iter()
-        .filter_map(|d| res.error_cache.get(&d.module_version_constraint()))
+        .filter_map(|d| res.error_cache().get(&d.module_version_constraint()))
         .collect();
     assert!(direct_dep_errors.is_empty());
 
@@ -657,7 +657,7 @@ fn bom_import_cycle() {
     assert!(res.is_done());
     assert!(res.errors().is_empty());
     assert!(
-        res.project_cache
+        res.project_cache()
             .contains_key(&(mod_("acme:bom-cycle-b"), vc("1.0")))
     );
     assert!(
@@ -683,7 +683,7 @@ fn single() {
                 .into_iter()
                 .collect(),
         );
-    expected.project_cache.insert(
+    expected.project_cache_mut().insert(
         dep.module_version_constraint(),
         (
             ArtifactSourceRef::from(repo as Arc<dyn ArtifactSource>),
@@ -717,11 +717,11 @@ fn one_transitive_dependency() {
             .into_iter()
             .collect(),
         );
-    expected.project_cache.insert(
+    expected.project_cache_mut().insert(
         dep.module_version_constraint(),
         (ArtifactSourceRef(Arc::clone(&repo)), p1),
     );
-    expected.project_cache.insert(
+    expected.project_cache_mut().insert(
         tr_dep.module_version_constraint(),
         (ArtifactSourceRef(repo), p2),
     );
@@ -885,7 +885,7 @@ fn properties_in_artifact_id() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new());
 
     let proj = &res
-        .project_cache
+        .project_cache()
         .get(&dep.module_version_constraint())
         .expect("project cached")
         .1;
@@ -909,7 +909,7 @@ fn properties_in_artifact_id_from_parent() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new());
 
     let proj = &res
-        .project_cache
+        .project_cache()
         .get(&dep.module_version_constraint())
         .expect("project cached")
         .1;
@@ -931,7 +931,7 @@ fn properties_in_artifact_id_from_parent() {
 fn properties_in_artifact_id_artifact_names() {
     let dep = dep_("acme:frobnicator-scala:1.0");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new());
-    let proj = &res.project_cache[&dep.module_version_constraint()].1;
+    let proj = &res.project_cache()[&dep.module_version_constraint()].1;
     let repo = MavenRepository::central();
     let urls: Vec<String> = repo
         .artifacts(&dep, proj, None)
@@ -1630,12 +1630,12 @@ fn iteration_limit_counts_missing_and_continue_matching_upstream() {
     assert!(!partial.is_done());
     assert!(
         partial
-            .project_cache
+            .project_cache()
             .contains_key(&(mod_("com.example:hop-a"), vc("1.0")))
     );
     assert!(
         !partial
-            .project_cache
+            .project_cache()
             .contains_key(&(mod_("com.example:hop-c"), vc("1.0")))
     );
 
@@ -1643,7 +1643,7 @@ fn iteration_limit_counts_missing_and_continue_matching_upstream() {
     assert!(complete.is_done());
     assert!(
         complete
-            .project_cache
+            .project_cache()
             .contains_key(&(mod_("com.example:hop-c"), vc("1.0")))
     );
 }
@@ -1664,11 +1664,11 @@ fn errors_and_dependency_artifacts_non_classpath_order_are_deterministic() {
 
     let mut res = Resolution::new()
         .with_dependencies([dep_("com.example:z-mod:1.0"), dep_("com.example:a-mod:1.0")].into());
-    res.project_cache.insert(
+    res.project_cache_mut().insert(
         (mod_("com.example:z-mod"), vc("1.0")),
         (maven_source.clone(), project("com.example:z-mod", "1.0")),
     );
-    res.project_cache.insert(
+    res.project_cache_mut().insert(
         (mod_("com.example:a-mod"), vc("1.0")),
         (maven_source, project("com.example:a-mod", "1.0")),
     );

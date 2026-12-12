@@ -215,8 +215,8 @@ async fn fetch_one_latest_integration(
 
     let mut found: Vec<(Version, usize)> = Vec::new();
     for (idx, res) in lookups.iter().enumerate() {
-        if let Ok((versions, _)) = res
-            && let Some(ver) = versions.latest_for(Latest::Integration)
+        if let Ok(fetched) = res
+            && let Some(ver) = fetched.versions.latest_for(Latest::Integration)
         {
             found.push((ver, idx));
         }
@@ -227,9 +227,10 @@ async fn fetch_one_latest_integration(
             .into_iter()
             .map(|r| match r {
                 Err(e) => e,
-                Ok((_, listing_url)) => RepositoryError::NotFound(format!(
-                    "No latest {} version found in {listing_url}",
-                    Latest::Integration.as_str()
+                Ok(fetched) => RepositoryError::NotFound(format!(
+                    "No latest {} version found in {}",
+                    Latest::Integration.as_str(),
+                    fetched.url
                 )),
             })
             .collect();
@@ -246,24 +247,27 @@ async fn fetch_one_latest_integration(
             .into_iter()
             .map(|r| match r {
                 Err(e) => e,
-                Ok((versions, listing_url)) => match versions.latest_for(Latest::Integration) {
+                Ok(fetched) => match fetched.versions.latest_for(Latest::Integration) {
                     None => RepositoryError::NotFound(format!(
-                        "No latest {} version found in {listing_url}",
-                        Latest::Integration.as_str()
+                        "No latest {} version found in {}",
+                        Latest::Integration.as_str(),
+                        fetched.url
                     )),
                     Some(v0) => {
                         if v0.as_str() == selected_ver.as_str() {
                             RepositoryError::Other(format!(
-                                "Latest {} {} from {listing_url} not in {}",
+                                "Latest {} {} from {} not in {}",
                                 Latest::Integration.as_str(),
                                 v0.as_str(),
+                                fetched.url,
                                 constraint.interval().repr()
                             ))
                         } else {
                             RepositoryError::Other(format!(
-                                "Latest {} {} from {listing_url} not retained",
+                                "Latest {} {} from {} not retained",
                                 Latest::Integration.as_str(),
-                                v0.as_str()
+                                v0.as_str(),
+                                fetched.url
                             ))
                         }
                     }

@@ -20,7 +20,7 @@ rustier-core = { version = "0.2.0", path = "crates/rustier-core" }
 rustier-cache = { version = "0.2.0", path = "crates/rustier-cache" }
 quick-xml = "0.37"
 thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync", "net"] }
+tokio = { version = "1", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream"] }
 futures-util = "0.3"
 url = "2"

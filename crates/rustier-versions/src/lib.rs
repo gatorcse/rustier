@@ -30,16 +30,16 @@
 //! assert!(!matcher.matches("com.example", "demo"));
 //! ```
 
-pub mod big_uint;
-pub mod compatibility;
-pub mod constraint;
-pub mod interval;
-pub mod latest;
-pub mod matcher;
-pub mod parse;
-pub mod previous;
-pub mod reconciliation;
-pub mod version;
+mod big_uint;
+mod compatibility;
+mod constraint;
+mod interval;
+mod latest;
+mod matcher;
+mod parse;
+mod previous;
+mod reconciliation;
+mod version;
 
 pub use big_uint::BigUint;
 pub use compatibility::{AmbiguousSemVerError, ParseCompatibilityError, VersionCompatibility};

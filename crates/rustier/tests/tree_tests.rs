@@ -133,7 +133,7 @@ async fn print_conflicts_and_unknown_configs() {
 
     let deps: Vec<_> = res.ordered_dependencies(true);
     let projects: std::collections::HashMap<_, _> = res
-        .project_cache
+        .project_cache()
         .iter()
         .map(|(k, (_, p))| (k.clone(), p.clone()))
         .collect();

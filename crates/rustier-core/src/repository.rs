@@ -12,7 +12,7 @@ use rustier_versions::{Latest, Version, VersionConstraint};
 use crate::definitions::{Artifact, Classifier, Module, Project, Publication};
 use crate::dependency::Dependency;
 use crate::error::RepositoryError;
-use crate::versions::Versions;
+use crate::versions::{FetchedVersions, Versions};
 
 /// Boxed future used by sans-IO [`Repository`] and [`ArtifactFetch`] traits.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -155,8 +155,11 @@ pub trait Repository: ArtifactSource {
         &'a self,
         _module: &'a Module,
         _fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(Versions, String), RepositoryError>> {
-        Box::pin(std::future::ready(Ok((Versions::empty(), String::new()))))
+    ) -> BoxFuture<'a, Result<FetchedVersions, RepositoryError>> {
+        Box::pin(std::future::ready(Ok(FetchedVersions {
+            versions: Versions::empty(),
+            url: String::new(),
+        })))
     }
 
     /// Resolves a [`VersionConstraint`] (preferred version, `latest.*`, or version interval).
@@ -185,8 +188,9 @@ async fn from_latest<R: Repository + ?Sized>(
     latest: Latest,
     fetch: &dyn ArtifactFetch,
 ) -> Result<(ArtifactSourceRef, Project), RepositoryError> {
-    let (versions, _) = repo.fetch_versions(module, fetch).await?;
-    let candidate = versions
+    let fetched = repo.fetch_versions(module, fetch).await?;
+    let candidate = fetched
+        .versions
         .latest_for(latest)
         .filter(|v| constraint.interval().contains(v));
     match candidate {
@@ -205,8 +209,10 @@ async fn from_interval<R: Repository + ?Sized>(
     constraint: &VersionConstraint,
     fetch: &dyn ArtifactFetch,
 ) -> Result<(ArtifactSourceRef, Project), RepositoryError> {
-    let (versions, _) = repo.fetch_versions(module, fetch).await?;
-    let candidates = versions.candidates_in_interval(constraint.interval());
+    let fetched = repo.fetch_versions(module, fetch).await?;
+    let candidates = fetched
+        .versions
+        .candidates_in_interval(constraint.interval());
     if candidates.is_empty() {
         return Err(RepositoryError::NotFound(format!(
             "No version available in {}",
@@ -321,7 +327,7 @@ impl Repository for TestRepository {
         &'a self,
         module: &'a Module,
         _fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(Versions, String), RepositoryError>> {
+    ) -> BoxFuture<'a, Result<FetchedVersions, RepositoryError>> {
         let res = match self.versions_by_module.get(module) {
             Some(available) if !available.is_empty() => {
                 let latest = available.last().expect("non-empty").clone();
@@ -331,7 +337,10 @@ impl Repository for TestRepository {
                     available: available.clone(),
                     last_updated: None,
                 };
-                Ok((versions, format!("test:{}", module.repr())))
+                Ok(FetchedVersions {
+                    versions,
+                    url: format!("test:{}", module.repr()),
+                })
             }
             _ => Err(RepositoryError::NotFound(format!(
                 "{} not found",

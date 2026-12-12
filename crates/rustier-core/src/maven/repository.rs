@@ -18,7 +18,7 @@ use crate::maven::pom::{
 use crate::maven::xml::parse_xml;
 use crate::repository::{ArtifactFetch, ArtifactSource, ArtifactSourceRef, BoxFuture, Repository};
 use crate::validation::validate_coordinate;
-use crate::versions::Versions;
+use crate::versions::{FetchedVersions, Versions};
 
 fn validate_module_version(
     module: &Module,
@@ -206,7 +206,7 @@ impl MavenRepository {
         &self,
         module: &Module,
         fetch: &dyn ArtifactFetch,
-    ) -> Result<(Versions, String), RepositoryError> {
+    ) -> Result<FetchedVersions, RepositoryError> {
         let artifact = self.versions_artifact(module);
         let url = artifact.url.clone();
         let content = fetch.fetch(artifact).await?;
@@ -215,14 +215,14 @@ impl MavenRepository {
             return Err(RepositoryError::NotFound("Metadata not found".to_owned()));
         }
         let versions = parse_versions_node(&node)?;
-        Ok((versions, url))
+        Ok(FetchedVersions { versions, url })
     }
 
     async fn versions_from_listing(
         &self,
         module: &Module,
         fetch: &dyn ArtifactFetch,
-    ) -> Result<(Versions, String), RepositoryError> {
+    ) -> Result<FetchedVersions, RepositoryError> {
         let listing_url = format!("{}/", self.url_for(&self.module_path(module), false));
         let listing_artifact = self.artifact_for(listing_url.clone(), true);
         let listing = fetch.fetch(listing_artifact).await?;
@@ -264,15 +264,15 @@ impl MavenRepository {
             .max()
             .cloned();
         let release = non_pre_max.unwrap_or_else(|| latest.clone());
-        Ok((
-            Versions {
+        Ok(FetchedVersions {
+            versions: Versions {
                 latest,
                 release,
                 available: parsed_versions,
                 last_updated: None,
             },
-            listing_url,
-        ))
+            url: listing_url,
+        })
     }
 }
 
@@ -542,7 +542,7 @@ impl Repository for MavenRepository {
         &'a self,
         module: &'a Module,
         fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(Versions, String), RepositoryError>> {
+    ) -> BoxFuture<'a, Result<FetchedVersions, RepositoryError>> {
         Box::pin(async move {
             validate_module_version(module, None)?;
             match self.versions_via_metadata(module, fetch).await {

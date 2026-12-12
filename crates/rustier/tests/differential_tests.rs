@@ -125,7 +125,7 @@ fn cs_classpath_relative_paths(cache_root: &Path, raw_classpath: &str) -> Vec<St
 
 fn render_rustier_plain(res: &rustier::Resolution) -> String {
     let projects: HashMap<_, _> = res
-        .project_cache
+        .project_cache()
         .iter()
         .map(|(k, (_, p))| (k.clone(), p.clone()))
         .collect();
@@ -142,7 +142,7 @@ fn render_rustier_plain(res: &rustier::Resolution) -> String {
 
 fn render_rustier_classpath_order(res: &rustier::Resolution) -> String {
     let projects: HashMap<_, _> = res
-        .project_cache
+        .project_cache()
         .iter()
         .map(|(k, (_, p))| (k.clone(), p.clone()))
         .collect();

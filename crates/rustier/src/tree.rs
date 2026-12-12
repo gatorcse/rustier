@@ -7,8 +7,22 @@ pub type TreeChildrenFn<'a, T> = Box<dyn Fn(&T) -> Vec<T> + 'a>;
 
 /// ASCII/Unicode tree renderer ported from `coursier.util.Tree`.
 pub struct Tree<'a, T> {
-    pub roots: Vec<T>,
-    pub children: TreeChildrenFn<'a, T>,
+    roots: Vec<T>,
+    children: TreeChildrenFn<'a, T>,
+}
+
+impl<'a, T> Tree<'a, T> {
+    /// Returns the top-level root nodes of the tree.
+    #[must_use]
+    pub fn roots(&self) -> &[T] {
+        &self.roots
+    }
+
+    /// Computes child nodes for `node` using the tree's expansion callback.
+    #[must_use]
+    pub fn children_of(&self, node: &T) -> Vec<T> {
+        (self.children)(node)
+    }
 }
 
 impl<T: fmt::Debug> fmt::Debug for Tree<'_, T> {

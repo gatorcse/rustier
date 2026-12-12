@@ -25,6 +25,9 @@ pub enum ScalaVersionPolicy {
 #[derive(Clone)]
 pub struct ResolutionParams {
     keep_optional_dependencies: bool,
+    /// Maximum solver iterations (defaults to `200`, matching Coursier's `ResolutionParams`;
+    /// the lower-level [`ResolutionProcess`](rustier_core::ResolutionProcess) uses
+    /// [`DEFAULT_MAX_ITERATIONS`](rustier_core::DEFAULT_MAX_ITERATIONS) = `100` directly).
     max_iterations: usize,
     force_versions: HashMap<Module, VersionConstraint>,
     forced_properties: BTreeMap<String, String>,
@@ -103,7 +106,8 @@ impl Default for ResolutionParams {
 
 impl ResolutionParams {
     /// Creates deterministic [`ResolutionParams`] with ambient system OS and JDK activation
-    /// disabled (`use_system_os_info = false`, `use_system_jdk_version = false`).
+    /// disabled (`use_system_os_info = false`, `use_system_jdk_version = false`,
+    /// `max_iterations = 200`).
     ///
     /// Use [`Self::from_env`] when ambient host OS and `COURSIER_JDK_VERSION` / `JAVA_VERSION`
     /// profile activation is desired.

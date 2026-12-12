@@ -144,7 +144,7 @@ pub fn static_project_properties(project: &Project) -> Vec<(String, String)> {
 }
 
 /// Raw property sequence for `project`: `project.properties` followed by
-/// [`static_project_properties`].
+/// static project coordinate and parent metadata properties.
 #[must_use]
 pub fn project_properties(project: &Project) -> Vec<(String, String)> {
     let mut out = project.properties.clone();
@@ -774,9 +774,9 @@ pub struct Resolution {
     pub dependency_set: DependencySet,
     pub force_versions: HashMap<Module, VersionConstraint>,
     pub conflicts: HashSet<Dependency>,
-    pub project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
-    pub error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
-    pub final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
+    pub(crate) project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
+    pub(crate) error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
+    pub(crate) final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
     final_dependencies_cache0: Arc<Mutex<HashMap<Dependency, Vec<Dependency>>>>,
     pub filter: Option<DependencyFilterFn>,
     pub reconciliation: Option<ReconciliationFn>,
@@ -895,6 +895,33 @@ impl Resolution {
     pub fn with_filter(mut self, filter: Option<DependencyFilterFn>) -> Self {
         self.filter = filter;
         self
+    }
+
+    /// Returns cached fetched projects keyed by `(Module, VersionConstraint)`.
+    #[must_use]
+    pub fn project_cache(&self) -> &HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)> {
+        &self.project_cache
+    }
+
+    /// Mutable access to the cached project entries for test fixtures.
+    #[cfg(any(test, feature = "test-util"))]
+    #[must_use]
+    pub fn project_cache_mut(
+        &mut self,
+    ) -> &mut HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)> {
+        &mut self.project_cache
+    }
+
+    /// Returns cached per-module metadata fetch errors keyed by `(Module, VersionConstraint)`.
+    #[must_use]
+    pub fn error_cache(&self) -> &HashMap<ModuleVersionConstraint, Vec<String>> {
+        &self.error_cache
+    }
+
+    /// Returns memoized transitive dependency lists keyed by [`Dependency`].
+    #[must_use]
+    pub fn final_dependencies_cache(&self) -> &HashMap<Dependency, Vec<Dependency>> {
+        &self.final_dependencies_cache
     }
 
     #[must_use]

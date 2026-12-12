@@ -86,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Synchronous / Blocking Usage
 
-If your application is not async, you do **not** need `tokio` in your own `Cargo.toml`—use the `*_blocking` wrappers (`run_blocking()`, `run_result_blocking()`):
+If your application is not async, you do **not** need `tokio` in your own `Cargo.toml`—use the `*_blocking` wrappers (`run_blocking()`, `run_result_blocking()`), enabled via the default `blocking` Cargo feature (disable it with `default-features = false` if you only use async APIs and want a slimmer Tokio runtime):
 
 ```rust no_run
 use rustier::{Dependency, Fetch, FileCache};

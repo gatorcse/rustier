@@ -181,7 +181,7 @@ async fn parse_local_directory_repository_becomes_file_url() {
         .await
         .unwrap();
     assert!(res.errors().is_empty());
-    assert_eq!(res.project_cache.len(), 1);
+    assert_eq!(res.project_cache().len(), 1);
 }
 
 #[test]

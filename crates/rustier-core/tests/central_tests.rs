@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 use rustier_core::maven::{MAVEN_CENTRAL_URL, MavenRepository};
 use rustier_core::parse::parse_dependency;
-use rustier_core::resolution::{DependencyMapFn, override_full_suffix, override_scala_module};
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
     ActivationOs, Artifact, ArtifactFetch, BoxFuture, Classifier, Configuration, Conflict,
-    Dependency, Module, ModuleName, Organization, Publication, Repository, RepositoryError,
-    Resolution, ResolutionProcess, Type,
+    Dependency, DependencyMapFn, Module, ModuleName, Organization, Publication, Repository,
+    RepositoryError, Resolution, ResolutionProcess, Type, override_full_suffix,
+    override_scala_module,
 };
 
 fn workspace_root() -> PathBuf {
@@ -221,7 +221,7 @@ fn resolution_check_with_opts(
     let mut seen = HashSet::new();
     for d in res.ordered_dependencies(false) {
         let ver_str = res
-            .project_cache
+            .project_cache()
             .get(&d.module_version_constraint())
             .map(|(_, p)| p.actual_version_or_version().as_str())
             .unwrap_or_else(|| d.version_constraint.as_str());
@@ -397,7 +397,7 @@ fn joda_version_interval() {
     let dep = dep_("joda-time:joda-time:[2.2,2.8]");
     let res0 = resolve_with_opts(vec![dep.clone()], &ResolveOpts::default());
     let proj = &res0
-        .project_cache
+        .project_cache()
         .get(&dep.module_version_constraint())
         .expect("project cached")
         .1;

@@ -60,6 +60,13 @@ pub struct Versions {
     pub last_updated: Option<DateTime>,
 }
 
+/// Result of querying available versions from a [`Repository`](crate::Repository).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FetchedVersions {
+    pub versions: Versions,
+    pub url: String,
+}
+
 impl Versions {
     /// Empty [`Versions`].
     #[must_use]

@@ -9,6 +9,7 @@ use rustier_core::{
     Artifact, Classifier, Dependency, Publication, Resolution, Type, default_types,
 };
 
+#[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::error::FetchError;
@@ -450,11 +451,13 @@ impl<C: Cache> Artifacts<C> {
     }
 
     /// Blocking wrapper around [`Self::run_result`].
+    #[cfg(feature = "blocking")]
     pub fn run_result_blocking(&self) -> Result<ArtifactsResult, FetchError> {
         block_on(self.run_result())
     }
 
     /// Blocking wrapper around [`Self::run`].
+    #[cfg(feature = "blocking")]
     pub fn run_blocking(&self) -> Result<Vec<(Artifact, PathBuf)>, FetchError> {
         block_on(self.run())
     }

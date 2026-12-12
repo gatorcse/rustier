@@ -31,18 +31,18 @@
 //! assert_eq!(cache.cache_policies(), &[CachePolicy::UpdateChanging]);
 //! ```
 
-pub mod checksum;
-pub mod clock;
-pub mod credentials;
-pub mod error;
-pub mod file_cache;
-pub mod http;
-pub(crate) mod locks;
-pub mod logger;
-pub mod paths;
-pub mod policy;
-pub(crate) mod throttle;
-pub mod transport;
+mod checksum;
+mod clock;
+mod credentials;
+mod error;
+mod file_cache;
+mod http;
+mod locks;
+mod logger;
+mod paths;
+mod policy;
+mod throttle;
+mod transport;
 
 pub use checksum::{
     ChecksumAlgorithm, ExpectedChecksum, compute_digest, default_checksums, digest_hex,

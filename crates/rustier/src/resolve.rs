@@ -4,17 +4,15 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::future::join_all;
 use rustier_cache::FileCache;
-use rustier_core::resolution::{
-    DependencyFilterFn, DependencyMapFn, ReconciliationFn, override_full_suffix,
-    override_scala_module,
-};
 use rustier_core::{
-    BomDependency, Configuration, Dependency, DependencySet, FetchResult, MinimizedExclusions,
-    Module, ModuleName, ModuleVersionConstraint, Organization, Repository, Resolution,
-    ResolutionProcess,
+    BomDependency, Configuration, Dependency, DependencyFilterFn, DependencyMapFn, DependencySet,
+    FetchResult, MinimizedExclusions, Module, ModuleName, ModuleVersionConstraint, Organization,
+    ReconciliationFn, Repository, Resolution, ResolutionProcess, override_full_suffix,
+    override_scala_module,
 };
 use rustier_versions::{ConstraintReconciliation, VersionConstraint};
 
+#[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::defaults::{
@@ -759,6 +757,7 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     /// Blocking wrapper around [`Self::run_with_conflicts`].
+    #[cfg(feature = "blocking")]
     pub fn run_with_conflicts_blocking(
         &self,
     ) -> Result<(Resolution, Vec<UnsatisfiedRule>), ResolutionError>
@@ -769,6 +768,7 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     /// Blocking wrapper around [`Self::run`].
+    #[cfg(feature = "blocking")]
     pub fn run_blocking(&self) -> Result<Resolution, ResolutionError>
     where
         C: Clone,

@@ -372,7 +372,7 @@ impl Drop for TestHttpServer {
 }
 
 pub fn sha1_hex(bytes: &[u8]) -> String {
-    use rustier::cache::checksum::{compute_digest, digest_hex};
+    use rustier::cache::{compute_digest, digest_hex};
     let mut tmp = tempfile::NamedTempFile::new().expect("temp file for SHA-1");
     tmp.write_all(bytes).expect("write bytes for SHA-1");
     tmp.flush().expect("flush temp file for SHA-1");
