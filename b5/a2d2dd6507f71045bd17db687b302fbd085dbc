@@ -1,0 +1,24 @@
+CHANGELOG.md
+  h_1f1269b1d0739b 17
+README.md
+  h_1f1269b1d0739b 3-7,16-21,25-31,35,39,41,43,45-46,51,53-55,58,61-75,79,88,90,106,120,124,135,155,170,172
+crates/rustier-cache/README.md
+  h_1f1269b1d0739b 5,12,18,25
+crates/rustier-core/README.md
+  h_1f1269b1d0739b 29
+crates/rustier-versions/README.md
+  h_1f1269b1d0739b 5,10,22
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 40,116-119
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b5a2d2dd6507f71045bd17db687b302fbd085dbc",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
