@@ -56,5 +56,9 @@ run = [
   { task = "doctest" },
 ]
 
+[tasks.publish-dry-run]
+description = "Verify workspace crate packaging and dry-run publish"
+run = "cargo publish --workspace --dry-run"
+
 [tools]
 cargo-nextest = "0.9.152"
