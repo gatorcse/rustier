@@ -33,12 +33,11 @@
 //! Resolve and fetch artifacts asynchronously:
 //!
 //! ```no_run
-//! use std::path::PathBuf;
 //! use rustier::{DEFAULT_SCALA_VERSION, Fetch, FileCache, parse_dependency};
 //!
 //! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
 //! let dep = parse_dependency("org.slf4j:slf4j-api:2.0.16", DEFAULT_SCALA_VERSION)?;
-//! let cache = FileCache::with_location(PathBuf::from("/tmp/rustier-cache"));
+//! let cache = FileCache::with_location("/tmp/rustier-cache");
 //!
 //! let files = Fetch::with_cache(cache)
 //!     .add_dependencies([dep])
@@ -114,3 +113,7 @@ pub use rustier_core::{
 pub use rustier_versions::{
     ConstraintReconciliation, ModuleMatcher, ModuleMatchers, Version, VersionConstraint,
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+mod readme_doctests {}
