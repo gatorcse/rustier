@@ -72,7 +72,7 @@ async fn redirects_auth_challenges_203_user_agent_429_and_503() {
         .with_cache_policies(vec![CachePolicy::FetchMissing])
         .with_retry_backoff_initial_delay(Duration::from_millis(5))
         .with_http_retry_backoff_initial_delay(Duration::from_millis(5))
-        .with_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
+        .with_shared_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
 
     // 1. Redirect strips auth headers when pass_on_redirect = false
     let mut redir_art = Artifact::new(format!("{}/redir/start.jar", server.base_url));
@@ -427,7 +427,7 @@ async fn host_throttle_backoff_does_not_reset_on_error_responses() {
         .with_max_throttle_wait(Some(Duration::from_secs(2)))
         .with_retry(4)
         .with_http_retry_backoff_initial_delay(Duration::from_millis(1))
-        .with_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
+        .with_shared_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
 
     let fa = cache
         .file(&Artifact::new(format!("{}/a.jar", server.base_url)))

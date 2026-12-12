@@ -1,10 +1,15 @@
+use std::fmt;
+use std::str::FromStr;
+
+use crate::parse::ParseVersionError;
 use crate::{VersionCompatibility, VersionConstraint};
 
 /// Strategy for reconciling multiple [`VersionConstraint`]s during resolution.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ConstraintReconciliation {
     /// Intersects intervals and retains the highest preferred version, failing on disjoint intervals.
+    #[default]
     Default,
     /// Falls back to [`VersionConstraint::relaxed_merge`] when intervals do not overlap.
     Relaxed,
@@ -15,6 +20,17 @@ pub enum ConstraintReconciliation {
 }
 
 impl ConstraintReconciliation {
+    /// Canonical strategy identifier (`"default"`, `"relaxed"`, `"strict"`, `"semver"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Relaxed => "relaxed",
+            Self::Strict => "strict",
+            Self::SemVer => "semver",
+        }
+    }
+
     /// Reconciles `versions` according to this strategy.
     #[must_use]
     pub fn reconcile(self, versions: &[VersionConstraint]) -> Option<VersionConstraint> {
@@ -46,5 +62,21 @@ impl ConstraintReconciliation {
             "semver" => Some(Self::SemVer),
             _ => None,
         }
+    }
+}
+
+impl fmt::Display for ConstraintReconciliation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ConstraintReconciliation {
+    type Err = ParseVersionError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| {
+            ParseVersionError::new(format!("unknown constraint reconciliation strategy: {s}"))
+        })
     }
 }

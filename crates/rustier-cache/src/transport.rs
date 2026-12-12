@@ -61,6 +61,17 @@ impl ProxyConfig {
     {
         Self::Custom(Arc::new(resolver))
     }
+
+    /// Sets the `no_proxy` exclusion list when `self` is [`ProxyConfig::Explicit`].
+    #[must_use]
+    pub fn with_no_proxy(mut self, no_proxy: impl Into<String>) -> Self {
+        let value = no_proxy.into();
+        let normalized = (!value.trim().is_empty()).then_some(value);
+        if let Self::Explicit { no_proxy: slot, .. } = &mut self {
+            *slot = normalized;
+        }
+        self
+    }
 }
 
 fn redact_proxy_url(raw: &str) -> String {

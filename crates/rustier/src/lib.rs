@@ -42,7 +42,7 @@
 //! ```no_run
 //! use rustier::{CoursierEnv, Dependency, Fetch, FileCache, Module, Versions, parse_repository};
 //!
-//! # async fn run() -> Result<(), rustier::CoursierError> {
+//! # async fn run() -> Result<(), rustier::Error> {
 //! let dep: Dependency = "com.google.guava:guava:33.3.1-jre".parse()?;
 //! let cache = FileCache::with_location("/tmp/rustier-cache");
 //!
@@ -91,7 +91,7 @@ pub use defaults::{
     system_jdk_version, system_os_info,
 };
 pub use env::CoursierEnv;
-pub use error::{CoursierError, FetchError, MirrorError, ParseError, ResolutionError};
+pub use error::{Error, FetchError, MirrorError, ParseError, ResolutionError};
 pub use fetch::{Fetch, FetchResult};
 pub use mirror::{
     MavenMirror, MavenSettings, MavenSettingsMirror, MavenSettingsMirrorEntry, MavenSettingsServer,
@@ -104,8 +104,7 @@ pub use parse::{
     parse_java_or_scala_module, parse_module, parse_module_version, parse_reconciliation,
     parse_repositories, parse_repository, parse_rule, parse_rules, scala_binary_version,
 };
-pub use print::{Colors, Print, RenderModuleVersionFn, TreeOptions, compatible_versions};
-pub use repositories::{LocalRepositories, Repositories};
+pub use print::{Colors, RenderModuleVersionFn, TreeOptions, compatible_versions};
 pub use resolve::{BatchFetcher, Resolve};
 pub use rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleOutcome, RuleResolution, SameVersion, Strict,
@@ -115,13 +114,14 @@ pub use tree::{Tree, TreeRenderOptions};
 pub use versions_query::{Versions, VersionsResult};
 
 pub use rustier_cache::{
-    CacheLogger, CachePolicy, CertificateInput, FileCache, NopLogger, ProxyConfig, ProxyResolverFn,
-    TlsConfig,
+    CacheLogger, CachePolicy, CertificateInput, ChecksumAlgorithm, FileCache, NopLogger,
+    ProxyConfig, ProxyResolverFn, TlsConfig,
 };
 pub use rustier_core::{
     Artifact, BomDependency, Classifier, Configuration, Conflict, Conflicted, Dependency,
     DependencyTreeNode, Extension, MavenRepository, Module, ModuleName, Organization, Project,
-    Publication, Repository, Resolution, ReverseModuleTree, Type, Versions as ModuleVersions,
+    Publication, Repository, RepositoryError, Resolution, ReverseModuleTree, Type,
+    Versions as ModuleVersions,
 };
 pub use rustier_versions::{
     ConstraintReconciliation, ModuleMatcher, ModuleMatchers, Version, VersionConstraint,

@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 
 use reqwest::header::{CONTENT_ENCODING, CONTENT_LENGTH};
 use reqwest::{Client, Method, StatusCode};
-use rustier_core::{Artifact, ArtifactFetch, Authentication, BoxFuture};
+use rustier_core::{Artifact, ArtifactFetch, Authentication, BoxFuture, RepositoryError};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OnceCell, Semaphore};
 
 use crate::checksum::{
-    ExpectedChecksum, default_checksums, digest_hex, normalize_checksum_name, parse_checksums_env,
+    ChecksumAlgorithm, ExpectedChecksum, default_checksums, digest_hex, parse_checksums_env,
     parse_raw_checksum, persisted_digest,
 };
 use crate::clock::{Clock, SystemClock, Ttl, parse_duration};
@@ -116,7 +116,7 @@ fn env_ttl() -> Option<Ttl> {
 pub struct FileCache {
     location: PathBuf,
     cache_policies: Vec<CachePolicy>,
-    checksums: Vec<Option<String>>,
+    checksums: Vec<Option<ChecksumAlgorithm>>,
     credentials: Vec<Credentials>,
     resolved_credentials: Arc<std::sync::Mutex<Option<Vec<DirectCredentials>>>>,
     logger: Arc<dyn CacheLogger>,
@@ -317,19 +317,27 @@ impl FileCache {
     }
 
     #[must_use]
+    pub fn checksums(&self) -> &[Option<ChecksumAlgorithm>] {
+        &self.checksums
+    }
+
+    #[must_use]
     pub fn logger(&self) -> &Arc<dyn CacheLogger> {
         &self.logger
     }
 
     #[must_use]
-    pub fn with_cache_policies(mut self, policies: Vec<CachePolicy>) -> Self {
-        self.cache_policies = policies;
+    pub fn with_cache_policies(mut self, policies: impl IntoIterator<Item = CachePolicy>) -> Self {
+        self.cache_policies = policies.into_iter().collect();
         self
     }
 
     #[must_use]
-    pub fn with_checksums(mut self, checksums: Vec<Option<String>>) -> Self {
-        self.checksums = checksums;
+    pub fn with_checksums(
+        mut self,
+        checksums: impl IntoIterator<Item = Option<ChecksumAlgorithm>>,
+    ) -> Self {
+        self.checksums = checksums.into_iter().collect();
         self
     }
 
@@ -341,8 +349,8 @@ impl FileCache {
     }
 
     #[must_use]
-    pub fn with_credentials(mut self, credentials: Vec<Credentials>) -> Self {
-        self.credentials = credentials;
+    pub fn with_credentials(mut self, credentials: impl IntoIterator<Item = Credentials>) -> Self {
+        self.credentials = credentials.into_iter().collect();
         self.resolved_credentials = Arc::new(std::sync::Mutex::new(None));
         self
     }
@@ -355,7 +363,13 @@ impl FileCache {
     }
 
     #[must_use]
-    pub fn with_logger(mut self, logger: Arc<dyn CacheLogger>) -> Self {
+    pub fn with_logger(mut self, logger: impl CacheLogger + 'static) -> Self {
+        self.logger = Arc::new(logger);
+        self
+    }
+
+    #[must_use]
+    pub fn with_shared_logger(mut self, logger: Arc<dyn CacheLogger>) -> Self {
         self.logger = logger;
         self
     }
@@ -442,22 +456,6 @@ impl FileCache {
         self
     }
 
-    /// Sets the `no_proxy` exclusion list when using [`ProxyConfig::Explicit`].
-    ///
-    /// Has no effect for other [`ProxyConfig`] variants (`SystemEnv`, `Disabled`, or `Custom`).
-    #[must_use]
-    pub fn with_no_proxy(mut self, no_proxy: impl Into<String>) -> Self {
-        let value = no_proxy.into();
-        let normalized = (!value.trim().is_empty()).then_some(value);
-        if let ProxyConfig::Explicit { no_proxy: slot, .. } = &mut self.proxy_config
-            && *slot != normalized
-        {
-            *slot = normalized;
-            self.client = Arc::new(OnceCell::new());
-        }
-        self
-    }
-
     /// Configures TLS root trust behavior for HTTPS requests made by this cache.
     #[must_use]
     pub fn with_tls_config(mut self, tls_config: TlsConfig) -> Self {
@@ -472,7 +470,7 @@ impl FileCache {
     /// [`TlsConfig::Merge`]; when already [`TlsConfig::Merge`] or [`TlsConfig::Only`], appends
     /// to the configured certificate list while preserving the current trust mode.
     #[must_use]
-    pub fn with_root_certificates_pem(mut self, pem: impl Into<Vec<u8>>) -> Self {
+    pub fn add_root_certificates_pem(mut self, pem: impl Into<Vec<u8>>) -> Self {
         let input = CertificateInput::pem(pem);
         match &mut self.tls_config {
             TlsConfig::Merge(certs) | TlsConfig::Only(certs) => certs.push(input),
@@ -488,7 +486,7 @@ impl FileCache {
     /// [`TlsConfig::Merge`]; when already [`TlsConfig::Merge`] or [`TlsConfig::Only`], appends
     /// to the configured certificate list while preserving the current trust mode.
     #[must_use]
-    pub fn with_root_certificates_der(mut self, der: impl Into<Vec<u8>>) -> Self {
+    pub fn add_root_certificates_der(mut self, der: impl Into<Vec<u8>>) -> Self {
         let input = CertificateInput::der(der);
         match &mut self.tls_config {
             TlsConfig::Merge(certs) | TlsConfig::Only(certs) => certs.push(input),
@@ -533,7 +531,12 @@ impl FileCache {
     }
 
     #[must_use]
-    pub fn with_clock(mut self, clock: Arc<dyn Clock>) -> Self {
+    pub fn with_clock(self, clock: impl Clock + 'static) -> Self {
+        self.with_shared_clock(Arc::new(clock))
+    }
+
+    #[must_use]
+    pub fn with_shared_clock(mut self, clock: Arc<dyn Clock>) -> Self {
         self.clock = clock;
         self.rebuild_default_throttle()
     }
@@ -627,7 +630,10 @@ impl FileCache {
         if self.checksums.is_empty() {
             vec![None]
         } else {
-            self.checksums.clone()
+            self.checksums
+                .iter()
+                .map(|entry| entry.as_ref().map(|alg| alg.as_str().to_owned()))
+                .collect()
         }
     }
 
@@ -709,8 +715,8 @@ impl FileCache {
             return Ok(path);
         };
 
-        let norm_alg = normalize_checksum_name(&exp.algorithm);
-        let got_bytes = self.persisted_digest_async(&norm_alg, &path).await?;
+        let norm_alg = exp.algorithm.as_str();
+        let got_bytes = self.persisted_digest_async(norm_alg, &path).await?;
         let got_hex = digest_hex(&got_bytes);
         let exp_hex = exp.normalized_value();
         if got_hex == exp_hex {
@@ -719,14 +725,14 @@ impl FileCache {
 
         if self.is_in_cache_dir(&path) && self.allows_download_for(&artifact0) {
             let err = ArtifactError::UnexpectedChecksum {
-                sum_type: norm_alg.clone(),
+                sum_type: norm_alg.to_owned(),
                 got: got_hex,
                 expected: exp_hex.clone(),
                 file: path.display().to_string(),
             };
             Self::remove_files_and_aux_async(path.clone(), None).await?;
             self.logger
-                .removed_corrupt_file(&artifact0.url, Some(&err.describe()));
+                .removed_corrupt_file(&artifact0.url, Some(&err.to_string()));
 
             let retry_path = self
                 .file_per_policy_internal(
@@ -736,13 +742,13 @@ impl FileCache {
                     self.retry.count,
                 )
                 .await?;
-            let retry_bytes = self.persisted_digest_async(&norm_alg, &retry_path).await?;
+            let retry_bytes = self.persisted_digest_async(norm_alg, &retry_path).await?;
             let retry_hex = digest_hex(&retry_bytes);
             if retry_hex == exp_hex {
                 return Ok(retry_path);
             }
             return Err(ArtifactError::UnexpectedChecksum {
-                sum_type: norm_alg,
+                sum_type: norm_alg.to_owned(),
                 got: retry_hex,
                 expected: exp_hex,
                 file: retry_path.display().to_string(),
@@ -750,7 +756,7 @@ impl FileCache {
         }
 
         Err(ArtifactError::UnexpectedChecksum {
-            sum_type: norm_alg,
+            sum_type: norm_alg.to_owned(),
             got: got_hex,
             expected: exp_hex,
             file: path.display().to_string(),
@@ -853,7 +859,7 @@ impl FileCache {
                             }
                             Self::remove_files_and_aux_async(path.clone(), Some(sum_path)).await?;
                             self.logger
-                                .removed_corrupt_file(&artifact.url, Some(&err.describe()));
+                                .removed_corrupt_file(&artifact.url, Some(&err.to_string()));
                             rem_retries -= 1;
                         }
                         Err(err @ ArtifactError::ChecksumNotFound { .. }) => {
@@ -913,7 +919,7 @@ impl FileCache {
                         }
                     }
                     Some(Err(e)) => {
-                        errors.push((c.clone(), e.describe()));
+                        errors.push((c.clone(), e.to_string()));
                     }
                     None => {
                         let fallback_url = format!(
@@ -1224,9 +1230,12 @@ impl FileCache {
                 );
                 Ok(())
             }
-            e @ ArtifactError::DownloadError {
+            e @ (ArtifactError::DownloadError {
                 retryable: true, ..
-            } => {
+            }
+            | ArtifactError::Io {
+                retryable: true, ..
+            }) => {
                 if state.attempts >= self.retry.count {
                     return Err(e);
                 }
@@ -1670,7 +1679,7 @@ impl FileCache {
                     permanent: Some(true),
                 })
             }
-            Err(err @ ArtifactError::DownloadError { .. }) => {
+            Err(err @ (ArtifactError::DownloadError { .. } | ArtifactError::Io { .. })) => {
                 if ref_file.as_deref().is_some_and(Path::exists) && err_path.exists() {
                     Err(ArtifactError::NotFound {
                         file: url.to_owned(),
@@ -2112,9 +2121,21 @@ impl FileCache {
     }
 }
 
+fn artifact_error_to_repo_error(err: ArtifactError) -> RepositoryError {
+    if err.is_not_found() {
+        RepositoryError::NotFound(err.to_string())
+    } else {
+        RepositoryError::Transport(err.to_string())
+    }
+}
+
 impl ArtifactFetch for FileCache {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
-        Box::pin(async move { self.fetch_text(&artifact).await.map_err(|e| e.describe()) })
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
+        Box::pin(async move {
+            self.fetch_text(&artifact)
+                .await
+                .map_err(artifact_error_to_repo_error)
+        })
     }
 
     fn fetch_passes(&self) -> usize {
@@ -2125,28 +2146,28 @@ impl ArtifactFetch for FileCache {
         &'a self,
         pass: usize,
         artifact: Artifact,
-    ) -> BoxFuture<'a, Result<String, String>> {
+    ) -> BoxFuture<'a, Result<String, RepositoryError>> {
         Box::pin(async move {
             let Some(&policy) = self.cache_policies.get(pass) else {
-                return Err(format!(
+                return Err(RepositoryError::Other(format!(
                     "Invalid cache policy pass {pass} (configured policies: {}) for {}",
                     self.cache_policies.len(),
                     artifact.url
-                ));
+                )));
             };
             self.fetch_text_per_policy(&artifact, policy)
                 .await
-                .map_err(|e| e.describe())
+                .map_err(artifact_error_to_repo_error)
         })
     }
 }
 
 fn map_io_read_error(path: &Path, label: &str, err: std::io::Error) -> ArtifactError {
-    let mut art_err = ArtifactError::from(err);
-    if let ArtifactError::DownloadError { reason, .. } = &mut art_err {
-        *reason = format!("Could not read {label}(file:{}): {reason}", path.display());
-    }
-    art_err
+    let contextual = std::io::Error::new(
+        err.kind(),
+        format!("Could not read {label}(file:{}): {err}", path.display()),
+    );
+    ArtifactError::from(contextual)
 }
 
 fn read_cached_text(file: &Path, url: &str, links: bool) -> Result<String, ArtifactError> {
@@ -2278,6 +2299,9 @@ fn is_permanent_download_failure(err: &ArtifactError) -> bool {
         | ArtifactError::NonAuthoritative { .. }
         | ArtifactError::HttpError { .. }
         | ArtifactError::DownloadError {
+            retryable: false, ..
+        }
+        | ArtifactError::Io {
             retryable: false, ..
         } => true,
         ArtifactError::InternalServerError { response_code, .. } => {

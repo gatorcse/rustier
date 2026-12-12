@@ -10,8 +10,8 @@ use rustier_core::resolution::{DependencyMapFn, override_full_suffix, override_s
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
     ActivationOs, Artifact, ArtifactFetch, BoxFuture, Classifier, Configuration, Conflict,
-    Dependency, Module, ModuleName, Organization, Publication, Repository, Resolution,
-    ResolutionProcess, Type,
+    Dependency, Module, ModuleName, Organization, Publication, Repository, RepositoryError,
+    Resolution, ResolutionProcess, Type,
 };
 
 fn workspace_root() -> PathBuf {
@@ -78,20 +78,21 @@ impl MockFixtureFetch {
 }
 
 impl ArtifactFetch for MockFixtureFetch {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         let res = (|| {
             let url = artifact
                 .url
                 .strip_suffix("/.links")
                 .unwrap_or(&artifact.url);
-            let rel = url_as_path(url)?;
+            let rel = url_as_path(url).map_err(RepositoryError::Other)?;
             let dir = if artifact.changing {
                 &self.base_changing
             } else {
                 &self.base
             };
             let path = dir.join(&rel);
-            std::fs::read_to_string(&path).map_err(|_| format!("Not found: {}", path.display()))
+            std::fs::read_to_string(&path)
+                .map_err(|_| RepositoryError::NotFound(format!("Not found: {}", path.display())))
         })();
         Box::pin(std::future::ready(res))
     }
@@ -362,9 +363,9 @@ fn logback() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("ch.qos.logback:logback-core:1.1.3").with_default_scope(),
-                dep_("org.slf4j:slf4j-api:1.7.7").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("ch.qos.logback:logback-core:1.1.3").with_default_configuration(),
+                dep_("org.slf4j:slf4j-api:1.7.7").with_default_configuration(),
             ]
             .into(),
         );
@@ -382,9 +383,9 @@ fn asm() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("org.ow2.asm:asm-tree:5.0.2").with_default_scope(),
-                dep_("org.ow2.asm:asm:5.0.2").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("org.ow2.asm:asm-tree:5.0.2").with_default_configuration(),
+                dep_("org.ow2.asm:asm:5.0.2").with_default_configuration(),
             ]
             .into(),
         );
@@ -404,7 +405,7 @@ fn joda_version_interval() {
 
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res0.clear_caches(), expected);
 }
 

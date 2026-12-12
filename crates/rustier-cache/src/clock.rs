@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 #[cfg(any(test, feature = "test-util"))]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -151,4 +152,12 @@ pub fn parse_duration(s: &str) -> Result<Ttl, CacheParseError> {
         (secs as u64).saturating_add(extra_secs),
         subsec_nanos,
     )))
+}
+
+impl FromStr for Ttl {
+    type Err = CacheParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_duration(s)
+    }
 }

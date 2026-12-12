@@ -10,7 +10,7 @@ use rustier_versions::{Version, VersionConstraint};
 use crate::error::ParseError;
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::parse::parse_repositories;
-use crate::repositories::Repositories;
+use crate::repositories;
 
 /// Default Scala version used when `scala_version` is not explicitly configured.
 pub const DEFAULT_SCALA_VERSION: &str = "2.13.16";
@@ -26,7 +26,7 @@ pub fn default_scala_version_constraint() -> VersionConstraint {
 pub fn default_repositories_from_str(raw: &str) -> Result<Vec<Arc<dyn Repository>>, ParseError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Ok(Repositories::hard_coded_default_repositories());
+        return Ok(repositories::hard_coded_default_repositories());
     }
     let parts: Vec<&str> = if trimmed.contains(char::is_whitespace) {
         trimmed
@@ -36,7 +36,7 @@ pub fn default_repositories_from_str(raw: &str) -> Result<Vec<Arc<dyn Repository
     } else {
         trimmed.split('|').filter(|s| !s.is_empty()).collect()
     };
-    let hard_coded = Repositories::hard_coded_default_repositories();
+    let hard_coded = repositories::hard_coded_default_repositories();
     parse_repositories(&parts, Some(&hard_coded))
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn load_default_repositories_with_warnings() -> (Vec<Arc<dyn Reposito
             }
         }
     }
-    (Repositories::hard_coded_default_repositories(), warnings)
+    (repositories::hard_coded_default_repositories(), warnings)
 }
 
 /// Computes default repositories from `COURSIER_REPOSITORIES` or falls back to Maven Central.

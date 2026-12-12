@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
@@ -45,6 +46,18 @@ macro_rules! string_newtype {
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str(&self.0)
+            }
+        }
+
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                self.as_str()
+            }
+        }
+
+        impl Borrow<str> for $name {
+            fn borrow(&self) -> &str {
+                self.as_str()
             }
         }
 
@@ -139,9 +152,22 @@ impl Type {
         Self("aar".to_owned())
     }
 
+    /// Converts this dependency [`Type`] into an [`Extension`].
     #[must_use]
-    pub fn as_extension(&self) -> Extension {
+    pub fn to_extension(&self) -> Extension {
         Extension(self.0.clone())
+    }
+}
+
+impl From<Type> for Extension {
+    fn from(ty: Type) -> Self {
+        Self(ty.0)
+    }
+}
+
+impl From<&Type> for Extension {
+    fn from(ty: &Type) -> Self {
+        ty.to_extension()
     }
 }
 
@@ -178,9 +204,22 @@ impl Extension {
         Self(String::new())
     }
 
+    /// Converts this file [`Extension`] into a [`Type`].
     #[must_use]
-    pub fn as_type(&self) -> Type {
+    pub fn to_type(&self) -> Type {
         Type(self.0.clone())
+    }
+}
+
+impl From<Extension> for Type {
+    fn from(ext: Extension) -> Self {
+        Self(ext.0)
+    }
+}
+
+impl From<&Extension> for Type {
+    fn from(ext: &Extension) -> Self {
+        ext.to_type()
     }
 }
 
@@ -574,6 +613,20 @@ impl fmt::Debug for Authentication {
             .field("https_only", &self.https_only)
             .field("pass_on_redirect", &self.pass_on_redirect)
             .finish()
+    }
+}
+
+impl Default for Authentication {
+    fn default() -> Self {
+        Self {
+            user: None,
+            password: None,
+            http_headers: Vec::new(),
+            optional: false,
+            realm: None,
+            https_only: true,
+            pass_on_redirect: false,
+        }
     }
 }
 

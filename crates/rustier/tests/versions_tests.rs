@@ -4,13 +4,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use common::{MockCache, TestHttpServer, mod_};
-use rustier::{FileCache, MavenRepository, Repositories, Version, Versions};
+use rustier::{FileCache, MavenRepository, Version, Versions, repositories};
 
 #[tokio::test]
 async fn versions_simple_shapeless() {
     let v = Versions::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn rustier::Repository>])
         .with_module(mod_("com.chuusai:shapeless_2.12"))
         .versions()
         .await
@@ -100,14 +100,14 @@ fn versions_multi_repo_merge_and_blocking() {
 
 #[tokio::test]
 async fn versions_run_errors_partial_merge_and_singular_builders() {
-    use rustier::{CoursierError, Mirror, Module, ModuleVersions, TreeMirror, parse_repository};
+    use rustier::{Error, Mirror, Module, ModuleVersions, TreeMirror, parse_repository};
 
     let missing_err = Versions::with_cache(MockCache::new())
         .no_mirrors()
         .run()
         .await
         .unwrap_err();
-    assert!(matches!(missing_err, CoursierError::MissingModule));
+    assert!(matches!(missing_err, Error::MissingModule));
     assert!(missing_err.to_string().contains("no module specified"));
 
     let missing_via_alias = Versions::with_cache(MockCache::new())
@@ -115,7 +115,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .versions()
         .await
         .unwrap_err();
-    assert!(matches!(missing_via_alias, CoursierError::MissingModule));
+    assert!(matches!(missing_via_alias, Error::MissingModule));
 
     let meta_ok = br#"<?xml version="1.0" encoding="UTF-8"?>
 <metadata>
@@ -145,7 +145,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
     let cache = FileCache::with_location(cache_dir.path());
     let module: Module = "com.example:demo".parse().unwrap();
 
-    // All repositories fail -> run() returns CoursierError::VersionsLookup, while run_result() returns per-repo errors.
+    // All repositories fail -> run() returns Error::VersionsLookup, while run_result() returns per-repo errors.
     let all_fail_builder = Versions::with_cache(cache.clone())
         .no_mirrors()
         .with_repositories(Vec::new())
@@ -153,7 +153,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .with_module(module.clone());
     let lookup_err = all_fail_builder.run().await.unwrap_err();
     match &lookup_err {
-        CoursierError::VersionsLookup {
+        Error::VersionsLookup {
             module: err_mod,
             per_repository_errors,
         } => {
@@ -188,5 +188,5 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .run()
         .await
         .unwrap_err();
-    assert!(matches!(mirrored_err, CoursierError::VersionsLookup { .. }));
+    assert!(matches!(mirrored_err, Error::VersionsLookup { .. }));
 }

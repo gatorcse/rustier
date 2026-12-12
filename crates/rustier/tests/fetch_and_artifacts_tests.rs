@@ -6,14 +6,14 @@ use std::sync::Arc;
 use common::{MockCache, TestHttpServer, dep_, handmade_metadata_base, sha1_hex, unique_urls};
 use rustier::core::{Classifier, Configuration, MavenRepository, Type};
 use rustier::{
-    Artifacts, Cache, CoursierError, Fetch, FetchError, FileCache, MainArtifacts, Repositories,
-    Repository, Resolve,
+    Artifacts, Cache, Error, Fetch, FetchError, FileCache, MainArtifacts, Repository, Resolve,
+    repositories,
 };
 
 fn base_fetch() -> Fetch<MockCache> {
     Fetch::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
 }
 
 #[tokio::test]
@@ -170,14 +170,14 @@ async fn fetch_missing_jar_optional_vs_required() {
 
     let err = Fetch::with_cache(strict_cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("javax.media:jai_core:1.1.3")])
         .run()
         .await
         .expect_err("expected required missing JAR to fail");
     assert!(matches!(
         err,
-        CoursierError::Fetch(FetchError::DownloadingArtifacts { .. })
+        Error::Fetch(FetchError::DownloadingArtifacts { .. })
     ));
 
     for (coord, expected_url) in [
@@ -196,7 +196,7 @@ async fn fetch_missing_jar_optional_vs_required() {
     ] {
         let res = Fetch::with_cache(strict_cache.clone())
             .no_mirrors()
-            .with_repositories(vec![Arc::new(Repositories::central())])
+            .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
             .add_dependencies([dep_(coord)])
             .run_result()
             .await
@@ -218,14 +218,14 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
     let cache = MockCache::new();
     let res1 = Resolve::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("io.argonaut:argonaut_2.12:6.2.2")])
         .run()
         .await
         .unwrap();
     let res2 = Resolve::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("com.chuusai:shapeless_2.12:2.3.2")])
         .run()
         .await
@@ -305,7 +305,7 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
 
     let res_order = Resolve::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([
             dep_("io.get-coursier:coursier-core_2.12:2.0.0-RC6"),
             dep_("io.get-coursier:coursier_2.12:2.0.0-RC6-16"),
@@ -340,7 +340,7 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
 
     let res_aws = Resolve::with_cache(cache)
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("com.amazonaws:aws-java-sdk-s3:1.11.507")])
         .run()
         .await

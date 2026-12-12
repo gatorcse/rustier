@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -56,6 +57,20 @@ pub struct Artifacts<C = FileCache> {
     extra_artifacts: Vec<ExtraArtifactsFn>,
     transform_artifacts: Vec<TransformArtifactsFn>,
     classpath_order: bool,
+}
+
+impl<C: fmt::Debug> fmt::Debug for Artifacts<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Artifacts")
+            .field("cache", &self.cache)
+            .field("resolutions_len", &self.resolutions.len())
+            .field("classifiers", &self.classifiers)
+            .field("main_artifacts", &self.main_artifacts)
+            .field("artifact_types", &self.artifact_types)
+            .field("other_caches_len", &self.other_caches.len())
+            .field("classpath_order", &self.classpath_order)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Artifacts<FileCache> {
@@ -156,8 +171,11 @@ impl<C: Cache> Artifacts<C> {
     }
 
     #[must_use]
-    pub fn with_resolutions(mut self, resolutions: Vec<Resolution>) -> Self {
-        self.resolutions = resolutions;
+    pub fn with_resolutions<I>(mut self, resolutions: I) -> Self
+    where
+        I: IntoIterator<Item = Resolution>,
+    {
+        self.resolutions = resolutions.into_iter().collect();
         self
     }
 

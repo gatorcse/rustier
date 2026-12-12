@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rustier_cache::ArtifactError;
 use rustier_core::{Artifact, Dependency, Module, Resolution};
 use rustier_versions::VersionConstraint;
 use thiserror::Error;
 
-use crate::print::{Colors, Print, RenderModuleVersionFn};
+use crate::print::{self, Colors, RenderModuleVersionFn};
 use crate::rule::{UnsatisfiableRule, UnsatisfiedRule};
 
 /// Errors produced by [`Resolve`](crate::Resolve).
@@ -25,7 +26,7 @@ pub enum ResolutionError {
         per_repository_errors: Vec<String>,
     },
 
-    #[error("{}", Print::conflicting_dependencies_error_message(.resolution, .render_module_version.as_ref(), &Colors::get(false)))]
+    #[error("{}", print::conflicting_dependencies_error_message(.resolution, .render_module_version.as_ref(), &Colors::get(false)))]
     ConflictingDependencies {
         resolution: Box<Resolution>,
         conflicts: HashSet<Dependency>,
@@ -38,6 +39,7 @@ pub enum ResolutionError {
     #[error("{conflict}")]
     UnsatisfiedRule {
         resolution: Box<Resolution>,
+        #[source]
         conflict: Box<UnsatisfiedRule>,
     },
 
@@ -199,7 +201,7 @@ pub enum FetchError {
 fn format_downloading_artifacts(errors: &[(Artifact, ArtifactError)]) -> String {
     let mut out = String::from("Error fetching artifacts:\n");
     for (artifact, err) in errors {
-        out.push_str(&format!("{}: {}\n", artifact.url, err.describe()));
+        out.push_str(&format!("{}: {}\n", artifact.url, err));
     }
     out
 }
@@ -221,10 +223,14 @@ fn format_parse_errors(errors: &[ParseError]) -> String {
 
 /// Errors produced while loading or parsing repository mirror configurations.
 #[non_exhaustive]
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Debug, Error)]
 pub enum MirrorError {
-    #[error("failed to read mirror file {}: {message}", path.display())]
-    Io { path: PathBuf, message: String },
+    #[error("failed to read mirror file {}: {source}", path.display())]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: Arc<std::io::Error>,
+    },
 
     #[error("invalid mirror specification '{input}': {reason}")]
     InvalidMirrorSpec { input: String, reason: String },
@@ -238,6 +244,50 @@ pub enum MirrorError {
     #[error("invalid Maven settings XML: {reason}")]
     InvalidMavenSettings { reason: String },
 }
+
+impl PartialEq for MirrorError {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Io {
+                    path: lp,
+                    source: ls,
+                },
+                Self::Io {
+                    path: rp,
+                    source: rs,
+                },
+            ) => lp == rp && ls.kind() == rs.kind() && ls.to_string() == rs.to_string(),
+            (
+                Self::InvalidMirrorSpec {
+                    input: li,
+                    reason: lr,
+                },
+                Self::InvalidMirrorSpec {
+                    input: ri,
+                    reason: rr,
+                },
+            ) => li == ri && lr == rr,
+            (
+                Self::InvalidProperties {
+                    path: lp,
+                    reason: lr,
+                },
+                Self::InvalidProperties {
+                    path: rp,
+                    reason: rr,
+                },
+            ) => lp == rp && lr == rr,
+            (
+                Self::InvalidMavenSettings { reason: lr },
+                Self::InvalidMavenSettings { reason: rr },
+            ) => lr == rr,
+            _ => false,
+        }
+    }
+}
+
+impl Eq for MirrorError {}
 
 /// Errors produced while parsing coordinates, repository specs, reconciliation rules, or resolution rules.
 #[non_exhaustive]
@@ -309,7 +359,7 @@ fn format_versions_lookup(module: &Module, per_repository_errors: &[String]) -> 
 /// Top-level error returned by high-level [`Fetch`](crate::Fetch) and [`Versions`](crate::Versions) operations.
 #[non_exhaustive]
 #[derive(Clone, Debug, Error)]
-pub enum CoursierError {
+pub enum Error {
     #[error(transparent)]
     Resolution(#[from] Box<ResolutionError>),
     #[error(transparent)]
@@ -329,19 +379,19 @@ pub enum CoursierError {
     Other(String),
 }
 
-impl From<rustier_core::ParseError> for CoursierError {
+impl From<rustier_core::ParseError> for Error {
     fn from(value: rustier_core::ParseError) -> Self {
         Self::Parse(ParseError::Coordinate(value))
     }
 }
 
-impl From<ResolutionError> for CoursierError {
+impl From<ResolutionError> for Error {
     fn from(value: ResolutionError) -> Self {
         Self::Resolution(Box::new(value))
     }
 }
 
-impl From<UnsatisfiableRule> for CoursierError {
+impl From<UnsatisfiableRule> for Error {
     fn from(value: UnsatisfiableRule) -> Self {
         Self::Resolution(Box::new(ResolutionError::UnsatisfiableRule(Box::new(
             value,
@@ -355,5 +405,5 @@ pub(crate) fn _assert_error_is_send_sync() {
     assert_ss::<FetchError>();
     assert_ss::<MirrorError>();
     assert_ss::<ParseError>();
-    assert_ss::<CoursierError>();
+    assert_ss::<Error>();
 }

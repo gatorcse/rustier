@@ -1,10 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::str::FromStr;
 
 use rustier_core::{Conflict, Conflicted, Dependency, Module, Resolution};
 use rustier_versions::{ModuleMatcher, ModuleMatchers, Version, VersionConstraint};
 
-use crate::error::ResolutionError;
-use crate::print::{Colors, Print};
+use crate::error::{ParseError, ResolutionError};
+use crate::print::{self, Colors};
 
 /// Action taken when a [`Rule`] detects an unsatisfied condition.
 #[non_exhaustive]
@@ -568,7 +569,7 @@ impl UnsatisfiedRule {
                 let colors = Colors::get(false);
                 let mut out = String::from("Found evicted dependencies:\n");
                 for c in evicted {
-                    out.push_str(&Print::conflicted_repr(c, &colors));
+                    out.push_str(&print::conflicted_repr(c, &colors));
                     out.push('\n');
                 }
                 out
@@ -715,4 +716,16 @@ impl std::fmt::Display for UnsatisfiableRule {
     }
 }
 
-impl std::error::Error for UnsatisfiableRule {}
+impl std::error::Error for UnsatisfiableRule {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.conflict())
+    }
+}
+
+impl FromStr for Rule {
+    type Err = ParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        crate::parse::parse_rule(s, RuleResolution::TryResolve).map(|(rule, _)| rule)
+    }
+}

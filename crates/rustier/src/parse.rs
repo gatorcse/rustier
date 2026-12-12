@@ -88,7 +88,7 @@ pub fn parse_dependency_with_config(
 }
 
 use crate::error::ParseError;
-use crate::repositories::{LocalRepositories, Repositories};
+use crate::repositories;
 use crate::rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleResolution, SameVersion, Strict,
 };
@@ -105,7 +105,7 @@ fn is_windows_drive_path(s: &str) -> bool {
 /// (`coursier.parse.RepositoryParser.repository`).
 pub fn parse_repository(input: &str) -> Result<MavenRepository, ParseError> {
     if input == "m2Local" || input == "m2local" {
-        return Ok(LocalRepositories::maven2_local());
+        return Ok(repositories::maven2_local());
     }
     if input == "ivy2local"
         || input == "ivy2Local"
@@ -122,42 +122,42 @@ pub fn parse_repository(input: &str) -> Result<MavenRepository, ParseError> {
     }
 
     let mut repo = if input == "central" {
-        Repositories::central()
+        repositories::central()
     } else if let Some(rest) = input.strip_prefix("central:") {
-        Repositories::central_repository(rest)
+        repositories::central_repository(rest)
     } else if let Some(rest) = input.strip_prefix("sonatype:") {
-        Repositories::sonatype(rest)
+        repositories::sonatype(rest)
     } else if let Some(rest) = input.strip_prefix("sonatype-s01:") {
-        Repositories::sonatype_s01(rest)
+        repositories::sonatype_s01(rest)
     } else if let Some(rest) = input.strip_prefix("bintray:") {
         let id = if rest.contains('/') {
             rest.to_owned()
         } else {
             format!("{rest}/maven")
         };
-        Repositories::bintray(&id)
+        repositories::bintray(&id)
     } else if let Some(rest) = input.strip_prefix("typesafe:") {
-        Repositories::typesafe(rest)
+        repositories::typesafe(rest)
     } else if let Some(rest) = input.strip_prefix("sbt-maven:") {
-        Repositories::sbt_maven(rest)
+        repositories::sbt_maven(rest)
     } else if input == "scala-integration" || input == "scala-nightlies" {
-        Repositories::scala_integration()
+        repositories::scala_integration()
     } else if input == "jitpack" {
-        Repositories::jitpack()
+        repositories::jitpack()
     } else if input == "clojars" {
-        Repositories::clojars()
+        repositories::clojars()
     } else if input == "jcenter" {
-        Repositories::jcenter()
+        repositories::jcenter()
     } else if input == "google" {
-        Repositories::google()
+        repositories::google()
     } else if input == "gcs" {
-        Repositories::central_gcs()
+        repositories::central_gcs()
     } else if input == "gcs-eu" {
-        Repositories::central_gcs_eu()
+        repositories::central_gcs_eu()
     } else if input == "gcs-asia" {
-        Repositories::central_gcs_asia()
+        repositories::central_gcs_asia()
     } else if let Some(rest) = input.strip_prefix("apache:") {
-        Repositories::apache(rest)
+        repositories::apache(rest)
     } else {
         MavenRepository::new(input)
     };

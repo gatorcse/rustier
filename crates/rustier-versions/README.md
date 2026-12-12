@@ -7,13 +7,13 @@ Part of the [`rustier`](https://crates.io/crates/rustier) workspace.
 ## Example
 
 ```rust
-use rustier_versions::{Version, VersionParse};
+use rustier_versions::{Version, VersionConstraint};
 
 let v1 = Version::new("1.2.0-RC1");
 let v2 = Version::new("1.2.0");
 assert!(v1 < v2);
 
-let constraint = VersionParse::version_constraint("[1.0,2.0)");
+let constraint = VersionConstraint::parse("[1.0,2.0)");
 assert!(constraint.interval().contains(&v2));
 ```
 

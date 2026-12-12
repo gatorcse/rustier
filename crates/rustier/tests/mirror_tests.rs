@@ -5,9 +5,9 @@ use std::sync::Arc;
 use common::{MockCache, assert_resolution_clean, dep_};
 use rustier::mirror::parse_mirror_properties;
 use rustier::{
-    CoursierError, MavenMirror, MavenSettings, MavenSettingsMirror, Mirror, MirrorConfFile,
-    MirrorError, Repositories, ResolutionError, ResolutionParams, Resolve, TreeMirror, Versions,
-    default_mirror_conf_files,
+    Error, MavenMirror, MavenSettings, MavenSettingsMirror, Mirror, MirrorConfFile, MirrorError,
+    ResolutionError, ResolutionParams, Resolve, TreeMirror, Versions, default_mirror_conf_files,
+    repositories,
 };
 
 fn mirror_fixtures_dir() -> tempfile::TempDir {
@@ -93,7 +93,7 @@ fn mirror_parse_and_maven_settings_matching() {
     assert_eq!(mirrors.len(), 1);
     let m = Mirror::MavenSettings(mirrors[0].clone());
 
-    let central_arc: Arc<dyn rustier::Repository> = Arc::new(Repositories::central());
+    let central_arc: Arc<dyn rustier::Repository> = Arc::new(repositories::central());
     let local_arc: Arc<dyn rustier::Repository> =
         Arc::new(rustier::MavenRepository::new("http://localhost:8080/repo"));
     let replaced = Mirror::replace(&[central_arc, local_arc], &[m]);
@@ -266,10 +266,10 @@ async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
         .add_mirror_conf_files([missing_required])
         .result()
         .await
-        .expect_err("expected CoursierError::Mirror");
+        .expect_err("expected Error::Mirror");
     assert!(matches!(
         versions_err,
-        CoursierError::Mirror(MirrorError::Io { .. })
+        Error::Mirror(MirrorError::Io { .. })
     ));
 }
 

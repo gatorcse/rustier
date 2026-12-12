@@ -8,8 +8,8 @@ use std::sync::{Arc, OnceLock};
 use common::{TestHttpServer, dep_, mod_, sha1_hex};
 use rustier::{
     CachePolicy, Classifier, Fetch, FileCache, MainArtifacts, MavenRepository, ModuleName,
-    Organization, Print, Repositories, Repository, Resolve, TreeOptions, Version,
-    VersionConstraint, Versions, system_os_info,
+    Organization, Repository, Resolve, TreeOptions, Version, VersionConstraint, Versions, print,
+    repositories, system_os_info,
 };
 
 static CS_VERSION_CHECKED: OnceLock<()> = OnceLock::new();
@@ -129,7 +129,7 @@ fn render_rustier_plain(res: &rustier::Resolution) -> String {
         .iter()
         .map(|(k, (_, p))| (k.clone(), p.clone()))
         .collect();
-    Print::dependencies_unknown_configs(
+    print::dependencies_unknown_configs(
         &res.minimized_dependencies(false, true, true)
             .into_iter()
             .collect::<Vec<_>>(),
@@ -146,7 +146,7 @@ fn render_rustier_classpath_order(res: &rustier::Resolution) -> String {
         .iter()
         .map(|(k, (_, p))| (k.clone(), p.clone()))
         .collect();
-    Print::dependencies_unknown_configs(
+    print::dependencies_unknown_configs(
         &res.ordered_dependencies(true),
         &projects,
         false,
@@ -186,7 +186,7 @@ fn assert_resolve_parity(
     tree_args.push("--tree");
     tree_args.extend_from_slice(deps);
     let cs_tree = run_cs(&tree_args);
-    let rustier_tree = Print::dependency_tree(
+    let rustier_tree = print::dependency_tree(
         res,
         &TreeOptions {
             colors: true,
@@ -203,7 +203,7 @@ fn assert_resolve_parity(
     rev_args.push("--reverse-tree");
     rev_args.extend_from_slice(deps);
     let cs_rev = run_cs(&rev_args);
-    let rustier_rev = Print::dependency_tree(
+    let rustier_rev = print::dependency_tree(
         res,
         &TreeOptions {
             reverse: true,
@@ -784,7 +784,7 @@ fn diff_cs_scala_2_and_scala_3_ecosystems() {
     let cs_cache = tempfile::TempDir::new().unwrap();
     let cs_cache_str = cs_cache.path().to_str().unwrap();
     let rustier_cache = tempfile::TempDir::new().unwrap();
-    let central: Arc<dyn Repository> = Arc::new(Repositories::central());
+    let central: Arc<dyn Repository> = Arc::new(repositories::central());
     let jdk = "21.0.2";
 
     // 1. Scala 2 ecosystem: cats-effect + circe (full JAR classpath + resolve/tree parity)
@@ -911,7 +911,7 @@ fn diff_cs_os_jdk_profiles_and_native_classifiers() {
     let cs_cache = tempfile::TempDir::new().unwrap();
     let cs_cache_str = cs_cache.path().to_str().unwrap();
     let rustier_cache = tempfile::TempDir::new().unwrap();
-    let central: Arc<dyn Repository> = Arc::new(Repositories::central());
+    let central: Arc<dyn Repository> = Arc::new(repositories::central());
 
     let native_deps = [
         "io.netty:netty-tcnative-boringssl-static:2.0.69.Final",
@@ -980,7 +980,7 @@ fn diff_cs_large_bom_dep_mgmt_exclusions_relocations() {
     let cs_cache = tempfile::TempDir::new().unwrap();
     let cs_cache_str = cs_cache.path().to_str().unwrap();
     let rustier_cache = tempfile::TempDir::new().unwrap();
-    let central: Arc<dyn Repository> = Arc::new(Repositories::central());
+    let central: Arc<dyn Repository> = Arc::new(repositories::central());
     let jdk = "21.0.2";
 
     // 1. Jackson BOM + databind + jsr310 (full JAR classpath parity)

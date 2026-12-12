@@ -1,14 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustier_core::{Activation, ActivationOs, JdkActivation};
-use rustier_versions::{Version, VersionInterval, VersionParse};
+use rustier_versions::{Version, VersionInterval};
 
 fn parse_version(s: &str) -> Version {
-    VersionParse::version(s).unwrap()
+    Version::parse(s).unwrap()
 }
 
 fn parse_interval(s: &str) -> VersionInterval {
-    VersionParse::version_interval(s).unwrap()
+    VersionInterval::parse(s).unwrap()
 }
 
 fn mac_os() -> ActivationOs {

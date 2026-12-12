@@ -1,4 +1,4 @@
-use rustier_versions::{Latest, VersionConstraint, VersionParse};
+use rustier_versions::{Latest, VersionConstraint};
 
 #[test]
 fn parse_latest() {
@@ -46,13 +46,16 @@ fn as_str() {
 
 #[test]
 fn version_constraint() {
-    let c0 = VersionParse::version_constraint("RELEASE");
+    assert_eq!("latest.release".parse::<Latest>(), Ok(Latest::Release));
+    assert!("1.0.0".parse::<Latest>().is_err());
+
+    let c0 = VersionConstraint::parse("RELEASE");
     assert_eq!(c0.as_str(), "RELEASE");
     assert_eq!(c0.latest(), Some(Latest::Release));
     assert!(c0.preferred().is_none());
     assert_eq!(c0.generate_string(), "latest.release");
 
-    let c0 = VersionParse::version_constraint("LATEST");
+    let c0 = VersionConstraint::parse("LATEST");
     assert_eq!(c0.as_str(), "LATEST");
     assert_eq!(c0.latest(), Some(Latest::Integration));
     assert!(c0.preferred().is_none());

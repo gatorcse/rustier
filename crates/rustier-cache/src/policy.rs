@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fmt;
+use std::str::FromStr;
 
 use crate::error::CacheParseError;
 
@@ -36,6 +37,14 @@ pub enum CachePolicy {
 impl fmt::Display for CachePolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+impl FromStr for CachePolicy {
+    type Err = CacheParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_cache_policy(s)
     }
 }
 

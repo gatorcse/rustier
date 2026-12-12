@@ -5,6 +5,7 @@ use std::sync::Arc;
 use rustier_versions::{Latest, Version, VersionConstraint};
 
 use crate::definitions::{Artifact, Module, Project};
+use crate::error::RepositoryError;
 use crate::repository::{ArtifactFetch, ArtifactSourceRef, BoxFuture, Repository, block_on_ready};
 use crate::resolution::{ModuleVersionConstraint, Resolution};
 
@@ -14,7 +15,7 @@ pub const DEFAULT_MAX_ITERATIONS: usize = 100;
 /// Metadata fetch result batch keyed by `(Module, VersionConstraint)`.
 pub type FetchResult = Vec<(
     ModuleVersionConstraint,
-    Result<(ArtifactSourceRef, Project), Vec<String>>,
+    Result<(ArtifactSourceRef, Project), Vec<RepositoryError>>,
 )>;
 
 /// Step-by-step sans-IO resolution state machine.
@@ -80,7 +81,9 @@ impl ResolutionProcess {
         for (mod_ver, outcome) in results {
             match outcome {
                 Ok(found) => successes.push((mod_ver, found)),
-                Err(errs) => errors.push((mod_ver, errs)),
+                Err(errs) => {
+                    errors.push((mod_ver, errs.into_iter().map(|e| e.to_string()).collect()))
+                }
             }
         }
 
@@ -140,7 +143,7 @@ impl ResolutionProcess {
         module: &'a Module,
         constraint: &'a VersionConstraint,
         fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), Vec<String>>> {
+    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), Vec<RepositoryError>>> {
         Box::pin(async move {
             if constraint.latest() == Some(Latest::Integration) {
                 return fetch_one_latest_integration(repositories, module, constraint, fetch).await;
@@ -148,10 +151,10 @@ impl ResolutionProcess {
 
             let passes = fetch.fetch_passes();
             if passes == 0 {
-                return Err(vec![format!(
+                return Err(vec![RepositoryError::Other(format!(
                     "No fetch passes configured for {}",
                     module.repr()
-                )]);
+                ))]);
             }
 
             let mut last_errors = Vec::new();
@@ -194,7 +197,7 @@ struct PassArtifactFetch<'a> {
 }
 
 impl ArtifactFetch for PassArtifactFetch<'_> {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         self.inner.fetch_pass(self.pass, artifact)
     }
 }
@@ -204,7 +207,7 @@ async fn fetch_one_latest_integration(
     module: &Module,
     constraint: &VersionConstraint,
     fetch: &dyn ArtifactFetch,
-) -> Result<(ArtifactSourceRef, Project), Vec<String>> {
+) -> Result<(ArtifactSourceRef, Project), Vec<RepositoryError>> {
     let mut lookups = Vec::with_capacity(repositories.len());
     for repo in repositories {
         lookups.push(repo.fetch_versions(module, fetch).await);
@@ -224,12 +227,10 @@ async fn fetch_one_latest_integration(
             .into_iter()
             .map(|r| match r {
                 Err(e) => e,
-                Ok((_, listing_url)) => {
-                    format!(
-                        "No latest {} version found in {listing_url}",
-                        Latest::Integration.as_str()
-                    )
-                }
+                Ok((_, listing_url)) => RepositoryError::NotFound(format!(
+                    "No latest {} version found in {listing_url}",
+                    Latest::Integration.as_str()
+                )),
             })
             .collect();
         return Err(errs);
@@ -246,24 +247,24 @@ async fn fetch_one_latest_integration(
             .map(|r| match r {
                 Err(e) => e,
                 Ok((versions, listing_url)) => match versions.latest_for(Latest::Integration) {
-                    None => format!(
+                    None => RepositoryError::NotFound(format!(
                         "No latest {} version found in {listing_url}",
                         Latest::Integration.as_str()
-                    ),
+                    )),
                     Some(v0) => {
                         if v0.as_str() == selected_ver.as_str() {
-                            format!(
+                            RepositoryError::Other(format!(
                                 "Latest {} {} from {listing_url} not in {}",
                                 Latest::Integration.as_str(),
                                 v0.as_str(),
                                 constraint.interval().repr()
-                            )
+                            ))
                         } else {
-                            format!(
+                            RepositoryError::Other(format!(
                                 "Latest {} {} from {listing_url} not retained",
                                 Latest::Integration.as_str(),
                                 v0.as_str()
-                            )
+                            ))
                         }
                     }
                 },
@@ -285,14 +286,15 @@ async fn fetch_one_latest_integration(
         }
     }
 
-    let err =
-        last_err.unwrap_or_else(|| format!("No fetch passes configured for {}", module.repr()));
+    let err = last_err.unwrap_or_else(|| {
+        RepositoryError::Other(format!("No fetch passes configured for {}", module.repr()))
+    });
     Err((0..repositories.len())
         .map(|i| {
             if i == selected_repo_idx {
                 err.clone()
             } else {
-                String::new()
+                RepositoryError::Other(String::new())
             }
         })
         .collect())

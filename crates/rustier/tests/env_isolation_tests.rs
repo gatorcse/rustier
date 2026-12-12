@@ -8,8 +8,8 @@ use std::sync::Arc;
 use common::{TestHttpServer, dep_, mod_, sha1_hex};
 use rustier::core::ActivationOs;
 use rustier::{
-    CachePolicy, CoursierEnv, Fetch, FileCache, MavenRepository, Repositories, Repository,
-    ResolutionParams, Resolve, Version, Versions, system_os_info,
+    CachePolicy, CoursierEnv, Fetch, FileCache, MavenRepository, Repository, ResolutionParams,
+    Resolve, Version, Versions, repositories, system_os_info,
 };
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -258,11 +258,11 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     let resolve = Resolve::with_cache(cache.clone());
     assert_eq!(
         resolve.repositories().len(),
-        Repositories::hard_coded_default_repositories().len()
+        repositories::hard_coded_default_repositories().len()
     );
     assert_eq!(
         resolve.repositories()[0].as_maven().unwrap().root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert!(resolve.mirror_conf_files().is_empty());
     assert!(resolve.mirrors().is_empty());
@@ -277,7 +277,7 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     assert_eq!(versions.repositories().len(), 1);
     assert_eq!(
         versions.repositories()[0].as_maven().unwrap().root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert!(versions.mirror_conf_files().is_empty());
     assert!(versions.mirrors().is_empty());
@@ -287,7 +287,7 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     assert_eq!(fetch.repositories().len(), 1);
     assert_eq!(
         fetch.repositories()[0].as_maven().unwrap().root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert!(fetch.resolve_builder().mirror_conf_files().is_empty());
     assert!(fetch.mirrors().is_empty());
@@ -305,7 +305,7 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
             .as_maven()
             .unwrap()
             .root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert_eq!(captured_env.mirror_conf_files().len(), 2);
 
@@ -628,11 +628,11 @@ fn subprocess_env_isolation_child() {
         let resolve = Resolve::from_env();
         assert_eq!(
             resolve.repositories().len(),
-            Repositories::hard_coded_default_repositories().len()
+            repositories::hard_coded_default_repositories().len()
         );
         assert_eq!(
             resolve.repositories()[0].as_maven().unwrap().root_url(),
-            Repositories::central().root_url()
+            repositories::central().root_url()
         );
         assert!(rustier::default_mirrors().is_empty());
     } else {

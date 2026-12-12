@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use common::{MockResponse, MockServer, RecordingLogger, dir_layout, sha1_hex, sha256_hex};
 use rustier_cache::test_util::auxiliary_file;
-use rustier_cache::{ArtifactError, CachePolicy, ExpectedChecksum, FileCache};
+use rustier_cache::{ArtifactError, CachePolicy, ChecksumAlgorithm, ExpectedChecksum, FileCache};
 use rustier_core::Artifact;
 
 #[tokio::test]
@@ -36,10 +36,10 @@ async fn wrong_checksum_removes_corrupt_file_and_computed_digest_then_retries() 
     let logger = Arc::new(RecordingLogger::default());
     let url = format!("{}/dir/foo.jar", server.base_url);
     let cache = FileCache::with_location(tmp.path().join("cache"))
-        .with_checksums(vec![Some("SHA-1".to_owned())])
+        .with_checksums(vec![Some(ChecksumAlgorithm::Sha1)])
         .with_cache_policies(vec![CachePolicy::FetchMissing])
         .with_retry(2)
-        .with_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
+        .with_shared_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
 
     let artifact = Artifact::new(&url).with_default_checksums();
     let file = cache.file(&artifact).await.unwrap();
@@ -82,7 +82,7 @@ async fn header_checksum_and_optional_none_fallback_and_expected_checksum() {
     // 1. Header checksum (X-Checksum-SHA1) validates without fetching .sha1 URL
     let hdr_url = format!("{}/dir/hdr.jar", server.base_url);
     let hdr_cache = FileCache::with_location(tmp.path().join("cache1"))
-        .with_checksums(vec![Some("SHA-1".to_owned())])
+        .with_checksums(vec![Some(ChecksumAlgorithm::Sha1)])
         .with_cache_policies(vec![CachePolicy::FetchMissing]);
     let hdr_art = Artifact::new(&hdr_url).with_default_checksums();
     let f = hdr_cache.file(&hdr_art).await.unwrap();
@@ -93,14 +93,14 @@ async fn header_checksum_and_optional_none_fallback_and_expected_checksum() {
     // 2. Missing checksum fails when `None` fallback is omitted, succeeds with `None`
     let missing_url = format!("{}/dir/missing-sum.jar", server.base_url);
     let strict_cache = FileCache::with_location(tmp.path().join("cache2"))
-        .with_checksums(vec![Some("SHA-1".to_owned())])
+        .with_checksums(vec![Some(ChecksumAlgorithm::Sha1)])
         .with_cache_policies(vec![CachePolicy::FetchMissing]);
     let missing_art = Artifact::new(&missing_url).with_default_checksums();
     let err = strict_cache.file(&missing_art).await.unwrap_err();
     assert!(matches!(err, ArtifactError::ChecksumErrors { .. }));
 
     let lenient_cache = FileCache::with_location(tmp.path().join("cache3"))
-        .with_checksums(vec![Some("SHA-1".to_owned()), None])
+        .with_checksums(vec![Some(ChecksumAlgorithm::Sha1), None])
         .with_cache_policies(vec![CachePolicy::FetchMissing]);
     let f_lenient = lenient_cache.file(&missing_art).await.unwrap();
     assert_eq!(std::fs::read(&f_lenient).unwrap(), good_content);

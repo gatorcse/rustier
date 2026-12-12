@@ -1,4 +1,11 @@
-use rustier_versions::{Version, VersionConstraint, VersionInterval, VersionParse};
+use rustier_versions::{Version, VersionConstraint, VersionInterval, parse_multi};
+
+#[test]
+fn interval_from_str() {
+    let itv: VersionInterval = "[1.0,2.0)".parse().unwrap();
+    assert_eq!(itv.to_string(), "[1.0,2.0)");
+    assert!("(1.1)".parse::<VersionInterval>().is_err());
+}
 
 #[test]
 fn invalid_basic() {
@@ -158,19 +165,19 @@ fn contains() {
     let v27 = Version::new("2.7");
     let v28 = Version::new("2.8");
 
-    let itv = VersionParse::version_interval("[2.2,)").unwrap();
+    let itv = VersionInterval::parse("[2.2,)").unwrap();
     assert!(!itv.contains(&v21));
     assert!(itv.contains(&v22));
     assert!(itv.contains(&v23));
     assert!(itv.contains(&v24));
 
-    let itv = VersionParse::version_interval("(2.2,)").unwrap();
+    let itv = VersionInterval::parse("(2.2,)").unwrap();
     assert!(!itv.contains(&v21));
     assert!(!itv.contains(&v22));
     assert!(itv.contains(&v23));
     assert!(itv.contains(&v24));
 
-    let itv = VersionParse::version_interval("[2.2,2.8]").unwrap();
+    let itv = VersionInterval::parse("[2.2,2.8]").unwrap();
     assert!(!itv.contains(&v21));
     assert!(itv.contains(&v22));
     assert!(itv.contains(&v23));
@@ -183,13 +190,13 @@ fn contains() {
 
 #[test]
 fn parse_malformed_and_basic() {
-    assert_eq!(VersionParse::version_interval("(1.1)"), None);
-    assert_eq!(VersionParse::version_interval("()"), None);
-    assert_eq!(VersionParse::version_interval("[1.1,1.3"), None);
-    assert_eq!(VersionParse::version_interval("1.1,1.3)"), None);
+    assert_eq!(VersionInterval::parse("(1.1)"), None);
+    assert_eq!(VersionInterval::parse("()"), None);
+    assert_eq!(VersionInterval::parse("[1.1,1.3"), None);
+    assert_eq!(VersionInterval::parse("1.1,1.3)"), None);
 
     assert_eq!(
-        VersionParse::version_interval("[1.1,1.3]"),
+        VersionInterval::parse("[1.1,1.3]"),
         Some(VersionInterval::new(
             Some(Version::new("1.1")),
             Some(Version::new("1.3")),
@@ -198,7 +205,7 @@ fn parse_malformed_and_basic() {
         ))
     );
     assert_eq!(
-        VersionParse::version_interval("(1.1,1.3]"),
+        VersionInterval::parse("(1.1,1.3]"),
         Some(VersionInterval::new(
             Some(Version::new("1.1")),
             Some(Version::new("1.3")),
@@ -207,7 +214,7 @@ fn parse_malformed_and_basic() {
         ))
     );
     assert_eq!(
-        VersionParse::version_interval("[1.1,1.3)"),
+        VersionInterval::parse("[1.1,1.3)"),
         Some(VersionInterval::new(
             Some(Version::new("1.1")),
             Some(Version::new("1.3")),
@@ -216,7 +223,7 @@ fn parse_malformed_and_basic() {
         ))
     );
     assert_eq!(
-        VersionParse::version_interval("(1.1,1.3)"),
+        VersionInterval::parse("(1.1,1.3)"),
         Some(VersionInterval::new(
             Some(Version::new("1.1")),
             Some(Version::new("1.3")),
@@ -225,7 +232,7 @@ fn parse_malformed_and_basic() {
         ))
     );
     assert_eq!(
-        VersionParse::version_interval("(1.11.0, 1.12.0]"),
+        VersionInterval::parse("(1.11.0, 1.12.0]"),
         Some(VersionInterval::new(
             Some(Version::new("1.11.0")),
             Some(Version::new("1.12.0")),
@@ -238,28 +245,28 @@ fn parse_malformed_and_basic() {
 #[test]
 fn parse_empty_bounds() {
     // leftEmptyVersions
-    let itv1 = VersionParse::version_interval("[,1.3]").unwrap();
+    let itv1 = VersionInterval::parse("[,1.3]").unwrap();
     assert_eq!(
         itv1,
         VersionInterval::new(None, Some(Version::new("1.3")), true, true)
     );
     assert!(!itv1.is_valid());
 
-    let itv2 = VersionParse::version_interval("(,1.3]").unwrap();
+    let itv2 = VersionInterval::parse("(,1.3]").unwrap();
     assert_eq!(
         itv2,
         VersionInterval::new(None, Some(Version::new("1.3")), false, true)
     );
     assert!(itv2.is_valid());
 
-    let itv3 = VersionParse::version_interval("[,1.3)").unwrap();
+    let itv3 = VersionInterval::parse("[,1.3)").unwrap();
     assert_eq!(
         itv3,
         VersionInterval::new(None, Some(Version::new("1.3")), true, false)
     );
     assert!(!itv3.is_valid());
 
-    let itv4 = VersionParse::version_interval("(,1.3)").unwrap();
+    let itv4 = VersionInterval::parse("(,1.3)").unwrap();
     assert_eq!(
         itv4,
         VersionInterval::new(None, Some(Version::new("1.3")), false, false)
@@ -267,28 +274,28 @@ fn parse_empty_bounds() {
     assert!(itv4.is_valid());
 
     // rightEmptyVersions
-    let itv1 = VersionParse::version_interval("[1.3,]").unwrap();
+    let itv1 = VersionInterval::parse("[1.3,]").unwrap();
     assert_eq!(
         itv1,
         VersionInterval::new(Some(Version::new("1.3")), None, true, true)
     );
     assert!(!itv1.is_valid());
 
-    let itv2 = VersionParse::version_interval("(1.3,]").unwrap();
+    let itv2 = VersionInterval::parse("(1.3,]").unwrap();
     assert_eq!(
         itv2,
         VersionInterval::new(Some(Version::new("1.3")), None, false, true)
     );
     assert!(!itv2.is_valid());
 
-    let itv3 = VersionParse::version_interval("[1.3,)").unwrap();
+    let itv3 = VersionInterval::parse("[1.3,)").unwrap();
     assert_eq!(
         itv3,
         VersionInterval::new(Some(Version::new("1.3")), None, true, false)
     );
     assert!(itv3.is_valid());
 
-    let itv4 = VersionParse::version_interval("(1.3,)").unwrap();
+    let itv4 = VersionInterval::parse("(1.3,)").unwrap();
     assert_eq!(
         itv4,
         VersionInterval::new(Some(Version::new("1.3")), None, false, false)
@@ -296,15 +303,15 @@ fn parse_empty_bounds() {
     assert!(itv4.is_valid());
 
     // bothEmptyVersions
-    let itv1 = VersionParse::version_interval("[,]").unwrap();
+    let itv1 = VersionInterval::parse("[,]").unwrap();
     assert_eq!(itv1, VersionInterval::new(None, None, true, true));
     assert!(!itv1.is_valid());
 
-    let itv2 = VersionParse::version_interval("(,]").unwrap();
+    let itv2 = VersionInterval::parse("(,]").unwrap();
     assert_eq!(itv2, VersionInterval::new(None, None, false, true));
     assert!(!itv2.is_valid());
 
-    let itv3 = VersionParse::version_interval("[,)").unwrap();
+    let itv3 = VersionInterval::parse("[,)").unwrap();
     assert_eq!(itv3, VersionInterval::new(None, None, true, false));
     assert!(!itv3.is_valid());
 }
@@ -312,7 +319,7 @@ fn parse_empty_bounds() {
 #[test]
 fn parse_fixed_and_multi_range() {
     assert_eq!(
-        VersionParse::version_interval("[1.2]"),
+        VersionInterval::parse("[1.2]"),
         Some(VersionInterval::new(
             Some(Version::new("1.2")),
             Some(Version::new("1.2")),
@@ -320,14 +327,14 @@ fn parse_fixed_and_multi_range() {
             true
         ))
     );
-    assert_eq!(VersionParse::version_interval("[1.2)"), None);
-    assert_eq!(VersionParse::version_interval("(1.2]"), None);
-    assert_eq!(VersionParse::version_interval("(1.2)"), None);
-    assert_eq!(VersionParse::version_interval("[]"), None);
-    assert_eq!(VersionParse::version_interval("[0.0]"), None);
+    assert_eq!(VersionInterval::parse("[1.2)"), None);
+    assert_eq!(VersionInterval::parse("(1.2]"), None);
+    assert_eq!(VersionInterval::parse("(1.2)"), None);
+    assert_eq!(VersionInterval::parse("[]"), None);
+    assert_eq!(VersionInterval::parse("[0.0]"), None);
 
     assert_eq!(
-        VersionParse::multi_version_interval("[1.0,2.0)"),
+        parse_multi("[1.0,2.0)"),
         Some(VersionInterval::new(
             Some(Version::new("1.0")),
             Some(Version::new("2.0")),
@@ -336,7 +343,7 @@ fn parse_fixed_and_multi_range() {
         ))
     );
     assert_eq!(
-        VersionParse::multi_version_interval("[1.0,2.0),[3.0,4.0)"),
+        parse_multi("[1.0,2.0),[3.0,4.0)"),
         Some(VersionInterval::new(
             Some(Version::new("3.0")),
             Some(Version::new("4.0")),
@@ -345,7 +352,7 @@ fn parse_fixed_and_multi_range() {
         ))
     );
     assert_eq!(
-        VersionParse::multi_version_interval("[1.0,2.0),[3.0,4.0),[5.0,6.0)"),
+        parse_multi("[1.0,2.0),[3.0,4.0),[5.0,6.0)"),
         Some(VersionInterval::new(
             Some(Version::new("5.0")),
             Some(Version::new("6.0")),
@@ -354,7 +361,7 @@ fn parse_fixed_and_multi_range() {
         ))
     );
     assert_eq!(
-        VersionParse::multi_version_interval("(1.0,2.0),[3.0,4.0),(5.0,6.0)"),
+        parse_multi("(1.0,2.0),[3.0,4.0),(5.0,6.0)"),
         Some(VersionInterval::new(
             Some(Version::new("5.0")),
             Some(Version::new("6.0")),
@@ -367,24 +374,19 @@ fn parse_fixed_and_multi_range() {
 #[test]
 fn interval_to_constraint() {
     assert_eq!(
-        VersionParse::version_interval("(,)").map(|i| i.constraint()),
+        VersionInterval::parse("(,)").map(|i| i.constraint()),
         Some(VersionConstraint::empty())
     );
     assert_eq!(
-        VersionParse::version_interval("[1.3,)").map(|i| i.constraint()),
+        VersionInterval::parse("[1.3,)").map(|i| i.constraint()),
         Some(VersionConstraint::from_version(
-            VersionParse::version("1.3").unwrap()
+            Version::parse("1.3").unwrap()
         ))
     );
     assert_eq!(
-        VersionParse::version_interval("[1.3,2.4)").map(|i| i.constraint()),
+        VersionInterval::parse("[1.3,2.4)").map(|i| i.constraint()),
         Some(VersionConstraint::from_parts(
-            VersionInterval::new(
-                VersionParse::version("1.3"),
-                VersionParse::version("2.4"),
-                true,
-                false
-            ),
+            VersionInterval::new(Version::parse("1.3"), Version::parse("2.4"), true, false),
             None,
             None,
         ))

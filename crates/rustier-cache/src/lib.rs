@@ -45,8 +45,8 @@ pub(crate) mod throttle;
 pub mod transport;
 
 pub use checksum::{
-    ExpectedChecksum, compute_digest, default_checksums, digest_hex, parse_checksum,
-    parse_checksums_env, parse_raw_checksum, persisted_digest,
+    ChecksumAlgorithm, ExpectedChecksum, compute_digest, default_checksums, digest_hex,
+    parse_checksum, parse_checksums_env, parse_raw_checksum, persisted_digest,
 };
 #[cfg(any(test, feature = "test-util"))]
 pub use clock::FixedClock;

@@ -236,7 +236,7 @@ fn default_port_for_scheme(scheme: &str) -> Option<u16> {
 }
 
 /// Credentials backed by a `.properties` file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FileCredentials {
     pub path: PathBuf,
     pub optional: bool,

@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use rustier::core::{ArtifactSource, Authentication, Module, ModuleName, Organization};
 use rustier::{
-    AlwaysFail, ConstraintReconciliation, DontBumpRootDependencies, FileCache, LocalRepositories,
-    ModuleMatcher, ModuleMatchers, ParseError, Repositories, Resolve, Rule, RuleResolution,
-    SameVersion, Strict, default_repositories_from_str, parse_dependency, parse_reconciliation,
-    parse_repositories, parse_repository, parse_rule, parse_rules,
+    AlwaysFail, ConstraintReconciliation, DontBumpRootDependencies, FileCache, ModuleMatcher,
+    ModuleMatchers, ParseError, Resolve, Rule, RuleResolution, SameVersion, Strict,
+    default_repositories_from_str, parse_dependency, parse_reconciliation, parse_repositories,
+    parse_repository, parse_rule, parse_rules, repositories,
 };
 
 fn m(s: &str) -> Module {
@@ -23,68 +23,68 @@ fn mm(s: &str) -> ModuleMatcher {
 fn repository_parser_shorthands() {
     assert_eq!(
         parse_repository("central").unwrap(),
-        Repositories::central()
+        repositories::central()
     );
     assert_eq!(
         parse_repository("central:maven-snapshots").unwrap(),
-        Repositories::central_maven_snapshots()
+        repositories::central_maven_snapshots()
     );
     assert_eq!(
         parse_repository("central:foo").unwrap(),
-        Repositories::central_repository("foo")
+        repositories::central_repository("foo")
     );
     assert_eq!(
         parse_repository("bintray:scalameta/maven").unwrap(),
-        Repositories::bintray("scalameta/maven")
+        repositories::bintray("scalameta/maven")
     );
     assert_eq!(
         parse_repository("bintray:scalameta").unwrap(),
-        Repositories::bintray("scalameta/maven")
+        repositories::bintray("scalameta/maven")
     );
     assert_eq!(
         parse_repository("typesafe:releases").unwrap(),
-        Repositories::typesafe("releases")
+        repositories::typesafe("releases")
     );
     assert_eq!(
         parse_repository("scala-nightlies").unwrap(),
-        Repositories::scala_integration()
+        repositories::scala_integration()
     );
     assert_eq!(
         parse_repository("scala-integration").unwrap(),
-        Repositories::scala_integration()
+        repositories::scala_integration()
     );
     assert_eq!(
         parse_repository("jitpack").unwrap(),
-        Repositories::jitpack()
+        repositories::jitpack()
     );
     assert_eq!(
         parse_repository("clojars").unwrap(),
-        Repositories::clojars()
+        repositories::clojars()
     );
     assert_eq!(
         parse_repository("jcenter").unwrap(),
-        Repositories::jcenter()
+        repositories::jcenter()
     );
-    assert_eq!(parse_repository("google").unwrap(), Repositories::google());
+    assert_eq!(parse_repository("google").unwrap(), repositories::google());
     assert_eq!(
         parse_repository("gcs").unwrap(),
-        Repositories::central_gcs()
+        repositories::central_gcs()
     );
     assert_eq!(
         parse_repository("gcs-eu").unwrap(),
-        Repositories::central_gcs_eu()
+        repositories::central_gcs_eu()
     );
     assert_eq!(
         parse_repository("gcs-asia").unwrap(),
-        Repositories::central_gcs_asia()
+        repositories::central_gcs_asia()
     );
     assert_eq!(
         parse_repository("apache:snapshots").unwrap(),
-        Repositories::apache("snapshots")
+        repositories::apache("snapshots")
     );
     assert_eq!(
         parse_repository("apache:releases").unwrap(),
-        Repositories::apache("releases")
+        repositories::apache("releases")
     );
     let ivy_err = parse_repository("ivy:http://repo/[defaultPattern]").unwrap_err();
     assert!(matches!(ivy_err, ParseError::UnsupportedRepository { .. }));
@@ -98,15 +98,15 @@ fn repository_parser_shorthands() {
 fn platform_repository_parser_local_and_auth() {
     assert_eq!(
         parse_repository("m2Local").unwrap(),
-        LocalRepositories::maven2_local()
+        repositories::maven2_local()
     );
     assert_eq!(
         parse_repository("m2local").unwrap(),
-        LocalRepositories::maven2_local()
+        repositories::maven2_local()
     );
     assert_eq!(
         parse_repository("https://repo1.maven.org/maven2").unwrap(),
-        Repositories::central()
+        repositories::central()
     );
 
     let with_pass = parse_repository(
@@ -175,7 +175,7 @@ async fn parse_local_directory_repository_becomes_file_url() {
     let cache_dir = tempfile::TempDir::new().unwrap();
     let res = Resolve::with_cache(FileCache::with_location(cache_dir.path()))
         .no_mirrors()
-        .with_repositories(vec![Arc::new(repo)])
+        .with_repositories([Arc::new(repo) as Arc<dyn rustier::Repository>])
         .add_dependencies([parse_dependency("com.example:local-lib:1.0.0", "2.13.16").unwrap()])
         .run()
         .await
@@ -186,11 +186,11 @@ async fn parse_local_directory_repository_becomes_file_url() {
 
 #[test]
 fn repositories_default_expansion_and_errors() {
-    let defaults: Vec<Arc<dyn rustier::Repository>> = vec![Arc::new(Repositories::central())];
+    let defaults: Vec<Arc<dyn rustier::Repository>> = vec![Arc::new(repositories::central())];
     let parsed = parse_repositories(&["default", "jitpack"], Some(&defaults)).unwrap();
     assert_eq!(parsed.len(), 2);
-    assert_eq!(parsed[0].repr(), Repositories::central().repr());
-    assert_eq!(parsed[1].repr(), Repositories::jitpack().repr());
+    assert_eq!(parsed[0].repr(), repositories::central().repr());
+    assert_eq!(parsed[1].repr(), repositories::jitpack().repr());
 
     assert!(matches!(
         parse_repositories(&["default"], None).unwrap_err(),
@@ -492,9 +492,9 @@ fn rule_parser_explicit_resolution_and_rules_lists() {
 #[test]
 fn coordinate_parse_wrappers_and_error_conversions() {
     use rustier::{
-        Configuration, CoursierError, Dependency, parse_dependency_params,
-        parse_dependency_with_config, parse_java_or_scala_dependency_params,
-        parse_java_or_scala_module, parse_module, parse_module_version,
+        Configuration, Dependency, Error, parse_dependency_params, parse_dependency_with_config,
+        parse_java_or_scala_dependency_params, parse_java_or_scala_module, parse_module,
+        parse_module_version,
     };
 
     fn assert_std_error<E: std::error::Error>(_: &E) {}
@@ -524,19 +524,19 @@ fn coordinate_parse_wrappers_and_error_conversions() {
         parse_java_or_scala_dependency_params("bad", Configuration::compile()).unwrap_err();
     assert!(matches!(jsd_err, ParseError::Coordinate(_)));
 
-    // `?` conversion from both rustier::ParseError and rustier_core::ParseError into CoursierError.
-    fn via_parse_wrapper() -> Result<Dependency, CoursierError> {
+    // `?` conversion from both rustier::ParseError and rustier_core::ParseError into Error.
+    fn via_parse_wrapper() -> Result<Dependency, Error> {
         Ok(parse_dependency("bad", "2.13.16")?)
     }
-    fn via_from_str() -> Result<Dependency, CoursierError> {
+    fn via_from_str() -> Result<Dependency, Error> {
         Ok("bad".parse()?)
     }
     assert!(matches!(
         via_parse_wrapper().unwrap_err(),
-        CoursierError::Parse(ParseError::Coordinate(_))
+        Error::Parse(ParseError::Coordinate(_))
     ));
     assert!(matches!(
         via_from_str().unwrap_err(),
-        CoursierError::Parse(ParseError::Coordinate(_))
+        Error::Parse(ParseError::Coordinate(_))
     ));
 }

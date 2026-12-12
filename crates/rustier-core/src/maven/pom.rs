@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustier_versions::{Version, VersionConstraint, VersionParse};
+use rustier_versions::{Version, VersionConstraint, VersionInterval, parse_multi};
 
 use crate::activation::{Activation, ActivationOs, JdkActivation};
 use crate::definitions::{
@@ -152,10 +152,10 @@ fn parse_profile_activation(node: &XmlNode) -> (Option<bool>, Activation) {
 
     let jdk = node.child_text("jdk").and_then(|raw| {
         let s = raw.trim();
-        VersionParse::version_interval(s)
-            .or_else(|| VersionParse::multi_version_interval(s))
+        VersionInterval::parse(s)
+            .or_else(|| parse_multi(s))
             .map(JdkActivation::Interval)
-            .or_else(|| VersionParse::version(s).map(|v| JdkActivation::Versions(vec![v])))
+            .or_else(|| Version::parse(s).map(|v| JdkActivation::Versions(vec![v])))
     });
 
     (

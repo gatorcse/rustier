@@ -171,6 +171,9 @@ fn is_transient_structure_err(err: &ArtifactError) -> bool {
         ArtifactError::DownloadError {
             retryable: true,
             ..
+        } | ArtifactError::Io {
+            retryable: true,
+            ..
         }
     )
 }

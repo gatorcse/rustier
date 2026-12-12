@@ -35,7 +35,7 @@ async fn concurrent_in_process_downloads_coalesce_to_single_get() {
             .with_checksums(Vec::new())
             .with_cache_policies(vec![CachePolicy::FetchMissing])
             .with_concurrent_downloads(8)
-            .with_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>),
+            .with_shared_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>),
     );
 
     let url = format!("{}/dir/foo.jar", server.base_url);
@@ -76,7 +76,7 @@ async fn watches_external_file_lock_until_owner_finishes() {
     let cache = FileCache::with_location(&cache_dir)
         .with_checksums(Vec::new())
         .with_cache_policies(vec![CachePolicy::FetchMissing])
-        .with_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
+        .with_shared_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
 
     let url = format!("{}/dir/ext.jar", server.base_url);
     let target = cache.local_file(&url, None).unwrap();

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use rustier_core::{ActivationOs, Configuration, Module, ModuleName, Organization};
 use rustier_versions::{ConstraintReconciliation, ModuleMatchers, Version, VersionConstraint};
@@ -441,7 +442,16 @@ impl ResolutionParams {
     }
 
     #[must_use]
-    pub fn with_render_module_version(mut self, f: RenderModuleVersionFn) -> Self {
+    pub fn with_render_module_version<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&Module, &str) -> String + Send + Sync + 'static,
+    {
+        self.render_module_version = Some(Arc::new(f));
+        self
+    }
+
+    #[must_use]
+    pub fn with_shared_render_module_version(mut self, f: RenderModuleVersionFn) -> Self {
         self.render_module_version = Some(f);
         self
     }

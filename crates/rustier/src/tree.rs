@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fmt;
 use std::hash::Hash;
 
 /// Child-expansion callback type used by [`Tree`].
@@ -8,6 +9,15 @@ pub type TreeChildrenFn<'a, T> = Box<dyn Fn(&T) -> Vec<T> + 'a>;
 pub struct Tree<'a, T> {
     pub roots: Vec<T>,
     pub children: TreeChildrenFn<'a, T>,
+}
+
+impl<T: fmt::Debug> fmt::Debug for Tree<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Tree")
+            .field("roots", &self.roots)
+            .field("children", &"<fn>")
+            .finish()
+    }
 }
 
 /// Options controlling [`Tree::custom_render`].

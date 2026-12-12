@@ -123,7 +123,8 @@ impl DependencyTreeNode {
         }
         let dep0 = self
             .dependency
-            .with_version_constraint_conserve(self.reconciled_version_constraint.clone());
+            .clone()
+            .with_version_constraint(self.reconciled_version_constraint.clone());
 
         let mut dependencies = resolution
             .dependencies_of_with_maps(&dep0, false, true, false, &ctx.retained, &ctx.reconciled)
@@ -230,7 +231,7 @@ fn follow_relocations(
         let Some(reconciled) = reconciled_map.get(&cur.module) else {
             return initial.clone();
         };
-        let cur0 = cur.with_version_constraint_conserve(reconciled.clone());
+        let cur0 = cur.clone().with_version_constraint(reconciled.clone());
         let Some((_, proj)) = resolution
             .project_cache
             .get(&cur0.module_version_constraint())

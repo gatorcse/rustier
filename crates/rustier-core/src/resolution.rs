@@ -358,7 +358,7 @@ pub fn override_scala_module(
 
     move |dep: Dependency| {
         if dep.module.organization == scala_org && scala_modules.contains(&dep.module.name) {
-            dep.with_version_constraint_conserve(sv.clone())
+            dep.with_version_constraint(sv.clone())
         } else {
             dep
         }
@@ -464,7 +464,7 @@ pub fn merge(
         match forced_version_opt {
             Some(forced_ver) => {
                 for dep in deps {
-                    merged.push(dep.with_version_constraint_conserve(forced_ver.clone()));
+                    merged.push((*dep).clone().with_version_constraint(forced_ver.clone()));
                 }
                 retained.insert(module, forced_ver.clone());
             }
@@ -483,8 +483,9 @@ pub fn merge(
                     match strategy.reconcile(&versions0) {
                         Some(reconciled) => {
                             for dep in deps {
-                                merged
-                                    .push(dep.with_version_constraint_conserve(reconciled.clone()));
+                                merged.push(
+                                    (*dep).clone().with_version_constraint(reconciled.clone()),
+                                );
                             }
                             retained.insert(module, reconciled);
                         }
@@ -600,7 +601,7 @@ where
                         || dep.version_constraint.as_str().is_empty()
                         || overrides_opt.as_ref().is_some_and(|o| o.contains(&key)));
                 if use_managed_version {
-                    dep = dep.with_version_constraint_conserve(mgmt_values.version_constraint);
+                    dep = dep.with_version_constraint(mgmt_values.version_constraint);
                 }
                 if !mgmt_values.minimized_exclusions.is_empty() {
                     let new_excl = dep
@@ -2177,7 +2178,7 @@ impl Resolution {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (dep, err) in self.transitive_dependencies_and_errors().0 {
-            out.push((dep.module_version_constraint(), vec![err.message()]));
+            out.push((dep.module_version_constraint(), vec![err.to_string()]));
         }
         out.sort_by(|a, b| {
             a.0.0
@@ -2196,9 +2197,9 @@ impl Resolution {
             .set()
             .iter()
             .map(|dep| match retained.get(&dep.module) {
-                Some(v) => {
-                    dep.with_version_constraint_conserve(VersionConstraint::from_version(v.clone()))
-                }
+                Some(v) => dep
+                    .clone()
+                    .with_version_constraint(VersionConstraint::from_version(v.clone())),
                 None => dep.clone(),
             })
             .collect()

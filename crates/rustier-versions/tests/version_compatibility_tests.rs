@@ -1,4 +1,31 @@
-use rustier_versions::{AmbiguousSemVerError, VersionCompatibility};
+use rustier_versions::{AmbiguousSemVerError, ParseCompatibilityError, VersionCompatibility};
+
+fn assert_copy_and_hash<T: Copy + std::hash::Hash>(_: T) {}
+
+#[test]
+fn compatibility_traits() {
+    assert_eq!(
+        VersionCompatibility::default(),
+        VersionCompatibility::Default
+    );
+    assert_eq!(
+        "early-semver".parse::<VersionCompatibility>(),
+        Ok(VersionCompatibility::EarlySemVer)
+    );
+    assert_eq!(
+        VersionCompatibility::EarlySemVer.to_string(),
+        "early-semver"
+    );
+    assert_eq!(
+        "semver".parse::<VersionCompatibility>(),
+        Err(ParseCompatibilityError::AmbiguousSemVer)
+    );
+    assert_eq!(
+        "unknown".parse::<VersionCompatibility>(),
+        Err(ParseCompatibilityError::Unknown("unknown".to_owned()))
+    );
+    assert_copy_and_hash(AmbiguousSemVerError);
+}
 
 fn compatible(compat: VersionCompatibility, wanted: &str, selected: &str) {
     assert!(

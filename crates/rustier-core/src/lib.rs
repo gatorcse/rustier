@@ -83,7 +83,7 @@ pub use dependency::{
     BomDependency, Dependency, DependencyManagementKey, DependencyManagementValues, Overrides,
 };
 pub use dependency_set::DependencySet;
-pub use error::{CoreError, DependencyError, ParseError, PomError};
+pub use error::{CoreError, DependencyError, ParseError, PomError, RepositoryError};
 pub use exclusions::{ExclusionData, MinimizedExclusions};
 pub use graph::{
     Conflict, Conflicted, DependencyTreeNode, ReverseModuleTree, ReverseModuleTreeNode,

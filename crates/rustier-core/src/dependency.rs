@@ -717,19 +717,16 @@ impl Dependency {
         (self.module.clone(), self.version_constraint.clone())
     }
 
+    /// Returns an updated copy with `version_constraint` replaced by `vc`.
     #[must_use]
-    pub fn with_version_constraint_conserve(&self, vc: VersionConstraint) -> Self {
-        if self.version_constraint == vc {
-            self.clone()
-        } else {
-            let mut copy = self.clone();
-            copy.version_constraint = vc;
-            copy
-        }
+    pub fn with_version_constraint(mut self, vc: VersionConstraint) -> Self {
+        self.version_constraint = vc;
+        self
     }
 
+    /// Sets the dependency configuration to `default(runtime)`.
     #[must_use]
-    pub fn with_default_scope(mut self) -> Self {
+    pub fn with_default_configuration(mut self) -> Self {
         self.configuration = Configuration::default_runtime();
         self
     }
@@ -763,8 +760,9 @@ impl Dependency {
             || self.minimized_exclusions.has_properties()
     }
 
+    /// Converts this [`Dependency`] into a [`BomDependency`].
     #[must_use]
-    pub fn as_bom_dependency(&self) -> BomDependency {
+    pub fn to_bom_dependency(&self) -> BomDependency {
         BomDependency {
             module: self.module.clone(),
             version_constraint: self.version_constraint.clone(),
@@ -858,5 +856,17 @@ impl FromStr for Dependency {
                 "Scala cross-version dependency '{s}' requires a Scala version; use parse_dependency instead"
             ))),
         }
+    }
+}
+
+impl From<Dependency> for BomDependency {
+    fn from(dep: Dependency) -> Self {
+        dep.to_bom_dependency()
+    }
+}
+
+impl From<&Dependency> for BomDependency {
+    fn from(dep: &Dependency) -> Self {
+        dep.to_bom_dependency()
     }
 }

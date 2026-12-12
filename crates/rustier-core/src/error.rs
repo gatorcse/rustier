@@ -13,6 +13,8 @@ pub enum CoreError {
     Parse(#[from] ParseError),
     #[error(transparent)]
     Dependency(#[from] DependencyError),
+    #[error(transparent)]
+    Repository(#[from] RepositoryError),
 }
 
 /// Errors encountered while resolving dependencies or parent POM chains.
@@ -36,10 +38,29 @@ fn format_parent_cycle(chain: &[(Module, VersionConstraint)]) -> String {
     out
 }
 
-impl DependencyError {
-    #[must_use]
-    pub fn message(&self) -> String {
-        self.to_string()
+/// Errors returned by [`Repository`](crate::Repository) and [`ArtifactFetch`](crate::ArtifactFetch).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RepositoryError {
+    #[error("not found: {0}")]
+    NotFound(String),
+    #[error("transport error: {0}")]
+    Transport(String),
+    #[error(transparent)]
+    Pom(#[from] PomError),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<String> for RepositoryError {
+    fn from(s: String) -> Self {
+        Self::Other(s)
+    }
+}
+
+impl From<&str> for RepositoryError {
+    fn from(s: &str) -> Self {
+        Self::Other(s.to_owned())
     }
 }
 

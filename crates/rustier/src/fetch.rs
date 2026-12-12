@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -14,7 +15,7 @@ use crate::artifacts::{
 };
 use crate::blocking::block_on;
 use crate::cache_ext::Cache;
-use crate::error::CoursierError;
+use crate::error::Error;
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::params::ResolutionParams;
 use crate::resolve::{BatchFetcher, Resolve};
@@ -24,6 +25,15 @@ use crate::resolve::{BatchFetcher, Resolve};
 pub struct Fetch<RC = FileCache, AC = RC> {
     resolve: Resolve<RC>,
     artifacts: Artifacts<AC>,
+}
+
+impl<RC: fmt::Debug, AC: fmt::Debug> fmt::Debug for Fetch<RC, AC> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fetch")
+            .field("resolve", &self.resolve)
+            .field("artifacts", &self.artifacts)
+            .finish()
+    }
 }
 
 impl Default for Fetch<FileCache, FileCache> {
@@ -123,7 +133,10 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
-    pub fn with_dependencies(mut self, dependencies: Vec<Dependency>) -> Self {
+    pub fn with_dependencies<I>(mut self, dependencies: I) -> Self
+    where
+        I: IntoIterator<Item = Dependency>,
+    {
         self.resolve = self.resolve.with_dependencies(dependencies);
         self
     }
@@ -159,7 +172,10 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
-    pub fn with_repositories(mut self, repositories: Vec<Arc<dyn Repository>>) -> Self {
+    pub fn with_repositories<I>(mut self, repositories: I) -> Self
+    where
+        I: IntoIterator<Item = Arc<dyn Repository>>,
+    {
         self.resolve = self.resolve.with_repositories(repositories);
         self
     }
@@ -186,7 +202,10 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
-    pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
+    pub fn with_mirrors<I>(mut self, mirrors: I) -> Self
+    where
+        I: IntoIterator<Item = Mirror>,
+    {
         self.resolve = self.resolve.with_mirrors(mirrors);
         self
     }
@@ -207,7 +226,10 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
-    pub fn with_mirror_conf_files(mut self, files: Vec<MirrorConfFile>) -> Self {
+    pub fn with_mirror_conf_files<I>(mut self, files: I) -> Self
+    where
+        I: IntoIterator<Item = MirrorConfFile>,
+    {
         self.resolve = self.resolve.with_mirror_conf_files(files);
         self
     }
@@ -380,7 +402,7 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     /// Resolves dependencies and downloads all matching artifacts, returning full details.
-    pub async fn run_result(&self) -> Result<FetchResult, CoursierError> {
+    pub async fn run_result(&self) -> Result<FetchResult, Error> {
         let resolution = self.resolve.run().await?;
         let artifacts_result = self
             .artifacts
@@ -393,17 +415,17 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     /// Resolves dependencies and downloads all matching artifact files.
-    pub async fn run(&self) -> Result<Vec<PathBuf>, CoursierError> {
+    pub async fn run(&self) -> Result<Vec<PathBuf>, Error> {
         Ok(self.run_result().await?.files())
     }
 
     /// Blocking wrapper around [`Self::run_result`].
-    pub fn run_result_blocking(&self) -> Result<FetchResult, CoursierError> {
+    pub fn run_result_blocking(&self) -> Result<FetchResult, Error> {
         block_on(self.run_result())
     }
 
     /// Blocking wrapper around [`Self::run`].
-    pub fn run_blocking(&self) -> Result<Vec<PathBuf>, CoursierError> {
+    pub fn run_blocking(&self) -> Result<Vec<PathBuf>, Error> {
         block_on(self.run())
     }
 }

@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::fmt;
 
 use rustier_versions::{Latest, Version, VersionInterval};
 
@@ -37,6 +38,16 @@ impl Ord for DateTime {
 impl PartialOrd for DateTime {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
+    }
+}
+
+impl fmt::Display for DateTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:04}{:02}{:02}{:02}{:02}{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
     }
 }
 

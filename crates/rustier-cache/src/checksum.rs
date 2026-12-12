@@ -1,8 +1,10 @@
+use std::fmt;
 use std::fs::{self, File, Metadata};
 use std::io::Read;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::str::FromStr;
 use std::time::SystemTime;
 
 use md5::Md5;
@@ -10,20 +12,94 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 use tempfile::NamedTempFile;
 
-use crate::error::ArtifactError;
+use crate::error::{ArtifactError, CacheParseError};
 use crate::locks::with_structure_lock;
 use crate::paths::{auxiliary_file, normalize_lexical};
+
+/// Digest algorithm used for artifact checksum verification.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ChecksumAlgorithm {
+    Md5,
+    Sha1,
+    Sha256,
+    Sha512,
+    Other(String),
+}
+
+impl ChecksumAlgorithm {
+    /// Returns the canonical Coursier checksum algorithm identifier
+    /// (`"MD5"`, `"SHA-1"`, `"SHA-256"`, `"SHA-512"`, or custom name).
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Md5 => "MD5",
+            Self::Sha1 => "SHA-1",
+            Self::Sha256 => "SHA-256",
+            Self::Sha512 => "SHA-512",
+            Self::Other(s) => s,
+        }
+    }
+
+    fn normalize(input: &str) -> Self {
+        let trimmed = input.trim();
+        let compact: String = trimmed
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|&c| c != '-')
+            .collect();
+        match compact.as_str() {
+            "md5" => Self::Md5,
+            "sha1" => Self::Sha1,
+            "sha256" => Self::Sha256,
+            "sha512" => Self::Sha512,
+            _ => Self::Other(trimmed.to_owned()),
+        }
+    }
+}
+
+impl fmt::Display for ChecksumAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ChecksumAlgorithm {
+    type Err = CacheParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            return Err(CacheParseError::InvalidChecksumAlgorithm {
+                value: s.to_owned(),
+            });
+        }
+        Ok(Self::normalize(trimmed))
+    }
+}
+
+impl From<&str> for ChecksumAlgorithm {
+    fn from(s: &str) -> Self {
+        Self::normalize(s)
+    }
+}
+
+impl From<String> for ChecksumAlgorithm {
+    fn from(s: String) -> Self {
+        Self::normalize(&s)
+    }
+}
 
 /// Checksum a downloaded file is expected to satisfy (passed directly by the caller).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ExpectedChecksum {
-    pub algorithm: String,
+    pub algorithm: ChecksumAlgorithm,
     pub value: String,
 }
 
 impl ExpectedChecksum {
     #[must_use]
-    pub fn new(algorithm: impl Into<String>, value: impl Into<String>) -> Self {
+    pub fn new(algorithm: impl Into<ChecksumAlgorithm>, value: impl Into<String>) -> Self {
         Self {
             algorithm: algorithm.into(),
             value: value.into(),
@@ -32,22 +108,22 @@ impl ExpectedChecksum {
 
     #[must_use]
     pub fn md5(value: impl Into<String>) -> Self {
-        Self::new("MD5", value)
+        Self::new(ChecksumAlgorithm::Md5, value)
     }
 
     #[must_use]
     pub fn sha1(value: impl Into<String>) -> Self {
-        Self::new("SHA-1", value)
+        Self::new(ChecksumAlgorithm::Sha1, value)
     }
 
     #[must_use]
     pub fn sha256(value: impl Into<String>) -> Self {
-        Self::new("SHA-256", value)
+        Self::new(ChecksumAlgorithm::Sha256, value)
     }
 
     #[must_use]
     pub fn sha512(value: impl Into<String>) -> Self {
-        Self::new("SHA-512", value)
+        Self::new(ChecksumAlgorithm::Sha512, value)
     }
 
     /// Lowercased, trimmed hex digest string.
@@ -60,25 +136,13 @@ impl ExpectedChecksum {
 /// Canonical checksum name matching `Artifact::checksum_urls` keys.
 #[must_use]
 pub fn normalize_checksum_name(sum_type: &str) -> String {
-    let compact: String = sum_type
-        .trim()
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|&c| c != '-')
-        .collect();
-    match compact.as_str() {
-        "md5" => "MD5".to_owned(),
-        "sha1" => "SHA-1".to_owned(),
-        "sha256" => "SHA-256".to_owned(),
-        "sha512" => "SHA-512".to_owned(),
-        _ => sum_type.trim().to_owned(),
-    }
+    ChecksumAlgorithm::normalize(sum_type).as_str().to_owned()
 }
 
 /// Parses `COURSIER_CHECKSUMS` comma-separated value (e.g. `"SHA-256,SHA-1,none"`),
 /// preserving order and deduplicating.
 #[must_use]
-pub fn parse_checksums_env(input: &str) -> Vec<Option<String>> {
+pub fn parse_checksums_env(input: &str) -> Vec<Option<ChecksumAlgorithm>> {
     let mut out = Vec::new();
     for raw in input.split(',') {
         let trimmed = raw.trim();
@@ -92,7 +156,7 @@ pub fn parse_checksums_env(input: &str) -> Vec<Option<String>> {
             .collect();
         let entry = match compact.as_str() {
             "none" => None,
-            _ => Some(normalize_checksum_name(trimmed)),
+            _ => Some(ChecksumAlgorithm::normalize(trimmed)),
         };
         if !out.contains(&entry) {
             out.push(entry);
@@ -101,10 +165,10 @@ pub fn parse_checksums_env(input: &str) -> Vec<Option<String>> {
     out
 }
 
-/// Default Coursier checksum list (`[Some("SHA-1"), None]`).
+/// Default Coursier checksum list (`[Some(ChecksumAlgorithm::Sha1), None]`).
 #[must_use]
-pub fn default_checksums() -> Vec<Option<String>> {
-    vec![Some("SHA-1".to_owned()), None]
+pub fn default_checksums() -> Vec<Option<ChecksumAlgorithm>> {
+    vec![Some(ChecksumAlgorithm::Sha1), None]
 }
 
 const VALID_HEX_LENGTHS: [usize; 4] = [32, 40, 64, 128];

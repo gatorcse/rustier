@@ -48,7 +48,7 @@ async fn checked_file_created_refreshed_and_drives_ttl_with_fixed_clock() {
     let cache = FileCache::with_location(tmp.path().join("cache"))
         .with_checksums(Vec::new())
         .with_ttl(Some(Ttl::Finite(Duration::from_secs(24 * 3600))))
-        .with_clock(Arc::clone(&clock) as Arc<dyn rustier_cache::Clock>);
+        .with_shared_clock(Arc::clone(&clock) as Arc<dyn rustier_cache::Clock>);
 
     let mut changing = Artifact::new(&url);
     changing.changing = true;
@@ -187,7 +187,7 @@ async fn head_error_with_old_last_modified_does_not_refresh_checked_or_keep_stal
     let cache = FileCache::with_location(tmp.path().join("cache"))
         .with_checksums(Vec::new())
         .with_ttl(Some(Ttl::Finite(Duration::from_secs(3600))))
-        .with_clock(Arc::clone(&clock) as Arc<dyn rustier_cache::Clock>);
+        .with_shared_clock(Arc::clone(&clock) as Arc<dyn rustier_cache::Clock>);
 
     let seeded = cache
         .file_per_policy(&art, CachePolicy::FetchMissing)

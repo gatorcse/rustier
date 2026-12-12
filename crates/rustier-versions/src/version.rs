@@ -1,8 +1,10 @@
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::str::FromStr;
 
-use crate::BigUint;
+use crate::{BigUint, parse::ParseVersionError};
 
 /// Delimiter preceding a tokenized version [`Item`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -284,7 +286,7 @@ impl PartialOrd for Item {
 }
 
 /// Tokenizes version strings into [`Item`]s and their preceding [`Separator`]s.
-pub struct Tokenizer;
+pub(crate) struct Tokenizer;
 
 struct Token {
     separator: Separator,
@@ -295,7 +297,7 @@ struct Token {
 impl Tokenizer {
     /// Tokenizes `s` into its first item and the remaining `(Separator, Item)` pairs.
     #[must_use]
-    pub fn tokenize(s: &str) -> (Item, Vec<(Separator, Item)>) {
+    pub(crate) fn tokenize(s: &str) -> (Item, Vec<(Separator, Item)>) {
         let mut token = Self::first_token(s);
         let first = token.item;
         let mut rest = Vec::new();
@@ -468,6 +470,18 @@ impl Version {
             items,
             semantic_items,
         }
+    }
+
+    /// Parses a concrete [`Version`] if all characters are valid version characters.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        crate::parse::parse_version(s)
+    }
+
+    /// Tokenizes `s` into its first [`Item`] and the remaining `(Separator, Item)` pairs.
+    #[must_use]
+    pub fn tokenize(s: &str) -> (Item, Vec<(Separator, Item)>) {
+        Tokenizer::tokenize(s)
     }
 
     /// Returns the empty version (`""`).
@@ -701,6 +715,32 @@ impl fmt::Debug for Version {
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.repr)
+    }
+}
+
+impl Default for Version {
+    fn default() -> Self {
+        Self::zero()
+    }
+}
+
+impl AsRef<str> for Version {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for Version {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl FromStr for Version {
+    type Err = ParseVersionError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s).ok_or_else(|| ParseVersionError::new(format!("invalid version: {s}")))
     }
 }
 

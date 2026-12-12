@@ -1,5 +1,5 @@
 use rustier_core::Versions;
-use rustier_versions::{Latest, Version, VersionParse};
+use rustier_versions::{Latest, Version, VersionInterval};
 
 #[test]
 fn latest_stable_ignores_alpha() {
@@ -66,6 +66,6 @@ fn release_integration_and_interval() {
         v.latest_for(Latest::Integration),
         Some(Version::new("2.0.0-SNAPSHOT"))
     );
-    let itv = VersionParse::version_interval("[1.0,2.0)").unwrap();
+    let itv = VersionInterval::parse("[1.0,2.0)").unwrap();
     assert_eq!(v.in_interval(&itv), Some(Version::new("1.5.0")));
 }

@@ -12,7 +12,7 @@ use rustier_core::{
     BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency,
     DependencyManagementKey, DependencyManagementValues, LayeredProperties, Module, ModuleName,
     Organization, Overrides, Profile, Project, PropertyExpr, PropertyValueLookup, Repository,
-    Resolution, ResolutionProcess, SyncArtifactFetch, TestRepository,
+    RepositoryError, Resolution, ResolutionProcess, SyncArtifactFetch, TestRepository,
 };
 
 fn mod_(s: &str) -> Module {
@@ -35,8 +35,13 @@ fn project(module: &str, version: &str) -> Project {
     p
 }
 
-fn empty_fetch() -> SyncArtifactFetch<impl Fn(Artifact) -> Result<String, String>> {
-    SyncArtifactFetch(|a: Artifact| Err(format!("Unexpected artifact fetch: {}", a.url)))
+fn empty_fetch() -> SyncArtifactFetch<impl Fn(Artifact) -> Result<String, RepositoryError>> {
+    SyncArtifactFetch(|a: Artifact| {
+        Err(RepositoryError::Other(format!(
+            "Unexpected artifact fetch: {}",
+            a.url
+        )))
+    })
 }
 
 fn build_test_repo() -> Arc<TestRepository> {
@@ -594,11 +599,11 @@ fn not_found() {
     let mut err_cache = HashMap::new();
     err_cache.insert(
         dep.module_version_constraint(),
-        vec!["Not found".to_owned()],
+        vec!["not found: Not found".to_owned()],
     );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into_iter().collect())
+        .with_dependencies([dep.with_default_configuration()].into_iter().collect())
         .add_to_error_cache(err_cache);
 
     assert_eq!(res, expected);
@@ -620,7 +625,7 @@ fn missing_pom() {
         res.errors(),
         vec![(
             (mod_("acme:missing-pom"), vc("1.0.0")),
-            vec!["Not found".to_owned()]
+            vec!["not found: Not found".to_owned()]
         )]
     );
 }
@@ -673,7 +678,11 @@ fn single() {
     let proj = project("acme:config", "1.3.0");
     let mut expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.clone().with_default_scope()].into_iter().collect());
+        .with_dependencies(
+            [dep.clone().with_default_configuration()]
+                .into_iter()
+                .collect(),
+        );
     expected.project_cache.insert(
         dep.module_version_constraint(),
         (
@@ -702,8 +711,8 @@ fn one_transitive_dependency() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.clone().with_default_scope(),
-                tr_dep.clone().with_default_scope(),
+                dep.clone().with_default_configuration(),
+                tr_dep.clone().with_default_configuration(),
             ]
             .into_iter()
             .collect(),
@@ -726,8 +735,12 @@ fn two_transitive_dependencies_with_props() {
     let tr_deps = [dep_("acme:play-json:2.4.0"), dep_("acme:config:1.3.0")];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -745,8 +758,12 @@ fn exclude() {
     ];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -764,8 +781,12 @@ fn exclude_org_wildcard() {
     ];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -779,7 +800,7 @@ fn filter() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
 }
 
@@ -794,7 +815,13 @@ fn parent_dep_mgmt() {
 
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope(), tr.with_default_scope()].into());
+        .with_dependencies(
+            [
+                dep.with_default_configuration(),
+                tr.with_default_configuration(),
+            ]
+            .into(),
+        );
     assert_eq!(res, expected);
 }
 
@@ -804,8 +831,12 @@ fn parent_dependencies() {
     let tr_deps = [dep_("org.gnu:glib:13.4"), dep_("org.gnome:desktop:7.0")];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -821,8 +852,8 @@ fn parent_version_interval() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("acme:config:1.3.0").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("acme:config:1.3.0").with_default_configuration(),
             ]
             .into(),
         );
@@ -838,7 +869,13 @@ fn properties_in_exclusions() {
 
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope(), tr.with_default_scope()].into());
+        .with_dependencies(
+            [
+                dep.with_default_configuration(),
+                tr.with_default_configuration(),
+            ]
+            .into(),
+        );
     assert_eq!(res, expected);
 }
 
@@ -858,8 +895,8 @@ fn properties_in_artifact_id() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("acme:config:1.3.0").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("acme:config:1.3.0").with_default_configuration(),
             ]
             .into(),
         );
@@ -882,8 +919,8 @@ fn properties_in_artifact_id_from_parent() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("acme:frobnicator-utils-api:1.0").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("acme:frobnicator-utils-api:1.0").with_default_configuration(),
             ]
             .into(),
         );
@@ -913,7 +950,7 @@ fn dep_mgmt_in_parent_deps() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
 }
 
@@ -925,8 +962,8 @@ fn deps_from_default_profile() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("org.escalier:librairie-standard:2.11.6").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("org.escalier:librairie-standard:2.11.6").with_default_configuration(),
             ]
             .into(),
         );
@@ -942,8 +979,8 @@ fn deps_from_property_activated_profile() {
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
-                    dep.with_default_scope(),
-                    dep_("org.escalier:librairie-standard:2.11.6").with_default_scope(),
+                    dep.with_default_configuration(),
+                    dep_("org.escalier:librairie-standard:2.11.6").with_default_configuration(),
                 ]
                 .into(),
             );
@@ -957,7 +994,7 @@ fn deps_from_profile_disactivated_by_property_absence() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
 }
 
@@ -969,8 +1006,8 @@ fn deps_scope_override_from_profile() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("org.escalier:librairie-standard:2.11.6").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("org.escalier:librairie-standard:2.11.6").with_default_configuration(),
             ]
             .into(),
         );
@@ -994,8 +1031,12 @@ fn exclusions_and_optional_should_go_along() {
     )
     .clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -1025,9 +1066,13 @@ fn exclusions_of_dependencies_from_different_paths_should_not_collide() {
     let mut expected_deps: HashSet<Dependency> = deps
         .iter()
         .cloned()
-        .map(Dependency::with_default_scope)
+        .map(Dependency::with_default_configuration)
         .collect();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(deps)
         .with_dependencies(expected_deps);
@@ -1043,7 +1088,7 @@ fn dependency_overrides() {
         let res = resolve0(deps.clone(), None, force.clone(), BTreeMap::new()).clear_caches();
         let expected = Resolution::new()
             .with_root_dependencies(deps)
-            .with_dependencies([dep_("an-org:a-name:1.0").with_default_scope()].into())
+            .with_dependencies([dep_("an-org:a-name:1.0").with_default_configuration()].into())
             .with_force_versions(force);
         assert_eq!(res, expected);
     }
@@ -1057,9 +1102,9 @@ fn dependency_overrides() {
             .with_root_dependencies(deps)
             .with_dependencies(
                 [
-                    dep_("an-org:an-app:1.1").with_default_scope(),
-                    dep_("an-org:a-lib:1.0").with_default_scope(),
-                    dep_("an-org:a-name:1.0").with_default_scope(),
+                    dep_("an-org:an-app:1.1").with_default_configuration(),
+                    dep_("an-org:a-lib:1.0").with_default_configuration(),
+                    dep_("an-org:a-name:1.0").with_default_configuration(),
                 ]
                 .into(),
             )
@@ -1076,9 +1121,9 @@ fn dependency_overrides() {
             .with_root_dependencies(deps)
             .with_dependencies(
                 [
-                    dep_("an-org:an-app:1.1").with_default_scope(),
-                    dep_("an-org:a-lib:1.0").with_default_scope(),
-                    dep_("an-org:a-name:1.0").with_default_scope(),
+                    dep_("an-org:an-app:1.1").with_default_configuration(),
+                    dep_("an-org:a-lib:1.0").with_default_configuration(),
+                    dep_("an-org:a-name:1.0").with_default_configuration(),
                 ]
                 .into(),
             )
@@ -1095,8 +1140,8 @@ fn dependency_overrides() {
             .with_root_dependencies(deps)
             .with_dependencies(
                 [
-                    dep_("an-org:an-app:1.2").with_default_scope(),
-                    dep_("an-org:a-lib:1.1").with_default_scope(),
+                    dep_("an-org:an-app:1.2").with_default_configuration(),
+                    dep_("an-org:a-lib:1.1").with_default_configuration(),
                 ]
                 .into(),
             )
@@ -1165,7 +1210,9 @@ fn forced_properties() {
     let res = resolve0(deps.clone(), None, HashMap::new(), force_props.clone()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(deps)
-        .with_dependencies([dep_("com.github.dummy:libb:0.5.4").with_default_scope()].into())
+        .with_dependencies(
+            [dep_("com.github.dummy:libb:0.5.4").with_default_configuration()].into(),
+        )
         .with_force_properties(force_props);
     assert_eq!(res, expected);
 }
@@ -1179,10 +1226,10 @@ fn merging_transitive_deps() {
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
-                    dep.with_default_scope(),
-                    dep_("an-org:my-lib-1:1.1.0+build.018").with_default_scope(),
-                    dep_("an-org:my-lib-2:1.0").with_default_scope(),
-                    dep_("an-org:my-lib-3:1.0").with_default_scope(),
+                    dep.with_default_configuration(),
+                    dep_("an-org:my-lib-1:1.1.0+build.018").with_default_configuration(),
+                    dep_("an-org:my-lib-2:1.0").with_default_configuration(),
+                    dep_("an-org:my-lib-3:1.0").with_default_configuration(),
                 ]
                 .into(),
             );
@@ -1196,10 +1243,10 @@ fn merging_transitive_deps() {
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
-                    dep.with_default_scope(),
-                    dep_("an-org:my-lib-1:1.2.0").with_default_scope(),
-                    dep_("an-org:my-lib-2:1.0").with_default_scope(),
-                    dep_("an-org:my-lib-3:1.1").with_default_scope(),
+                    dep.with_default_configuration(),
+                    dep_("an-org:my-lib-1:1.2.0").with_default_configuration(),
+                    dep_("an-org:my-lib-2:1.0").with_default_configuration(),
+                    dep_("an-org:my-lib-3:1.1").with_default_configuration(),
                 ]
                 .into(),
             );
@@ -1541,7 +1588,7 @@ fn property_substituted_invalid_coordinates_are_rejected() {
     };
     let find_err = common::block_on_ready(maven.find(&invalid_mod, &Version::new("1.0"), &fetcher))
         .unwrap_err();
-    assert!(find_err.contains("invalid '/' character"));
+    assert!(find_err.to_string().contains("invalid '/' character"));
 }
 
 #[test]
@@ -1676,12 +1723,14 @@ impl MultiPassMockFetch {
 }
 
 impl ArtifactFetch for MultiPassMockFetch {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         self.calls
             .lock()
             .unwrap()
             .push((None, artifact.url.clone()));
-        Box::pin(std::future::ready((self.handler)(None, &artifact)))
+        Box::pin(std::future::ready(
+            (self.handler)(None, &artifact).map_err(RepositoryError::from),
+        ))
     }
 
     fn fetch_passes(&self) -> usize {
@@ -1692,12 +1741,14 @@ impl ArtifactFetch for MultiPassMockFetch {
         &'a self,
         pass: usize,
         artifact: Artifact,
-    ) -> BoxFuture<'a, Result<String, String>> {
+    ) -> BoxFuture<'a, Result<String, RepositoryError>> {
         self.calls
             .lock()
             .unwrap()
             .push((Some(pass), artifact.url.clone()));
-        Box::pin(std::future::ready((self.handler)(Some(pass), &artifact)))
+        Box::pin(std::future::ready(
+            (self.handler)(Some(pass), &artifact).map_err(RepositoryError::from),
+        ))
     }
 }
 
@@ -1807,8 +1858,8 @@ fn fetch_one_returns_last_pass_errors_on_total_failure() {
     assert_eq!(
         errs,
         vec![
-            "pass-1 repo1 error".to_owned(),
-            "pass-1 repo2 error".to_owned(),
+            RepositoryError::Other("pass-1 repo1 error".to_owned()),
+            RepositoryError::Other("pass-1 repo2 error".to_owned()),
         ]
     );
 }
@@ -1902,7 +1953,13 @@ fn fetch_one_latest_integration_discovers_across_repos_and_fetches_pom_multipass
         &fail_pom_fetcher,
     ))
     .expect_err("all POM passes failed");
-    assert_eq!(errs, vec![String::new(), "pom pass-1 failed".to_owned()]);
+    assert_eq!(
+        errs,
+        vec![
+            RepositoryError::Other(String::new()),
+            RepositoryError::Other("pom pass-1 failed".to_owned()),
+        ]
+    );
 }
 
 #[test]
@@ -1935,7 +1992,7 @@ fn fetch_one_handles_zero_passes_gracefully() {
     ))
     .expect_err("0 passes should fail gracefully for latest.integration");
     assert_eq!(err_latest.len(), 2);
-    assert!(!err_latest[0].is_empty());
-    assert_eq!(err_latest[1], "");
+    assert!(!err_latest[0].to_string().is_empty());
+    assert_eq!(err_latest[1], RepositoryError::Other(String::new()));
     assert!(zero_fetcher.calls().is_empty());
 }

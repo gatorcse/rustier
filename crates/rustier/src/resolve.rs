@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap};
+use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use futures_util::future::join_all;
@@ -22,7 +23,7 @@ use crate::defaults::{
 use crate::error::{MirrorError, ResolutionError};
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::params::ResolutionParams;
-use crate::repositories::Repositories;
+use crate::repositories;
 use crate::rule::{Rule, RuleOutcome, RuleResolution, UnsatisfiedRule};
 
 /// Async batch fetcher hook used by [`Resolve::with_transform_fetcher`].
@@ -45,6 +46,20 @@ pub struct Resolve<C = FileCache> {
     map_dependencies: Option<DependencyMapFn>,
     boms: Vec<BomDependency>,
     transform_fetcher: Option<Arc<dyn Fn(BatchFetcher) -> BatchFetcher + Send + Sync>>,
+}
+
+impl<C: fmt::Debug> fmt::Debug for Resolve<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let repos: Vec<String> = self.repositories.iter().map(|r| r.repr()).collect();
+        f.debug_struct("Resolve")
+            .field("cache", &self.cache)
+            .field("dependencies", &self.dependencies)
+            .field("repositories", &repos)
+            .field("mirror_conf_files", &self.mirror_conf_files)
+            .field("mirrors", &self.mirrors)
+            .field("boms", &self.boms)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Resolve<FileCache> {
@@ -81,7 +96,7 @@ impl<C: Cache + 'static> Resolve<C> {
         Self {
             cache,
             dependencies: Vec::new(),
-            repositories: Repositories::hard_coded_default_repositories(),
+            repositories: repositories::hard_coded_default_repositories(),
             mirror_conf_files: Vec::new(),
             mirrors: Vec::new(),
             resolution_params: ResolutionParams::new(),
@@ -153,8 +168,11 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
-    pub fn with_dependencies(mut self, dependencies: Vec<Dependency>) -> Self {
-        self.dependencies = dependencies;
+    pub fn with_dependencies<I>(mut self, dependencies: I) -> Self
+    where
+        I: IntoIterator<Item = Dependency>,
+    {
+        self.dependencies = dependencies.into_iter().collect();
         self
     }
 
@@ -201,8 +219,11 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
-    pub fn with_repositories(mut self, repositories: Vec<Arc<dyn Repository>>) -> Self {
-        self.repositories = repositories;
+    pub fn with_repositories<I>(mut self, repositories: I) -> Self
+    where
+        I: IntoIterator<Item = Arc<dyn Repository>>,
+    {
+        self.repositories = repositories.into_iter().collect();
         self
     }
 
@@ -229,8 +250,11 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
-    pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
-        self.mirrors = mirrors;
+    pub fn with_mirrors<I>(mut self, mirrors: I) -> Self
+    where
+        I: IntoIterator<Item = Mirror>,
+    {
+        self.mirrors = mirrors.into_iter().collect();
         self.mirror_conf_files.clear();
         self
     }
@@ -251,8 +275,11 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
-    pub fn with_mirror_conf_files(mut self, files: Vec<MirrorConfFile>) -> Self {
-        self.mirror_conf_files = files;
+    pub fn with_mirror_conf_files<I>(mut self, files: I) -> Self
+    where
+        I: IntoIterator<Item = MirrorConfFile>,
+    {
+        self.mirror_conf_files = files.into_iter().collect();
         self
     }
 
@@ -292,7 +319,16 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
-    pub fn with_map_dependencies(mut self, f: Option<DependencyMapFn>) -> Self {
+    pub fn with_map_dependencies<F>(mut self, f: F) -> Self
+    where
+        F: Fn(Dependency) -> Dependency + Send + Sync + 'static,
+    {
+        self.map_dependencies = Some(Arc::new(f));
+        self
+    }
+
+    #[must_use]
+    pub fn with_shared_map_dependencies(mut self, f: Option<DependencyMapFn>) -> Self {
         self.map_dependencies = f;
         self
     }

@@ -1,4 +1,7 @@
 use std::fmt;
+use std::str::FromStr;
+
+use crate::parse::ParseVersionError;
 
 /// Dynamic version selector (`latest.stable`, `latest.release`, `latest.integration`).
 ///
@@ -58,5 +61,14 @@ impl Latest {
 impl fmt::Display for Latest {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Latest {
+    type Err = ParseVersionError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+            .ok_or_else(|| ParseVersionError::new(format!("invalid latest selector: {s}")))
     }
 }

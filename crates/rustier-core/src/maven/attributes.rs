@@ -6,7 +6,7 @@ pub fn type_extension(ty: &Type) -> Extension {
     match ty.as_str() {
         "eclipse-plugin" | "maven-plugin" | "hk2-jar" | "orbit" | "scala-jar" | "jar"
         | "bundle" | "doc" | "src" | "test-jar" | "ejb" | "ejb-client" => Extension::jar(),
-        _ => ty.as_extension(),
+        _ => ty.to_extension(),
     }
 }
 

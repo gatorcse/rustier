@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 use std::fmt;
+use std::str::FromStr;
 
+use crate::parse::ParseVersionError;
 use crate::{Version, VersionConstraint};
 
 /// An interval of versions whose bounds are compared with [`Version::compare_semantic`].
@@ -27,6 +29,12 @@ impl VersionInterval {
             from_included,
             to_included,
         }
+    }
+
+    /// Parses a single Maven/Ivy version interval such as `[1.0,2.0)` or `[1.2]`.
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        crate::parse::parse_interval(s)
     }
 
     /// Unbounded interval `(,)` matching all versions.
@@ -198,5 +206,14 @@ impl VersionInterval {
 impl fmt::Display for VersionInterval {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.repr())
+    }
+}
+
+impl FromStr for VersionInterval {
+    type Err = ParseVersionError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+            .ok_or_else(|| ParseVersionError::new(format!("invalid version interval: {s}")))
     }
 }

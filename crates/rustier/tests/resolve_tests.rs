@@ -9,8 +9,8 @@ use rustier::cache::{FixedClock, Ttl};
 use rustier::core::{Module, ModuleName, Organization};
 use rustier::versions::Latest;
 use rustier::{
-    CachePolicy, FileCache, MavenRepository, Repositories, Repository, ResolutionError,
-    ResolutionParams, Resolve, ScalaVersionPolicy, VersionConstraint,
+    CachePolicy, FileCache, MavenRepository, Repository, ResolutionError, ResolutionParams,
+    Resolve, ScalaVersionPolicy, VersionConstraint, repositories,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -19,7 +19,7 @@ use tokio::task::JoinHandle;
 fn base_resolve() -> Resolve<MockCache> {
     Resolve::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
 }
 
 #[tokio::test]
@@ -59,7 +59,7 @@ async fn resolve_force_scala_version() {
     let params = ResolutionParams::new().with_scala_version("2.12.7");
     let res = base_resolve()
         .add_dependencies([dep_("sh.almond:scala-kernel_2.12.7:0.2.2")])
-        .add_repositories([Arc::new(Repositories::jitpack()) as Arc<dyn Repository>])
+        .add_repositories([Arc::new(repositories::jitpack()) as Arc<dyn Repository>])
         .with_resolution_params(params.clone())
         .run()
         .await
@@ -122,9 +122,9 @@ async fn resolve_add_force_version() {
 
 #[tokio::test]
 async fn resolve_latest_variants_and_interval_errors() {
-    let resolve_latest = base_resolve().with_repositories(vec![
-        Arc::new(Repositories::sonatype("snapshots")),
-        Arc::new(Repositories::central()),
+    let resolve_latest = base_resolve().with_repositories([
+        Arc::new(repositories::sonatype("snapshots")) as Arc<dyn Repository>,
+        Arc::new(repositories::central()) as Arc<dyn Repository>,
     ]);
 
     for coord in [
@@ -210,10 +210,8 @@ async fn resolve_latest_variants_and_interval_errors() {
             ..
         } => {
             assert_eq!(*module, mod_("com.chuusai:shapeless_2.10"));
-            assert!(
-                per_repository_errors.iter().any(|line| line.trim()
-                    == "No version for latest.release available in [2.3.0,2.3.3)")
-            );
+            assert!(per_repository_errors.iter().any(|line| line.trim()
+                == "not found: No version for latest.release available in [2.3.0,2.3.3)"));
         }
         other => panic!("unexpected error: {other:?}"),
     }
@@ -623,7 +621,7 @@ async fn multipass_update_changing_refreshes_expired_metadata_and_snapshot_pom()
     // 1. Seed both latest.integration (maven-metadata.xml) and 1.0-SNAPSHOT POM at SEED_MILLIS.
     let seed_cache = base_cache
         .clone()
-        .with_clock(Arc::new(FixedClock::from_epoch_millis(SEED_MILLIS)));
+        .with_clock(FixedClock::from_epoch_millis(SEED_MILLIS));
     let res1 = Resolve::with_cache(seed_cache)
         .no_mirrors()
         .with_repositories(vec![Arc::clone(&repo1), Arc::clone(&repo2)])
@@ -676,7 +674,7 @@ async fn multipass_update_changing_refreshes_expired_metadata_and_snapshot_pom()
         .with_last_modified(LAST_MOD_2),
     );
 
-    let stale_cache = base_cache.with_clock(Arc::new(FixedClock::from_epoch_millis(STALE_MILLIS)));
+    let stale_cache = base_cache.with_clock(FixedClock::from_epoch_millis(STALE_MILLIS));
     server1.reset();
     server2.reset();
 

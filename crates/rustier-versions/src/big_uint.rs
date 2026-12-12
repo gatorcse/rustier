@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -120,6 +121,18 @@ impl PartialOrd for BigUint {
 impl fmt::Display for BigUint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.digits)
+    }
+}
+
+impl AsRef<str> for BigUint {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for BigUint {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 

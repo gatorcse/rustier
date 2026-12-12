@@ -6,15 +6,15 @@ use std::sync::Arc;
 use common::{MockCache, assert_resolution_clean, dep_, mod_, version_of};
 use rustier::{
     AlwaysFail, Conflict, ConstraintReconciliation, DontBumpRootDependencies, ModuleMatcher,
-    ModuleMatchers, Repositories, Repository, ResolutionError, ResolutionParams, Resolve, Rule,
-    RuleResolution, SameVersion, Strict, UnsatisfiableRule, UnsatisfiedRule, Version,
-    VersionConstraint,
+    ModuleMatchers, Repository, ResolutionError, ResolutionParams, Resolve, Rule, RuleResolution,
+    SameVersion, Strict, UnsatisfiableRule, UnsatisfiedRule, Version, VersionConstraint,
+    repositories,
 };
 
 fn base_resolve() -> Resolve<MockCache> {
     Resolve::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
 }
 
 #[tokio::test]
@@ -108,7 +108,7 @@ async fn same_version_rule_explicit_and_glob() {
 
     let res1 = base_resolve()
         .add_dependencies([dep_("sh.almond:scala-kernel_2.12.7:0.2.2")])
-        .add_repositories([Arc::new(Repositories::jitpack()) as Arc<dyn Repository>])
+        .add_repositories([Arc::new(repositories::jitpack()) as Arc<dyn Repository>])
         .with_resolution_params(params_explicit.clone())
         .run()
         .await
@@ -135,7 +135,7 @@ async fn same_version_rule_explicit_and_glob() {
         );
     let res2 = base_resolve()
         .add_dependencies([dep_("sh.almond:scala-kernel_2.12.7:0.2.2")])
-        .add_repositories([Arc::new(Repositories::jitpack()) as Arc<dyn Repository>])
+        .add_repositories([Arc::new(repositories::jitpack()) as Arc<dyn Repository>])
         .with_resolution_params(params_glob.clone())
         .run()
         .await

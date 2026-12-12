@@ -7,6 +7,7 @@ use crate::definitions::{
     SnapshotVersioning, Type,
 };
 use crate::dependency::Dependency;
+use crate::error::RepositoryError;
 use crate::maven::attributes::{
     classifier_extension_default_type_opt, type_default_classifier, type_extension,
 };
@@ -19,11 +20,17 @@ use crate::repository::{ArtifactFetch, ArtifactSource, ArtifactSourceRef, BoxFut
 use crate::validation::validate_coordinate;
 use crate::versions::Versions;
 
-fn validate_module_version(module: &Module, version: Option<&Version>) -> Result<(), String> {
-    validate_coordinate(module.organization.as_str(), "organization").map_err(|e| e.to_string())?;
-    validate_coordinate(module.name.as_str(), "module name").map_err(|e| e.to_string())?;
+fn validate_module_version(
+    module: &Module,
+    version: Option<&Version>,
+) -> Result<(), RepositoryError> {
+    validate_coordinate(module.organization.as_str(), "organization")
+        .map_err(|e| RepositoryError::Other(e.to_string()))?;
+    validate_coordinate(module.name.as_str(), "module name")
+        .map_err(|e| RepositoryError::Other(e.to_string()))?;
     if let Some(v) = version {
-        validate_coordinate(v.as_str(), "version").map_err(|e| e.to_string())?;
+        validate_coordinate(v.as_str(), "version")
+            .map_err(|e| RepositoryError::Other(e.to_string()))?;
     }
     Ok(())
 }
@@ -32,7 +39,7 @@ fn validate_module_version(module: &Module, version: Option<&Version>) -> Result
 pub const MAVEN_CENTRAL_URL: &str = "https://repo1.maven.org/maven2";
 
 /// Maven 2 remote or local repository implementation (sans-IO).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MavenRepository {
     pub root: String,
     pub authentication: Option<Authentication>,
@@ -165,14 +172,15 @@ impl MavenRepository {
         version: &Version,
         versioning_value: Option<&Version>,
         fetch: &dyn ArtifactFetch,
-    ) -> Result<Project, String> {
+    ) -> Result<Project, RepositoryError> {
         let mut path = self.module_version_path(module, version);
         let ver_str = versioning_value.unwrap_or(version).as_str();
         path.push(format!("{}-{ver_str}.pom", module.name.as_str()));
         let pom_artifact = self.project_artifact(&path, version);
         let url = pom_artifact.url.clone();
         let content = fetch.fetch(pom_artifact).await?;
-        let mut proj = parse_pom(&content).map_err(|err| format!("{err} (while parsing {url})"))?;
+        let mut proj = parse_pom(&content)
+            .map_err(|err| RepositoryError::Other(format!("{err} (while parsing {url})")))?;
         if proj.version != *version {
             proj.actual_version = Some(version.clone());
         }
@@ -184,29 +192,29 @@ impl MavenRepository {
         module: &Module,
         version: &Version,
         fetch: &dyn ArtifactFetch,
-    ) -> Result<SnapshotVersioning, String> {
+    ) -> Result<SnapshotVersioning, RepositoryError> {
         let artifact = self.actual_snapshot_versioning_artifact(module, version);
         let content = fetch.fetch(artifact).await?;
-        let node = parse_xml(&content).map_err(|e| e.to_string())?;
+        let node = parse_xml(&content)?;
         if node.label() != "metadata" {
-            return Err("Metadata not found".to_owned());
+            return Err(RepositoryError::NotFound("Metadata not found".to_owned()));
         }
-        parse_snapshot_versioning_node(&node).map_err(|e| e.to_string())
+        Ok(parse_snapshot_versioning_node(&node)?)
     }
 
     async fn versions_via_metadata(
         &self,
         module: &Module,
         fetch: &dyn ArtifactFetch,
-    ) -> Result<(Versions, String), String> {
+    ) -> Result<(Versions, String), RepositoryError> {
         let artifact = self.versions_artifact(module);
         let url = artifact.url.clone();
         let content = fetch.fetch(artifact).await?;
-        let node = parse_xml(&content).map_err(|e| e.to_string())?;
+        let node = parse_xml(&content)?;
         if node.label() != "metadata" {
-            return Err("Metadata not found".to_owned());
+            return Err(RepositoryError::NotFound("Metadata not found".to_owned()));
         }
-        let versions = parse_versions_node(&node).map_err(|e| e.to_string())?;
+        let versions = parse_versions_node(&node)?;
         Ok((versions, url))
     }
 
@@ -214,7 +222,7 @@ impl MavenRepository {
         &self,
         module: &Module,
         fetch: &dyn ArtifactFetch,
-    ) -> Result<(Versions, String), String> {
+    ) -> Result<(Versions, String), RepositoryError> {
         let listing_url = format!("{}/", self.url_for(&self.module_path(module), false));
         let listing_artifact = self.artifact_for(listing_url.clone(), true);
         let listing = fetch.fetch(listing_artifact).await?;
@@ -230,12 +238,14 @@ impl MavenRepository {
         }
 
         if files.iter().any(|f| f == "maven-metadata.xml") {
-            return Err(
+            return Err(RepositoryError::Other(
                 "maven-metadata.xml found, not listing version from directory listing".to_owned(),
-            );
+            ));
         }
         if dirs.is_empty() {
-            return Err(format!("No versions found at {listing_url}"));
+            return Err(RepositoryError::NotFound(format!(
+                "No versions found at {listing_url}"
+            )));
         }
 
         let parsed_versions: Vec<Version> = dirs.into_iter().map(Version::new).collect();
@@ -400,7 +410,7 @@ impl ArtifactSource for MavenRepository {
                         .get(&(classifier.clone(), ext.clone()))
                         .cloned()
                         .or_else(|| classifier_extension_default_type_opt(&classifier, &ext))
-                        .unwrap_or_else(|| ext.as_type())
+                        .unwrap_or_else(|| ext.to_type())
                 } else {
                     type0
                 };
@@ -444,7 +454,7 @@ impl ArtifactSource for MavenRepository {
                             .get(&(classifier.clone(), ext.clone()))
                             .cloned()
                             .or_else(|| classifier_extension_default_type_opt(classifier, &ext))
-                            .unwrap_or_else(|| ext.as_type());
+                            .unwrap_or_else(|| ext.to_type());
                         out.push((
                             Publication::new(
                                 dependency.module.name.as_str(),
@@ -480,7 +490,7 @@ impl Repository for MavenRepository {
         module: &'a Module,
         version: &'a Version,
         fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), String>> {
+    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), RepositoryError>> {
         Box::pin(async move {
             validate_module_version(module, Some(version))?;
             let direct = self.fetch_pom_project(module, version, None, fetch).await;
@@ -499,12 +509,16 @@ impl Repository for MavenRepository {
                                 .or_else(|| {
                                     maven_versioning(&sv, &Classifier::empty(), &Extension::empty())
                                 })
-                                .ok_or_else(|| "No snapshot versioning value found".to_owned())?;
+                                .ok_or_else(|| {
+                                    RepositoryError::NotFound(
+                                        "No snapshot versioning value found".to_owned(),
+                                    )
+                                })?;
                         let mut proj = self
                             .fetch_pom_project(module, version, Some(&versioning), fetch)
                             .await?;
                         proj.snapshot_versioning = Some(sv);
-                        Ok::<Project, String>(proj)
+                        Ok::<Project, RepositoryError>(proj)
                     }
                     .await;
                     match snapshot_attempt {
@@ -528,7 +542,7 @@ impl Repository for MavenRepository {
         &'a self,
         module: &'a Module,
         fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(Versions, String), String>> {
+    ) -> BoxFuture<'a, Result<(Versions, String), RepositoryError>> {
         Box::pin(async move {
             validate_module_version(module, None)?;
             match self.versions_via_metadata(module, fetch).await {

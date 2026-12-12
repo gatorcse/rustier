@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::PathBuf;
+use std::str::FromStr;
 use std::sync::Arc;
 
 use rustier_core::maven::{XmlNode, parse_xml};
@@ -103,6 +104,14 @@ impl MavenSettings {
     }
 }
 
+impl FromStr for MavenSettings {
+    type Err = MirrorError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
 fn elements<'a>(node: &'a XmlNode, label: &str) -> Vec<&'a XmlNode> {
     node.children()
         .iter()
@@ -136,11 +145,17 @@ pub struct MavenMirror {
 
 impl MavenMirror {
     #[must_use]
-    pub fn new(to: impl Into<String>, from: Vec<String>) -> Self {
-        let from0 = if from.iter().any(|s| s == "*") {
+    pub fn new<I, S>(to: impl Into<String>, from: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let from_vec: Vec<String> = from.into_iter().map(Into::into).collect();
+        let from0 = if from_vec.iter().any(|s| s == "*") {
             vec!["*".to_owned()]
         } else {
-            from.into_iter()
+            from_vec
+                .into_iter()
                 .map(|s| s.trim_end_matches('/').to_owned())
                 .collect()
         };
@@ -174,11 +189,15 @@ pub struct TreeMirror {
 
 impl TreeMirror {
     #[must_use]
-    pub fn new(to: impl Into<String>, from: Vec<String>) -> Self {
+    pub fn new<I, S>(to: impl Into<String>, from: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
         Self {
             from: from
                 .into_iter()
-                .map(|s| s.trim_end_matches('/').to_owned())
+                .map(|s| s.into().trim_end_matches('/').to_owned())
                 .collect(),
             to: to.into().trim_end_matches('/').to_owned(),
         }
@@ -421,6 +440,14 @@ impl Mirror {
     }
 }
 
+impl FromStr for Mirror {
+    type Err = MirrorError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::parse(s)
+    }
+}
+
 fn parse_mirror_string(
     full_input: &str,
     input: &str,
@@ -461,7 +488,7 @@ impl MirrorConfFile {
         if self.path.is_file() {
             let content = fs::read_to_string(&self.path).map_err(|e| MirrorError::Io {
                 path: self.path.clone(),
-                message: e.to_string(),
+                source: Arc::new(e),
             })?;
             parse_mirror_properties(&content).map_err(|err| match err {
                 MirrorError::InvalidProperties { reason, .. } => MirrorError::InvalidProperties {
@@ -475,7 +502,10 @@ impl MirrorConfFile {
         } else {
             Err(MirrorError::Io {
                 path: self.path.clone(),
-                message: "mirror file not found".to_owned(),
+                source: Arc::new(std::io::Error::new(
+                    std::io::ErrorKind::NotFound,
+                    "mirror file not found",
+                )),
             })
         }
     }
