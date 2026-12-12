@@ -169,6 +169,12 @@ impl<C: Cache> Artifacts<C> {
     }
 
     #[must_use]
+    pub fn add_classifier(mut self, classifier: Classifier) -> Self {
+        self.classifiers.insert(classifier);
+        self
+    }
+
+    #[must_use]
     pub fn add_classifiers<I>(mut self, classifiers: I) -> Self
     where
         I: IntoIterator<Item = Classifier>,
@@ -186,6 +192,14 @@ impl<C: Cache> Artifacts<C> {
     #[must_use]
     pub fn with_artifact_types(mut self, artifact_types: Option<BTreeSet<Type>>) -> Self {
         self.artifact_types = artifact_types;
+        self
+    }
+
+    #[must_use]
+    pub fn add_artifact_type(mut self, artifact_type: Type) -> Self {
+        self.artifact_types
+            .get_or_insert_with(BTreeSet::new)
+            .insert(artifact_type);
         self
     }
 

@@ -493,3 +493,58 @@ fn main_artifacts_policy_and_artifacts_getters() {
     assert!(!arts.classpath_order());
     let _ = arts.cache();
 }
+
+#[tokio::test]
+async fn singular_builder_helpers_on_resolve_artifacts_and_fetch() {
+    use rustier::{Dependency, Mirror, Resolve, TreeMirror, parse_repository};
+
+    let dep: Dependency = "com.example:lib:1.0.0".parse().unwrap();
+    let repo = parse_repository("https://repo.example/maven").unwrap();
+    let mirror = Mirror::Tree(TreeMirror::new(
+        "https://mirror.example/maven",
+        vec!["https://repo.example/maven".to_owned()],
+    ));
+
+    let resolve = Resolve::with_cache(MockCache::new())
+        .no_mirrors()
+        .with_repositories(Vec::new())
+        .add_repository(repo.clone())
+        .add_mirror(mirror.clone())
+        .add_dependency(dep.clone());
+    assert_eq!(resolve.dependencies().len(), 1);
+    assert_eq!(resolve.repositories().len(), 1);
+    assert_eq!(resolve.mirrors().len(), 1);
+    let final_repos = resolve.final_repositories().unwrap();
+    assert_eq!(
+        final_repos[0].as_maven().unwrap().root_url(),
+        "https://mirror.example/maven"
+    );
+
+    let arts = Artifacts::with_cache(MockCache::new())
+        .add_classifier(Classifier::sources())
+        .add_classifier(Classifier::javadoc())
+        .add_artifact_type(Type::jar())
+        .add_artifact_type(Type::source());
+    assert_eq!(arts.classifiers().len(), 2);
+    assert_eq!(arts.artifact_types().unwrap().len(), 2);
+
+    let fetch = Fetch::with_cache(MockCache::new())
+        .no_mirrors()
+        .with_repositories(Vec::new())
+        .add_repository(repo)
+        .add_mirror(mirror)
+        .add_dependency(dep)
+        .add_classifier(Classifier::sources())
+        .add_artifact_type(Type::source());
+    assert_eq!(fetch.dependencies().len(), 1);
+    assert_eq!(fetch.repositories().len(), 1);
+    assert_eq!(fetch.mirrors().len(), 1);
+    assert!(fetch.classifiers().contains(&Classifier::sources()));
+    assert!(
+        fetch
+            .artifacts_builder()
+            .artifact_types()
+            .unwrap()
+            .contains(&Type::source())
+    );
+}

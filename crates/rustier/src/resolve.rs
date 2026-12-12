@@ -158,6 +158,12 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
+    pub fn add_dependency(mut self, dependency: Dependency) -> Self {
+        self.dependencies.push(dependency);
+        self
+    }
+
+    #[must_use]
     pub fn add_dependencies<I>(mut self, dependencies: I) -> Self
     where
         I: IntoIterator<Item = Dependency>,
@@ -200,6 +206,12 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
+    pub fn add_repository(mut self, repository: impl Repository + 'static) -> Self {
+        self.repositories.push(Arc::new(repository));
+        self
+    }
+
+    #[must_use]
     pub fn add_repositories<I>(mut self, repositories: I) -> Self
     where
         I: IntoIterator<Item = Arc<dyn Repository>>,
@@ -219,6 +231,12 @@ impl<C: Cache + 'static> Resolve<C> {
     pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
         self.mirrors = mirrors;
         self.mirror_conf_files.clear();
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirror(mut self, mirror: Mirror) -> Self {
+        self.mirrors.push(mirror);
         self
     }
 

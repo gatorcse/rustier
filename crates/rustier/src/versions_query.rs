@@ -112,6 +112,12 @@ impl<C: Cache> Versions<C> {
     }
 
     #[must_use]
+    pub fn add_repository(mut self, repository: impl Repository + 'static) -> Self {
+        self.repositories.push(Arc::new(repository));
+        self
+    }
+
+    #[must_use]
     pub fn add_repositories<I>(mut self, repositories: I) -> Self
     where
         I: IntoIterator<Item = Arc<dyn Repository>>,
@@ -131,6 +137,12 @@ impl<C: Cache> Versions<C> {
     pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
         self.mirrors = mirrors;
         self.mirror_conf_files.clear();
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirror(mut self, mirror: Mirror) -> Self {
+        self.mirrors.push(mirror);
         self
     }
 
@@ -174,7 +186,7 @@ impl<C: Cache> Versions<C> {
     }
 
     /// Queries all [`Self::final_repositories`] concurrently and returns per-repository outcomes.
-    pub async fn result(&self) -> Result<VersionsResult, CoursierError> {
+    pub async fn run_result(&self) -> Result<VersionsResult, CoursierError> {
         let repos = self.final_repositories()?;
         let logger = self.cache.logger();
         let results = with_logger(logger, None, async {
@@ -197,18 +209,47 @@ impl<C: Cache> Versions<C> {
     }
 
     /// Queries all [`Self::final_repositories`] and merges available versions.
+    ///
+    /// Returns [`CoursierError::MissingModule`] if no module was configured via
+    /// [`Self::with_module`], or [`CoursierError::VersionsLookup`] if repositories were
+    /// queried and every repository failed.
+    pub async fn run(&self) -> Result<CoreVersions, CoursierError> {
+        let Some(module) = self.module.as_ref() else {
+            return Err(CoursierError::MissingModule);
+        };
+        let res = self.run_result().await?;
+        if !res.results.is_empty() && res.results.iter().all(|(_, r)| r.is_err()) {
+            let per_repository_errors = res
+                .results
+                .into_iter()
+                .filter_map(|(repo, r)| r.err().map(|err| format!("{}: {err}", repo.repr())))
+                .collect();
+            return Err(CoursierError::VersionsLookup {
+                module: Box::new(module.clone()),
+                per_repository_errors,
+            });
+        }
+        Ok(res.versions())
+    }
+
+    /// Alias for [`Self::run_result`].
+    pub async fn result(&self) -> Result<VersionsResult, CoursierError> {
+        self.run_result().await
+    }
+
+    /// Alias for [`Self::run`].
     pub async fn versions(&self) -> Result<CoreVersions, CoursierError> {
-        Ok(self.result().await?.versions())
+        self.run().await
     }
 
-    /// Blocking wrapper around [`Self::result`].
+    /// Blocking wrapper around [`Self::run_result`].
     pub fn run_result_blocking(&self) -> Result<VersionsResult, CoursierError> {
-        block_on(self.result())
+        block_on(self.run_result())
     }
 
-    /// Blocking wrapper around [`Self::versions`].
+    /// Blocking wrapper around [`Self::run`].
     pub fn run_blocking(&self) -> Result<CoreVersions, CoursierError> {
-        block_on(self.versions())
+        block_on(self.run())
     }
 }
 

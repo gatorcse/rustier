@@ -1,16 +1,91 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use rustier_core::{Authentication, MavenRepository, Module, ModuleName, Organization, Repository};
-use rustier_versions::{ConstraintReconciliation, ModuleMatcher, ModuleMatchers};
+use rustier_core::{
+    Authentication, Configuration, Dependency, MavenRepository, Module, ModuleName, Organization,
+    Repository,
+};
+use rustier_versions::{
+    ConstraintReconciliation, ModuleMatcher, ModuleMatchers, VersionConstraint,
+};
 use url::Url;
 
-pub use rustier_core::parse::{
-    JavaOrScalaDependency, JavaOrScalaModule, parse_dependency, parse_dependency_params,
-    parse_dependency_with_config, parse_java_or_scala_dependency_params,
-    parse_java_or_scala_module, parse_module, parse_module_version, scala_binary_version,
-};
+pub use rustier_core::parse::{JavaOrScalaDependency, JavaOrScalaModule, scala_binary_version};
+
+/// Parses a module coordinate (`org:name`, `org::name`, or `org:::name`, optionally
+/// with `;k=v` attributes).
+pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, ParseError> {
+    Ok(rustier_core::parse::parse_java_or_scala_module(s)?)
+}
+
+/// Parses a module coordinate and resolves any Scala cross-version suffix against
+/// `default_scala_version`.
+pub fn parse_module(s: &str, default_scala_version: &str) -> Result<Module, ParseError> {
+    Ok(rustier_core::parse::parse_module(s, default_scala_version)?)
+}
+
+/// Parses `org:name:version` or `org::name:version` into `(Module, VersionConstraint)`.
+pub fn parse_module_version(
+    input: &str,
+    default_scala_version: &str,
+) -> Result<(Module, VersionConstraint), ParseError> {
+    Ok(rustier_core::parse::parse_module_version(
+        input,
+        default_scala_version,
+    )?)
+}
+
+/// Parses a dependency coordinate and its comma-separated parameters without resolving
+/// Scala cross-version suffixes.
+pub fn parse_java_or_scala_dependency_params(
+    input: &str,
+    default_configuration: Configuration,
+) -> Result<(JavaOrScalaDependency, BTreeMap<String, String>), ParseError> {
+    Ok(rustier_core::parse::parse_java_or_scala_dependency_params(
+        input,
+        default_configuration,
+    )?)
+}
+
+/// Parses a dependency coordinate and its comma-separated parameters, resolving Scala
+/// cross-version suffixes against `default_scala_version`.
+pub fn parse_dependency_params(
+    input: &str,
+    default_scala_version: &str,
+    default_configuration: Configuration,
+) -> Result<(Dependency, BTreeMap<String, String>), ParseError> {
+    Ok(rustier_core::parse::parse_dependency_params(
+        input,
+        default_scala_version,
+        default_configuration,
+    )?)
+}
+
+/// Parses a dependency coordinate (rejecting trailing extra parameters such as `url=...`).
+pub fn parse_dependency(
+    input: &str,
+    default_scala_version: &str,
+) -> Result<Dependency, ParseError> {
+    Ok(rustier_core::parse::parse_dependency(
+        input,
+        default_scala_version,
+    )?)
+}
+
+/// Parses a dependency coordinate with an explicit `default_configuration` (rejecting
+/// trailing extra parameters such as `url=...`).
+pub fn parse_dependency_with_config(
+    input: &str,
+    default_scala_version: &str,
+    default_configuration: Configuration,
+) -> Result<Dependency, ParseError> {
+    Ok(rustier_core::parse::parse_dependency_with_config(
+        input,
+        default_scala_version,
+        default_configuration,
+    )?)
+}
 
 use crate::error::ParseError;
 use crate::repositories::{LocalRepositories, Repositories};
@@ -182,9 +257,9 @@ pub fn parse_reconciliation(
 
     for input in inputs {
         match parse_module_version(input, default_scala_version) {
-            Err(reason) => errors.push(ParseError::InvalidReconciliation {
+            Err(err) => errors.push(ParseError::InvalidReconciliation {
                 input: (*input).to_owned(),
-                reason,
+                reason: err.to_string(),
             }),
             Ok((module, ver)) => {
                 let matchers = if module.organization.as_str() == "*"

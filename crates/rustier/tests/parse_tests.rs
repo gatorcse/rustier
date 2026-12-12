@@ -488,3 +488,55 @@ fn rule_parser_explicit_resolution_and_rules_lists() {
         .is_err()
     );
 }
+
+#[test]
+fn coordinate_parse_wrappers_and_error_conversions() {
+    use rustier::{
+        Configuration, CoursierError, Dependency, parse_dependency_params,
+        parse_dependency_with_config, parse_java_or_scala_dependency_params,
+        parse_java_or_scala_module, parse_module, parse_module_version,
+    };
+
+    fn assert_std_error<E: std::error::Error>(_: &E) {}
+
+    let mod_err = parse_module("bad", "2.13.16").unwrap_err();
+    assert_std_error(&mod_err);
+    assert!(matches!(mod_err, ParseError::Coordinate(_)));
+
+    let jsm_err = parse_java_or_scala_module("bad").unwrap_err();
+    assert!(matches!(jsm_err, ParseError::Coordinate(_)));
+
+    let mv_err = parse_module_version("bad", "2.13.16").unwrap_err();
+    assert!(matches!(mv_err, ParseError::Coordinate(_)));
+
+    let dep_err = parse_dependency("bad", "2.13.16").unwrap_err();
+    assert!(matches!(dep_err, ParseError::Coordinate(_)));
+
+    let dep_cfg_err =
+        parse_dependency_with_config("bad", "2.13.16", Configuration::compile()).unwrap_err();
+    assert!(matches!(dep_cfg_err, ParseError::Coordinate(_)));
+
+    let dep_params_err =
+        parse_dependency_params("bad", "2.13.16", Configuration::compile()).unwrap_err();
+    assert!(matches!(dep_params_err, ParseError::Coordinate(_)));
+
+    let jsd_err =
+        parse_java_or_scala_dependency_params("bad", Configuration::compile()).unwrap_err();
+    assert!(matches!(jsd_err, ParseError::Coordinate(_)));
+
+    // `?` conversion from both rustier::ParseError and rustier_core::ParseError into CoursierError.
+    fn via_parse_wrapper() -> Result<Dependency, CoursierError> {
+        Ok(parse_dependency("bad", "2.13.16")?)
+    }
+    fn via_from_str() -> Result<Dependency, CoursierError> {
+        Ok("bad".parse()?)
+    }
+    assert!(matches!(
+        via_parse_wrapper().unwrap_err(),
+        CoursierError::Parse(ParseError::Coordinate(_))
+    ));
+    assert!(matches!(
+        via_from_str().unwrap_err(),
+        CoursierError::Parse(ParseError::Coordinate(_))
+    ));
+}

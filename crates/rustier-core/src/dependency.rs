@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 
 use rustier_versions::VersionConstraint;
@@ -9,7 +10,9 @@ use rustier_versions::VersionConstraint;
 use crate::definitions::{
     Classifier, Configuration, Extension, Module, ModuleName, Organization, Publication, Type,
 };
+use crate::error::ParseError;
 use crate::exclusions::MinimizedExclusions;
+use crate::parse::scala::{JavaOrScalaDependency, JavaOrScalaModule};
 use crate::property::{PropertyValueLookup, apply_substitution};
 
 /// BOM (Bill of Materials) import attached to a dependency.
@@ -813,5 +816,44 @@ impl fmt::Display for Dependency {
             self.module.repr(),
             self.version_constraint.as_str()
         )
+    }
+}
+
+impl FromStr for Dependency {
+    type Err = ParseError;
+
+    /// Parses a pure Java dependency coordinate (`org:name:version`, optionally with
+    /// `:config` and inline `,key=val` parameters such as `classifier`, `ext`, `type`,
+    /// `exclude`, `bom`, or `override`).
+    ///
+    /// Rejects Scala cross-version coordinates (`::` / `:::`) with an explicit error
+    /// directing callers to [`crate::parse::parse_dependency`].
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let (java_or_scala, params) =
+            crate::parse::parse_java_or_scala_dependency_params(s, Configuration::empty())?;
+        if !params.is_empty() {
+            let params_str: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            return Err(ParseError::Message(format!(
+                "Unexpected parameter(s) not accepted at this point: {}",
+                params_str.join(", ")
+            )));
+        }
+        match java_or_scala {
+            JavaOrScalaDependency::Java { exclude, .. }
+                if exclude
+                    .iter()
+                    .any(|m| matches!(m, JavaOrScalaModule::Scala { .. })) =>
+            {
+                Err(ParseError::Message(format!(
+                    "Scala cross-version exclusion in '{s}' requires a Scala version; use parse_dependency instead"
+                )))
+            }
+            JavaOrScalaDependency::Java { .. } => {
+                Ok(java_or_scala.dependency_for_scala_version(""))
+            }
+            JavaOrScalaDependency::Scala { .. } => Err(ParseError::Message(format!(
+                "Scala cross-version dependency '{s}' requires a Scala version; use parse_dependency instead"
+            ))),
+        }
     }
 }

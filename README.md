@@ -40,7 +40,7 @@ HTTP transport uses `rustls` with platform root verification (no OpenSSL system 
 
 ### Resolve & Fetch Dependencies (Deterministic / Zero-Env)
 
-Use `FileCache::with_location` together with `Fetch::with_cache` (or `Resolve::with_cache`) for reproducible, environment-isolated resolution against Maven Central. Calling `run_result()` resolves the dependency graph and downloads artifacts in a single pass:
+Use `FileCache::with_location` together with `Fetch::with_cache` (or `Resolve::with_cache`) for reproducible, environment-isolated resolution against Maven Central. Java coordinates implement `FromStr` (`"org:name:version".parse()?`), while Scala cross-version coordinates (`::` / `:::`) use `parse_dependency`. Calling `run_result()` resolves the dependency graph and downloads artifacts in a single pass:
 
 ```rust no_run
 use rustier::{DEFAULT_SCALA_VERSION, Fetch, FileCache, parse_dependency};
@@ -51,7 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cache = FileCache::with_location("/tmp/rustier-cache");
 
     let result = Fetch::with_cache(cache)
-        .add_dependencies([dep])
+        .add_dependency(dep)
         .run_result()
         .await?;
 
@@ -63,19 +63,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Custom Repositories
+
+Use `add_repository` with `parse_repository(...)` to query additional Maven repositories or shorthands (`"google"`, `"jitpack"`, `file:///...`, or an HTTPS URL):
+
+```rust no_run
+use rustier::{Dependency, Fetch, FileCache, parse_repository};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let dep: Dependency = "com.google.guava:guava:33.3.1-jre".parse()?;
+    let files = Fetch::with_cache(FileCache::with_location("/tmp/rustier-cache"))
+        .add_repository(parse_repository("google")?)
+        .add_dependency(dep)
+        .run()
+        .await?;
+
+    println!("Fetched {} files", files.len());
+    Ok(())
+}
+```
+
 ### Synchronous / Blocking Usage
 
 If your application is not async, you do **not** need `tokio` in your own `Cargo.toml`—use the `*_blocking` wrappers (`run_blocking()`, `run_result_blocking()`):
 
 ```rust no_run
-use rustier::{DEFAULT_SCALA_VERSION, Fetch, FileCache, parse_dependency};
+use rustier::{Dependency, Fetch, FileCache};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dep = parse_dependency("org.slf4j:slf4j-api:2.0.16", DEFAULT_SCALA_VERSION)?;
+    let dep: Dependency = "org.slf4j:slf4j-api:2.0.16".parse()?;
     let cache = FileCache::with_location("/tmp/rustier-cache");
 
     let files = Fetch::with_cache(cache)
-        .add_dependencies([dep])
+        .add_dependency(dep)
         .run_blocking()?;
 
     println!("Fetched {} files", files.len());
@@ -88,14 +109,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 To load Coursier's environment configuration (`COURSIER_CACHE`, `COURSIER_REPOSITORIES`, `COURSIER_MIRRORS`, proxy env vars, and host OS/JDK profile activation), use `from_env()` on `Resolve`, `Fetch`, `Versions`, `Artifacts`, or `FileCache`, or capture an explicit [`CoursierEnv`](https://docs.rs/rustier/latest/rustier/struct.CoursierEnv.html) snapshot:
 
 ```rust no_run
-use rustier::{CoursierEnv, DEFAULT_SCALA_VERSION, parse_dependency};
+use rustier::{CoursierEnv, Dependency};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let env = CoursierEnv::from_process();
-    let dep = parse_dependency("com.google.guava:guava:33.3.1-jre", DEFAULT_SCALA_VERSION)?;
+    let env = CoursierEnv::from_env();
+    let dep: Dependency = "com.google.guava:guava:33.3.1-jre".parse()?;
 
-    let files = env.fetch().add_dependencies([dep]).run().await?;
+    let files = env.fetch().add_dependency(dep).run().await?;
     println!("Fetched {} artifacts", files.len());
     Ok(())
 }
@@ -104,12 +125,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ### List Available Versions
 
 ```rust no_run
-use rustier::{DEFAULT_SCALA_VERSION, Versions, parse_module};
+use rustier::{Module, Versions};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let module = parse_module("org.slf4j:slf4j-api", DEFAULT_SCALA_VERSION)?;
-    let versions = Versions::from_env().with_module(module).versions().await?;
+    let module: Module = "org.slf4j:slf4j-api".parse()?;
+    let versions = Versions::from_env().with_module(module).run().await?;
     println!("Latest: {}, total: {}", versions.latest, versions.available.len());
     Ok(())
 }

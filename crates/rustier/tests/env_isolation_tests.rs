@@ -440,9 +440,13 @@ fn new_constructors_read_env_vars_and_system_activation() {
     assert_eq!(files.len(), 3);
     assert!(files.iter().all(|p| p.starts_with(&fresh_cache_dir)));
 
-    // CoursierEnv::from_process() helpers build working Resolve / Versions / Fetch and apply_to_*.
-    let env_adapter = CoursierEnv::from_process();
+    // CoursierEnv::from_env() / ::from_process() helpers build working Resolve / Versions / Fetch and apply_to_*.
+    let env_adapter = CoursierEnv::from_env();
     assert!(env_adapter.warnings().is_empty());
+    assert_eq!(
+        CoursierEnv::from_process().file_cache().location(),
+        env_adapter.file_cache().location()
+    );
     assert_eq!(
         env_adapter.file_cache().location(),
         fresh_cache_dir.as_path()
@@ -553,22 +557,23 @@ fn subprocess_with_cache_has_zero_stderr_under_hostile_env() {
         "expected zero stderr under with_location + with_cache, got:\n{isolated_stderr}"
     );
 
-    // 2. CoursierEnv::from_process() under the same malformed env captures warnings without stderr.
+    // 2. CoursierEnv::from_env() under the same malformed env captures warnings without stderr.
     let env_out = run_child("coursier_env_silent");
     let env_stderr = String::from_utf8_lossy(&env_out.stderr);
     assert!(env_out.status.success());
     assert!(
         env_stderr.is_empty(),
-        "expected CoursierEnv::from_process() to emit zero stderr, got:\n{env_stderr}"
+        "expected CoursierEnv::from_env() to emit zero stderr, got:\n{env_stderr}"
     );
 
-    // 3. Sanity check: ::new() under the exact same malformed env emits COURSIER_REPOSITORIES warning on stderr.
-    let new_out = run_child("new_warns");
+    // 3. ::new() / ::from_env() builders under the same malformed env also emit zero stderr
+    // and silently fall back to Maven Central (callers wanting warnings use CoursierEnv::from_env()).
+    let new_out = run_child("new_silent_fallback");
     let new_stderr = String::from_utf8_lossy(&new_out.stderr);
     assert!(new_out.status.success());
     assert!(
-        new_stderr.contains("Ignoring COURSIER_REPOSITORIES"),
-        "expected Resolve::new() to warn on malformed COURSIER_REPOSITORIES, got stderr:\n{new_stderr}"
+        new_stderr.is_empty(),
+        "expected Resolve::new() to emit zero stderr on malformed COURSIER_REPOSITORIES, got stderr:\n{new_stderr}"
     );
 }
 
@@ -606,11 +611,20 @@ fn subprocess_env_isolation_child() {
             .unwrap();
         assert_eq!(files.len(), 1);
     } else if mode == "coursier_env_silent" {
-        let env = CoursierEnv::from_process();
+        let env = CoursierEnv::from_env();
         assert_eq!(env.warnings().len(), 1);
         assert!(env.warnings()[0].contains("COURSIER_REPOSITORIES"));
-    } else if mode == "new_warns" {
-        let _resolve = Resolve::new();
+    } else if mode == "new_silent_fallback" {
+        let resolve = Resolve::new();
+        assert_eq!(
+            resolve.repositories().len(),
+            Repositories::hard_coded_default_repositories().len()
+        );
+        assert_eq!(
+            resolve.repositories()[0].as_maven().unwrap().root_url(),
+            Repositories::central().root_url()
+        );
+        assert!(rustier::default_mirrors().is_empty());
     } else {
         panic!("unexpected RUSTIER_ENV_ISOLATION_CHILD mode: {mode:?}");
     }

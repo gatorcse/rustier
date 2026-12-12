@@ -39,3 +39,43 @@ fn java_or_scala_module_rejects_misplaced_colons() {
     assert!(parse_java_or_scala_module("org::name").is_ok());
     assert!(parse_java_or_scala_module("org:::name").is_ok());
 }
+
+#[test]
+fn module_from_str_pure_java_and_scala_rejection() {
+    use rustier_core::{Module, ParseError};
+
+    let m: Module = "org.slf4j:slf4j-api".parse().unwrap();
+    assert_eq!(m.organization.as_str(), "org.slf4j");
+    assert_eq!(m.name.as_str(), "slf4j-api");
+    assert!(m.attributes.is_empty());
+
+    let with_attrs: Module = "com.example:artifact;scalaVersion=2.13;platform=jvm"
+        .parse()
+        .unwrap();
+    assert_eq!(
+        with_attrs
+            .attributes
+            .get("scalaVersion")
+            .map(String::as_str),
+        Some("2.13")
+    );
+    assert_eq!(
+        with_attrs.attributes.get("platform").map(String::as_str),
+        Some("jvm")
+    );
+
+    let scala_bin_err: ParseError = "org.typelevel::cats-core".parse::<Module>().unwrap_err();
+    assert!(scala_bin_err.to_string().contains("parse_module"));
+    assert!(
+        scala_bin_err
+            .to_string()
+            .contains("parse_java_or_scala_module")
+    );
+
+    let scala_full_err = "org.scalameta:::semanticdb-scalac"
+        .parse::<Module>()
+        .unwrap_err();
+    assert!(scala_full_err.to_string().contains("parse_module"));
+
+    assert!("missing-colon".parse::<Module>().is_err());
+}

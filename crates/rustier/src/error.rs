@@ -236,9 +236,12 @@ pub enum MirrorError {
     InvalidMavenSettings { reason: String },
 }
 
-/// Errors produced while parsing repository specs, reconciliation rules, or resolution rules.
+/// Errors produced while parsing coordinates, repository specs, reconciliation rules, or resolution rules.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ParseError {
+    #[error(transparent)]
+    Coordinate(#[from] rustier_core::ParseError),
+
     #[error("Ivy repositories are not supported: {input}")]
     UnsupportedRepository { input: String },
 
@@ -286,6 +289,19 @@ impl ParseError {
     }
 }
 
+fn format_versions_lookup(module: &Module, per_repository_errors: &[String]) -> String {
+    let mut out = format!("Error fetching versions for {}", module.repr());
+    if !per_repository_errors.is_empty() {
+        out.push('\n');
+        let indented: Vec<String> = per_repository_errors
+            .iter()
+            .map(|e| format!("  {}", e.replace('\n', "\n  ")))
+            .collect();
+        out.push_str(&indented.join("\n"));
+    }
+    out
+}
+
 /// Top-level error returned by high-level [`Fetch`](crate::Fetch) and [`Versions`](crate::Versions) operations.
 #[derive(Clone, Debug, Error)]
 pub enum CoursierError {
@@ -295,8 +311,23 @@ pub enum CoursierError {
     Fetch(#[from] FetchError),
     #[error(transparent)]
     Mirror(#[from] MirrorError),
+    #[error(transparent)]
+    Parse(#[from] ParseError),
+    #[error("no module specified for versions query")]
+    MissingModule,
+    #[error("{}", format_versions_lookup(.module, .per_repository_errors))]
+    VersionsLookup {
+        module: Box<Module>,
+        per_repository_errors: Vec<String>,
+    },
     #[error("{0}")]
     Other(String),
+}
+
+impl From<rustier_core::ParseError> for CoursierError {
+    fn from(value: rustier_core::ParseError) -> Self {
+        Self::Parse(ParseError::Coordinate(value))
+    }
 }
 
 impl From<ResolutionError> for CoursierError {

@@ -129,6 +129,12 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
+    pub fn add_dependency(mut self, dependency: Dependency) -> Self {
+        self.resolve = self.resolve.add_dependency(dependency);
+        self
+    }
+
+    #[must_use]
     pub fn add_dependencies<I>(mut self, dependencies: I) -> Self
     where
         I: IntoIterator<Item = Dependency>,
@@ -159,6 +165,12 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
+    pub fn add_repository(mut self, repository: impl Repository + 'static) -> Self {
+        self.resolve = self.resolve.add_repository(repository);
+        self
+    }
+
+    #[must_use]
     pub fn add_repositories<I>(mut self, repositories: I) -> Self
     where
         I: IntoIterator<Item = Arc<dyn Repository>>,
@@ -176,6 +188,12 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     #[must_use]
     pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
         self.resolve = self.resolve.with_mirrors(mirrors);
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirror(mut self, mirror: Mirror) -> Self {
+        self.resolve = self.resolve.add_mirror(mirror);
         self
     }
 
@@ -269,6 +287,12 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
+    pub fn add_classifier(mut self, classifier: Classifier) -> Self {
+        self.artifacts = self.artifacts.add_classifier(classifier);
+        self
+    }
+
+    #[must_use]
     pub fn add_classifiers<I>(mut self, classifiers: I) -> Self
     where
         I: IntoIterator<Item = Classifier>,
@@ -286,6 +310,12 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     #[must_use]
     pub fn with_artifact_types(mut self, types: Option<BTreeSet<Type>>) -> Self {
         self.artifacts = self.artifacts.with_artifact_types(types);
+        self
+    }
+
+    #[must_use]
+    pub fn add_artifact_type(mut self, artifact_type: Type) -> Self {
+        self.artifacts = self.artifacts.add_artifact_type(artifact_type);
         self
     }
 

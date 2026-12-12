@@ -58,13 +58,13 @@ pub(crate) fn load_default_repositories_with_warnings() -> (Vec<Arc<dyn Reposito
 }
 
 /// Computes default repositories from `COURSIER_REPOSITORIES` or falls back to Maven Central.
+///
+/// Invalid `COURSIER_REPOSITORIES` values fall back silently to Maven Central; callers wanting
+/// parse warnings should use [`CoursierEnv::from_env()`](crate::CoursierEnv::from_env) and
+/// inspect [`CoursierEnv::warnings()`](crate::CoursierEnv::warnings).
 #[must_use]
 pub fn default_repositories() -> Vec<Arc<dyn Repository>> {
-    let (repos, warnings) = load_default_repositories_with_warnings();
-    for warning in warnings {
-        eprintln!("{warning}");
-    }
-    repos
+    load_default_repositories_with_warnings().0
 }
 
 /// Computes default mirror config files from `COURSIER_MIRRORS`, `default_config_dirs()`,
@@ -86,15 +86,16 @@ pub fn default_mirror_conf_files() -> Vec<MirrorConfFile> {
 }
 
 /// Loads default [`Mirror`]s from [`default_mirror_conf_files`].
+///
+/// Unreadable or invalid mirror files are skipped silently; callers wanting parse warnings
+/// should inspect [`CoursierEnv::from_env().warnings()`](crate::CoursierEnv::warnings) or load
+/// [`default_mirror_conf_files()`] directly.
 #[must_use]
 pub fn default_mirrors() -> Vec<Mirror> {
     let mut out = Vec::new();
     for file in default_mirror_conf_files() {
-        match file.mirrors() {
-            Ok(m) => out.extend(m),
-            Err(err) => {
-                eprintln!("Ignoring mirror file {}: {err}", file.path.display());
-            }
+        if let Ok(m) = file.mirrors() {
+            out.extend(m);
         }
     }
     out

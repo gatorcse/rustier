@@ -1,11 +1,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::str::FromStr;
 
 use rustier_versions::{Version, VersionConstraint};
 
 use crate::activation::Activation;
 use crate::dependency::{Dependency, Overrides};
+use crate::error::ParseError;
 use crate::orders::all_configurations;
+use crate::parse::scala::JavaOrScalaModule;
 use crate::property::{PropertyValueLookup, apply_substitution};
 use crate::validation::validate_coordinate;
 use crate::versions::{DateTime, Versions};
@@ -327,6 +330,24 @@ impl Module {
 impl fmt::Display for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.repr())
+    }
+}
+
+impl FromStr for Module {
+    type Err = ParseError;
+
+    /// Parses a pure Java module coordinate (`org:name`, optionally with `;k=v` attributes).
+    ///
+    /// Rejects Scala cross-version coordinates (`::` / `:::`) with an explicit error directing
+    /// callers to [`crate::parse::parse_module`] or
+    /// [`crate::parse::parse_java_or_scala_module`].
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match crate::parse::parse_java_or_scala_module(s)? {
+            JavaOrScalaModule::Java(module) => Ok(module),
+            JavaOrScalaModule::Scala { .. } => Err(ParseError::Message(format!(
+                "Scala cross-version module '{s}' requires a Scala version; use parse_module or parse_java_or_scala_module instead"
+            ))),
+        }
     }
 }
 
