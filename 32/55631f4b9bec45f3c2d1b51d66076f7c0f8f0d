@@ -1,0 +1,156 @@
+crates/rustier-cache/src/checksum.rs
+  h_1f1269b1d0739b 1,7,15,19-92,96,102,111,116,121,126,139,145,159,168,170-171
+crates/rustier-cache/src/clock.rs
+  h_1f1269b1d0739b 2,156-163
+crates/rustier-cache/src/credentials.rs
+  h_1f1269b1d0739b 239
+crates/rustier-cache/src/error.rs
+  h_1f1269b1d0739b 2,31,36-42,163,165-348,352-353,388-390,429,432-435
+crates/rustier-cache/src/file_cache.rs
+  h_1f1269b1d0739b 11,16,119,319-323,330-331,336-340,352-353,366-372,473,489,534-539,633-636,718-719,728,735,745,751,759,862,922,1233-1236,1238,1682,2124-2131,2133-2138,2149,2152,2156,2160,2166-2170,2303-2305
+crates/rustier-cache/src/lib.rs
+  h_1f1269b1d0739b 48-49
+crates/rustier-cache/src/locks.rs
+  h_1f1269b1d0739b 174-176
+crates/rustier-cache/src/policy.rs
+  h_1f1269b1d0739b 3,43-50
+crates/rustier-cache/src/transport.rs
+  h_1f1269b1d0739b 64-74
+crates/rustier-cache/tests/file_cache_checksum_tests.rs
+  h_1f1269b1d0739b 8,39,42,85,96,103
+crates/rustier-cache/tests/file_cache_http_tests.rs
+  h_1f1269b1d0739b 75,430
+crates/rustier-cache/tests/file_cache_lock_and_integration_tests.rs
+  h_1f1269b1d0739b 38,79
+crates/rustier-cache/tests/file_cache_policy_tests.rs
+  h_1f1269b1d0739b 78,97,466,526
+crates/rustier-cache/tests/file_cache_transport_tests.rs
+  h_1f1269b1d0739b 496-497,601-602,613-614,625,740
+crates/rustier-cache/tests/file_cache_ttl_tests.rs
+  h_1f1269b1d0739b 51,190
+crates/rustier-cache/tests/parsers_and_credentials_tests.rs
+  h_1f1269b1d0739b 5-8,123-141,314,319,321,336,341,343
+crates/rustier-core/src/definitions.rs
+  h_1f1269b1d0739b 1,52-63,155,157,162-173,207,209,214-225,619-632
+crates/rustier-core/src/dependency.rs
+  h_1f1269b1d0739b 720,722-724,727,729,763,765,861-872
+crates/rustier-core/src/error.rs
+  h_1f1269b1d0739b 16-17,41-63
+crates/rustier-core/src/graph.rs
+  h_1f1269b1d0739b 126-127,234
+crates/rustier-core/src/lib.rs
+  h_1f1269b1d0739b 86
+crates/rustier-core/src/maven/attributes.rs
+  h_1f1269b1d0739b 9
+crates/rustier-core/src/maven/pom.rs
+  h_1f1269b1d0739b 3,155-156,158
+crates/rustier-core/src/maven/repository.rs
+  h_1f1269b1d0739b 10,23-30,32-33,42,175,182-183,195,198,200,202,209,213,215,217,225,241,243,246-248,413,457,493,512-516,521,545
+crates/rustier-core/src/repository.rs
+  h_1f1269b1d0739b 14,91,106,115-128,131,133,151,158,168,187,194,198,207,211,214,217-218,222-225,228-234,306,316,324,336-339
+crates/rustier-core/src/resolution.rs
+  h_1f1269b1d0739b 361,467,486-488,604,2181,2200-2202
+crates/rustier-core/src/resolution_process.rs
+  h_1f1269b1d0739b 8,18,84-86,146,154,157,200,210,230-233,250,253,256,261,263,267,289-291,297
+crates/rustier-core/src/versions.rs
+  h_1f1269b1d0739b 2,44-53
+crates/rustier-core/tests/activation_tests.rs
+  h_1f1269b1d0739b 4,7,11
+crates/rustier-core/tests/central_tests.rs
+  h_1f1269b1d0739b 13-14,81,87,94-95,366-368,386-388,408
+crates/rustier-core/tests/resolution_tests.rs
+  h_1f1269b1d0739b 15,38-44,602,606,628,681-685,714-715,738-743,761-766,784-789,803,818-824,834-839,855-856,872-878,898-899,922-923,953,965-966,982-983,997,1009-1010,1034-1039,1069,1071-1075,1091,1105-1107,1124-1126,1143-1144,1213-1215,1229-1232,1246-1249,1591,1726,1731-1733,1744,1749-1751,1861-1862,1956-1962,1995-1996
+crates/rustier-core/tests/versions_tests.rs
+  h_1f1269b1d0739b 2,69
+crates/rustier-versions/README.md
+  h_1f1269b1d0739b 10,16
+crates/rustier-versions/src/big_uint.rs
+  h_1f1269b1d0739b 1,127-138
+crates/rustier-versions/src/compatibility.rs
+  h_1f1269b1d0739b 3,5,9,29-55,58,60,70-82,118,129,145,161,227,279-301
+crates/rustier-versions/src/constraint.rs
+  h_1f1269b1d0739b 1,4,7,9-10,35,39-44,330-355,368
+crates/rustier-versions/src/interval.rs
+  h_1f1269b1d0739b 3,5,34-39,211-219
+crates/rustier-versions/src/latest.rs
+  h_1f1269b1d0739b 2-4,66-74
+crates/rustier-versions/src/lib.rs
+  h_1f1269b1d0739b 12,18,45,50,53
+crates/rustier-versions/src/parse.rs
+  h_1f1269b1d0739b 1-2,4,6-10,12-15,19,21-24,26-28,30,32-51,53-69,71-83,85,87-107,109-112,114-136,138-140,144-145,147,149-151,153-155,157-161,163-169,171,173-174,176-186,188,190-201,203
+crates/rustier-versions/src/reconciliation.rs
+  h_1f1269b1d0739b 1-4,9,12,23-33,67-82
+crates/rustier-versions/src/version.rs
+  h_1f1269b1d0739b 1,5,7,289,300,475-486,721-746
+crates/rustier-versions/tests/latest_tests.rs
+  h_1f1269b1d0739b 1,49-52,58
+crates/rustier-versions/tests/version_compatibility_tests.rs
+  h_1f1269b1d0739b 1-28
+crates/rustier-versions/tests/version_constraint_tests.rs
+  h_1f1269b1d0739b 3,7-18,20-21,23-30,34,44,56,68,148-149,157-158,165-167,173-175,182-184,191-193,201-203,210-212,267,302-303,309-311,320-321
+crates/rustier-versions/tests/version_interval_tests.rs
+  h_1f1269b1d0739b 1-8,168,174,180,193-196,199,208,217,226,235,248,255,262,269,277,284,291,298,306,310,314,322,330-334,337,346,355,364,377,381,383,387,389
+crates/rustier-versions/tests/version_tokenizer_tests.rs
+  h_1f1269b1d0739b 3,7,13-29,33,44,116
+crates/rustier/src/artifacts.rs
+  h_1f1269b1d0739b 2,62-75,174-178
+crates/rustier/src/defaults.rs
+  h_1f1269b1d0739b 13,29,39,57
+crates/rustier/src/error.rs
+  h_1f1269b1d0739b 4,11,29,42,204,226,228-233,248-291,362,382,388,394,408
+crates/rustier/src/fetch.rs
+  h_1f1269b1d0739b 2,18,30-38,136-139,175-178,205-208,229-232,405,418,423,428
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 45,94,107,117-118,123-124
+crates/rustier/src/mirror.rs
+  h_1f1269b1d0739b 5,107-114,148-154,157-158,192-196,200,443-450,491,505-508
+crates/rustier/src/params.rs
+  h_1f1269b1d0739b 2,445-454
+crates/rustier/src/parse.rs
+  h_1f1269b1d0739b 91,108,125,127,129,131,138,140,142,144,146,148,150,152,154,156,158,160
+crates/rustier/src/print.rs
+  h_1f1269b1d0739b 2,16-17,59,70-85,94-105,107-120,122-155,157-165,167-186,188-189,191-206,208-225,227-228,230-231,233-292,294,296-301,303-306,308-309,311-318,320-322,324-334,336-347,349-384,386-400,402-433,435-437,439-454,456-459,461-467,470-473,475-497,500-512,514-515,517-521,523-533,535-541,543-544
+crates/rustier/src/repositories.rs
+  h_1f1269b1d0739b 7-143
+crates/rustier/src/resolve.rs
+  h_1f1269b1d0739b 2,26,51-64,99,171-175,222-226,253-257,278-282,322-331
+crates/rustier/src/rule.rs
+  h_1f1269b1d0739b 2,7-8,572,719-731
+crates/rustier/src/tree.rs
+  h_1f1269b1d0739b 2,14-22
+crates/rustier/src/versions_query.rs
+  h_1f1269b1d0739b 2,7,13,15,27-39,74,123-127,154-158,179-183,212,236-237,239,241,250,259,264,269,274,282
+crates/rustier/tests/classpath_order_tests.rs
+  h_1f1269b1d0739b 9,14
+crates/rustier/tests/common/mod.rs
+  h_1f1269b1d0739b 13-15,195,203-209,211-213
+crates/rustier/tests/differential_tests.rs
+  h_1f1269b1d0739b 11-12,132,149,189,206,787,914,983
+crates/rustier/tests/env_isolation_tests.rs
+  h_1f1269b1d0739b 11-12,261,265,280,290,308,631,635
+crates/rustier/tests/fetch_and_artifacts_tests.rs
+  h_1f1269b1d0739b 9-10,16,173,180,199,221,228,308,343
+crates/rustier/tests/mirror_tests.rs
+  h_1f1269b1d0739b 8-10,96,269,272
+crates/rustier/tests/parse_tests.rs
+  h_1f1269b1d0739b 6-9,26,30,34,38,42,46,50,54,58,62,66,68,71,75,79,83,87,101,105,109,178,189,192-193,495-497,527-528,531,536,540
+crates/rustier/tests/resolve_rules_tests.rs
+  h_1f1269b1d0739b 9-11,17,111,138
+crates/rustier/tests/resolve_tests.rs
+  h_1f1269b1d0739b 12-13,22,62,125-127,213-214,624,677
+crates/rustier/tests/tree_tests.rs
+  h_1f1269b1d0739b 7,25,30,69,81,87,97,105,123,131,140
+crates/rustier/tests/versions_tests.rs
+  h_1f1269b1d0739b 7,13,103,110,118,148,156,191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3255631f4b9bec45f3c2d1b51d66076f7c0f8f0d",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
