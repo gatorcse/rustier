@@ -1,0 +1,68 @@
+CHANGELOG.md
+  h_1f1269b1d0739b 10-16
+Cargo.toml
+  h_1f1269b1d0739b 23
+README.md
+  h_1f1269b1d0739b 89
+crates/rustier-cache/Cargo.toml
+  h_1f1269b1d0739b 19,37
+crates/rustier-cache/README.md
+  h_1f1269b1d0739b 13,15,19
+crates/rustier-cache/src/lib.rs
+  h_1f1269b1d0739b 34-45
+crates/rustier-core/src/lib.rs
+  h_1f1269b1d0739b 57-63,65,67-72,95-98,104-108,110
+crates/rustier-core/src/maven/repository.rs
+  h_1f1269b1d0739b 21,209,218,225,267-268,274-275,545
+crates/rustier-core/src/repository.rs
+  h_1f1269b1d0739b 15,158-162,191-193,212-215,330,340-343
+crates/rustier-core/src/resolution.rs
+  h_1f1269b1d0739b 147,777-779,900-926
+crates/rustier-core/src/resolution_process.rs
+  h_1f1269b1d0739b 218-219,230-233,250,252-254,259,262,267,269-270
+crates/rustier-core/src/versions.rs
+  h_1f1269b1d0739b 63-69
+crates/rustier-core/tests/central_tests.rs
+  h_1f1269b1d0739b 12-14,224,400
+crates/rustier-core/tests/property_expr_tests.rs
+  h_1f1269b1d0739b 3
+crates/rustier-core/tests/resolution_tests.rs
+  h_1f1269b1d0739b 11,15,582,620,660,686,720,724,888,912,934,1633,1638,1646,1667,1671
+crates/rustier-versions/src/lib.rs
+  h_1f1269b1d0739b 33-42
+crates/rustier/Cargo.toml
+  h_1f1269b1d0739b 13-16,21,29
+crates/rustier/src/artifacts.rs
+  h_1f1269b1d0739b 12,454,460
+crates/rustier/src/fetch.rs
+  h_1f1269b1d0739b 16,424,430
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 14-20,72-73,75-77,79,81,85,87-88,130-132
+crates/rustier/src/params.rs
+  h_1f1269b1d0739b 28-30,109-110
+crates/rustier/src/resolve.rs
+  h_1f1269b1d0739b 8-11,15,760,771
+crates/rustier/src/tree.rs
+  h_1f1269b1d0739b 10-25
+crates/rustier/src/versions_query.rs
+  h_1f1269b1d0739b 10,224,270,276
+crates/rustier/tests/common/mod.rs
+  h_1f1269b1d0739b 375
+crates/rustier/tests/differential_tests.rs
+  h_1f1269b1d0739b 128,145
+crates/rustier/tests/parse_tests.rs
+  h_1f1269b1d0739b 184
+crates/rustier/tests/tree_tests.rs
+  h_1f1269b1d0739b 136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "21fd8146ca9717d58691caaddd5566cd31f7aec6",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
