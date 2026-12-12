@@ -60,7 +60,7 @@ pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, ParseErr
     let name_err = validate_coordinate(name_raw, "module name").err();
     match (org_err, name_err) {
         (Some(e1), Some(e2)) => return Err(ParseError::Message(format!("{e1}, {e2}"))),
-        (Some(e), None) | (None, Some(e)) => return Err(ParseError::Message(e)),
+        (Some(e), None) | (None, Some(e)) => return Err(e),
         (None, None) => {}
     }
 

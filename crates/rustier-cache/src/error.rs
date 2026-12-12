@@ -26,6 +26,7 @@ fn format_opt_realm(file: &str, realm: Option<&str>) -> String {
 }
 
 /// Errors produced while resolving, reading, validating, or downloading cached artifacts.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ArtifactError {
     #[error("download error: {reason}")]
@@ -184,6 +185,7 @@ fn format_parse_errors(errors: &[CacheParseError]) -> String {
 }
 
 /// Errors produced when parsing cache policies, durations, or credentials.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum CacheParseError {
     #[error("unrecognized cache policy: {value}")]

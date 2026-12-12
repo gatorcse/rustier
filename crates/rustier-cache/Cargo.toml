@@ -10,6 +10,9 @@ description = "Async Coursier v1-compatible disk cache and HTTP/file fetcher por
 keywords = ["maven", "coursier", "cache", "artifact", "jvm"]
 categories = ["caching", "asynchronous", "development-tools"]
 
+[features]
+test-util = []
+
 [dependencies]
 rustier-core.workspace = true
 thiserror.workspace = true
@@ -30,6 +33,7 @@ hex.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
+rustier-cache = { path = ".", features = ["test-util"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }

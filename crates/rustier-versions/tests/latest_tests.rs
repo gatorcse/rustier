@@ -47,19 +47,13 @@ fn as_str() {
 #[test]
 fn version_constraint() {
     let c0 = VersionParse::version_constraint("RELEASE");
-    assert_eq!(
-        c0,
-        VersionConstraint::from_latest("RELEASE", Latest::Release)
-    );
+    assert_eq!(c0.as_str(), "RELEASE");
     assert_eq!(c0.latest(), Some(Latest::Release));
     assert!(c0.preferred().is_none());
     assert_eq!(c0.generate_string(), "latest.release");
 
     let c0 = VersionParse::version_constraint("LATEST");
-    assert_eq!(
-        c0,
-        VersionConstraint::from_latest("LATEST", Latest::Integration)
-    );
+    assert_eq!(c0.as_str(), "LATEST");
     assert_eq!(c0.latest(), Some(Latest::Integration));
     assert!(c0.preferred().is_none());
     assert_eq!(c0.generate_string(), "latest.integration");

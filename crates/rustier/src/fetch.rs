@@ -33,14 +33,14 @@ impl Default for Fetch<FileCache, FileCache> {
 }
 
 impl Fetch<FileCache, FileCache> {
-    /// Creates a [`Fetch`] builder initialized from environment defaults, sharing a single
-    /// [`FileCache::from_env()`] instance between dependency resolution and artifact downloading.
+    /// Creates a [`Fetch`] builder backed by [`FileCache::new()`] with deterministic
+    /// zero-env defaults (Maven Central only, no ambient mirror config files, and
+    /// [`ResolutionParams::new()`]).
     ///
-    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
-    /// for deterministic zero-env fetching.
+    /// Use [`Self::from_env`] to load ambient Coursier/proxy environment settings.
     #[must_use]
     pub fn new() -> Self {
-        Self::from_env()
+        Self::with_cache(FileCache::new())
     }
 
     /// Creates a [`Fetch`] builder initialized from environment defaults, sharing a single

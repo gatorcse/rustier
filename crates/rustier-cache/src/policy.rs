@@ -4,6 +4,7 @@ use std::fmt;
 use crate::error::CacheParseError;
 
 /// Artifact resolution and cache update policy (port of `coursier.cache.CachePolicy`).
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CachePolicy {
     /// Only pick local files, possibly from cache; never download.

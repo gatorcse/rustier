@@ -93,9 +93,10 @@ pub use orders::{
     actual_configuration, all_configurations, parent_configurations, with_fallback_config,
 };
 pub use property::{LayeredProperties, PropertyExpr, PropertyValueLookup, apply_substitution};
+#[cfg(any(test, feature = "test-util"))]
+pub use repository::TestRepository;
 pub use repository::{
     ArtifactFetch, ArtifactSource, ArtifactSourceRef, BoxFuture, Repository, SyncArtifactFetch,
-    TestRepository, block_on_ready,
 };
 pub use resolution::{ModuleVersionConstraint, Resolution, default_filter, default_types};
 pub use resolution_process::{DEFAULT_MAX_ITERATIONS, FetchResult, ResolutionProcess};

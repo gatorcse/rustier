@@ -1,3 +1,4 @@
+#[cfg(any(test, feature = "test-util"))]
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
@@ -20,7 +21,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// # Panics
 /// Panics if `future` yields [`Poll::Pending`], since sans-IO synchronous
 /// drivers must use [`SyncArtifactFetch`] or a real async executor.
-pub fn block_on_ready<F: Future>(future: F) -> F::Output {
+pub(crate) fn block_on_ready<F: Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let waker = Waker::noop();
     let mut cx = Context::from_waker(waker);
@@ -209,6 +210,7 @@ async fn from_interval<R: Repository + ?Sized>(
 }
 
 /// In-memory repository mapping `(Module, VersionConstraint)` to [`Project`]s for unit tests.
+#[cfg(any(test, feature = "test-util"))]
 #[derive(Clone, Debug)]
 pub struct TestRepository {
     projects: Arc<HashMap<(Module, VersionConstraint), Project>>,
@@ -216,6 +218,7 @@ pub struct TestRepository {
     name: String,
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl TestRepository {
     /// Creates a [`TestRepository`] from a map of `(Module, VersionConstraint) -> Project`.
     #[must_use]
@@ -252,6 +255,7 @@ impl TestRepository {
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl ArtifactSource for TestRepository {
     fn repr(&self) -> String {
         self.name.clone()
@@ -267,6 +271,7 @@ impl ArtifactSource for TestRepository {
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl Repository for TestRepository {
     fn find<'a>(
         &'a self,

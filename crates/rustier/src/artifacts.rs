@@ -65,14 +65,13 @@ impl Default for Artifacts<FileCache> {
 }
 
 impl Artifacts<FileCache> {
-    /// Creates an [`Artifacts`] builder initialized from environment defaults via
-    /// [`FileCache::from_env()`].
+    /// Creates an [`Artifacts`] builder backed by [`FileCache::new()`] with deterministic
+    /// zero-env defaults (ignoring ambient `COURSIER_*` and proxy environment variables).
     ///
-    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
-    /// for deterministic zero-env artifact downloading.
+    /// Use [`Self::from_env`] to load ambient Coursier/proxy environment settings.
     #[must_use]
     pub fn new() -> Self {
-        Self::from_env()
+        Self::with_cache(FileCache::new())
     }
 
     /// Creates an [`Artifacts`] builder initialized from environment defaults via

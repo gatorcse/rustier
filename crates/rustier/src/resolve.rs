@@ -54,13 +54,14 @@ impl Default for Resolve<FileCache> {
 }
 
 impl Resolve<FileCache> {
-    /// Creates a [`Resolve`] builder initialized from environment defaults.
+    /// Creates a [`Resolve`] builder backed by [`FileCache::new()`] with deterministic
+    /// zero-env defaults (Maven Central only, no ambient mirror config files, and
+    /// [`ResolutionParams::new()`]).
     ///
-    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
-    /// for deterministic zero-env resolution.
+    /// Use [`Self::from_env`] to load ambient Coursier/proxy environment settings.
     #[must_use]
     pub fn new() -> Self {
-        Self::from_env()
+        Self::with_cache(FileCache::new())
     }
 
     /// Creates a [`Resolve`] builder initialized from environment defaults (`FileCache::from_env()`,

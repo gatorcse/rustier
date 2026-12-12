@@ -5,33 +5,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{MockResponse, MockServer, RecordingLogger};
+use rustier_cache::test_util::{HoldOff, HostThrottle};
 use rustier_cache::{
-    ArtifactError, CachePolicy, DirectCredentials, FileCache, FixedClock, HostThrottle,
-    SystemClock, is_retryable_status, parse_http_date, parse_retry_after,
-    parse_www_authenticate_realm,
+    ArtifactError, CachePolicy, DirectCredentials, FileCache, FixedClock, SystemClock,
 };
 use rustier_core::{Artifact, Authentication};
-
-#[test]
-fn http_date_retry_after_and_realm_helpers() {
-    let ts1 = parse_http_date("Wed, 09 Jan 2019 18:50:09 GMT").unwrap();
-    let ts2 = parse_http_date("Wed, 09 Jan 2019 18:50:09 Z").unwrap();
-    let ts3 = parse_http_date("Wed, 09 Jan 2019 18:50:09 UTC").unwrap();
-    assert_eq!(ts1, ts2);
-    assert_eq!(ts1, ts3);
-
-    assert_eq!(
-        parse_retry_after("7", 1_000_000),
-        Some(Duration::from_secs(7))
-    );
-    assert_eq!(
-        parse_www_authenticate_realm(r#"Basic realm="Sonatype Nexus Repository Manager""#),
-        Some("Sonatype Nexus Repository Manager".to_owned())
-    );
-    assert!(is_retryable_status(429));
-    assert!(is_retryable_status(503));
-    assert!(!is_retryable_status(404));
-}
 
 #[tokio::test]
 async fn redirects_auth_challenges_203_user_agent_429_and_503() {
@@ -174,12 +152,12 @@ async fn redirects_auth_challenges_203_user_agent_429_and_503() {
     );
     assert!(matches!(
         unit_throttle.hold_off("https://example.com/a"),
-        rustier_cache::HoldOff::Wait(_)
+        HoldOff::Wait(_)
     ));
     fixed.advance(Duration::from_millis(60));
     assert_eq!(
         unit_throttle.hold_off("https://example.com/a"),
-        rustier_cache::HoldOff::Clear
+        HoldOff::Clear
     );
 
     let throttle = Arc::new(HostThrottle::new(

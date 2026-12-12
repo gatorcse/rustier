@@ -163,7 +163,7 @@ fn checksum_formats_and_persisted_digest() {
 
     let persisted = persisted_digest(&cache, "SHA-1", &artifact_path).unwrap();
     assert_eq!(persisted, computed);
-    let sidecar = rustier_cache::auxiliary_file(&artifact_path, "SHA-1.computed");
+    let sidecar = rustier_cache::test_util::auxiliary_file(&artifact_path, "SHA-1.computed");
     assert_eq!(std::fs::read(&sidecar).unwrap(), computed);
 }
 
@@ -239,41 +239,6 @@ repo1.auto=true
     assert_eq!(file_creds[0].host, "https://repo.example.com:8443");
     assert_eq!(file_creds[0].realm.as_deref(), Some("Nexus"));
     assert!(file_creds[0].pass_on_redirect);
-}
-
-#[test]
-fn timeout_env_parsing_distinguishes_invalid_from_disabled() {
-    assert_eq!(rustier_cache::parse_timeout_env_value("30"), None);
-    assert_eq!(rustier_cache::parse_timeout_env_value("abc"), None);
-    assert_eq!(rustier_cache::parse_timeout_env_value(""), None);
-    assert_eq!(rustier_cache::parse_timeout_env_value("0"), Some(None));
-    assert_eq!(rustier_cache::parse_timeout_env_value("0s"), Some(None));
-    assert_eq!(rustier_cache::parse_timeout_env_value("inf"), Some(None));
-    assert_eq!(
-        rustier_cache::parse_timeout_env_value("45s"),
-        Some(Some(Duration::from_secs(45)))
-    );
-    assert_eq!(
-        rustier_cache::parse_timeout_env_value("250ms"),
-        Some(Some(Duration::from_millis(250)))
-    );
-
-    assert_eq!(rustier_cache::parse_max_wait_env_value("30"), None);
-    assert_eq!(rustier_cache::parse_max_wait_env_value("abc"), None);
-    assert_eq!(rustier_cache::parse_max_wait_env_value(""), None);
-    assert_eq!(
-        rustier_cache::parse_max_wait_env_value("0"),
-        Some(Some(Duration::ZERO))
-    );
-    assert_eq!(
-        rustier_cache::parse_max_wait_env_value("0s"),
-        Some(Some(Duration::ZERO))
-    );
-    assert_eq!(rustier_cache::parse_max_wait_env_value("inf"), Some(None));
-    assert_eq!(
-        rustier_cache::parse_max_wait_env_value("5s"),
-        Some(Some(Duration::from_secs(5)))
-    );
 }
 
 #[test]

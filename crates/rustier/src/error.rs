@@ -11,6 +11,7 @@ use crate::print::{Colors, Print, RenderModuleVersionFn};
 use crate::rule::{UnsatisfiableRule, UnsatisfiedRule};
 
 /// Errors produced by [`Resolve`](crate::Resolve).
+#[non_exhaustive]
 #[derive(Clone, Error)]
 pub enum ResolutionError {
     #[error("Maximum number of iterations reached")]
@@ -138,7 +139,7 @@ impl ResolutionError {
 
     /// Collapses one or more errors into a single [`ResolutionError`].
     #[must_use]
-    pub fn from_errors(errors: Vec<Self>) -> Self {
+    pub(crate) fn from_errors(errors: Vec<Self>) -> Self {
         let mut flat = Vec::new();
         for err in errors {
             flat.extend(err.flatten());
@@ -186,6 +187,7 @@ fn format_several(errors: &[ResolutionError]) -> String {
 }
 
 /// Errors produced while downloading artifacts in [`Artifacts`](crate::Artifacts) / [`Fetch`](crate::Fetch).
+#[non_exhaustive]
 #[derive(Clone, Debug, Error)]
 pub enum FetchError {
     #[error("{}", format_downloading_artifacts(.errors))]
@@ -218,6 +220,7 @@ fn format_parse_errors(errors: &[ParseError]) -> String {
 }
 
 /// Errors produced while loading or parsing repository mirror configurations.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum MirrorError {
     #[error("failed to read mirror file {}: {message}", path.display())]
@@ -237,6 +240,7 @@ pub enum MirrorError {
 }
 
 /// Errors produced while parsing coordinates, repository specs, reconciliation rules, or resolution rules.
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ParseError {
     #[error(transparent)]
@@ -303,6 +307,7 @@ fn format_versions_lookup(module: &Module, per_repository_errors: &[String]) -> 
 }
 
 /// Top-level error returned by high-level [`Fetch`](crate::Fetch) and [`Versions`](crate::Versions) operations.
+#[non_exhaustive]
 #[derive(Clone, Debug, Error)]
 pub enum CoursierError {
     #[error(transparent)]

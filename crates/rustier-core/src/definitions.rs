@@ -251,7 +251,7 @@ impl Module {
         organization: Organization,
         name: ModuleName,
         attributes: BTreeMap<String, String>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, crate::error::ParseError> {
         validate_coordinate(&organization.0, "organization")?;
         validate_coordinate(&name.0, "module name")?;
         Ok(Self {
@@ -547,7 +547,7 @@ pub struct SnapshotVersioning {
 }
 
 /// HTTP authentication settings for a repository or artifact.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Authentication {
     pub user: Option<String>,
     pub password: Option<String>,
@@ -556,6 +556,25 @@ pub struct Authentication {
     pub realm: Option<String>,
     pub https_only: bool,
     pub pass_on_redirect: bool,
+}
+
+impl fmt::Debug for Authentication {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_headers: Vec<(&str, &str)> = self
+            .http_headers
+            .iter()
+            .map(|(k, _)| (k.as_str(), "<redacted>"))
+            .collect();
+        f.debug_struct("Authentication")
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("http_headers", &redacted_headers)
+            .field("optional", &self.optional)
+            .field("realm", &self.realm)
+            .field("https_only", &self.https_only)
+            .field("pass_on_redirect", &self.pass_on_redirect)
+            .finish()
+    }
 }
 
 impl Authentication {
@@ -700,5 +719,26 @@ impl Project {
     #[must_use]
     pub fn all_configurations(&self) -> BTreeMap<Configuration, BTreeSet<Configuration>> {
         all_configurations(&self.configurations)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Authentication;
+
+    #[test]
+    fn authentication_debug_redacts_secrets() {
+        let mut auth = Authentication::from_user_pass("alice", "super-secret-pass");
+        auth.http_headers.push((
+            "Authorization".to_owned(),
+            "Bearer top-secret-token".to_owned(),
+        ));
+
+        let rendered = format!("{auth:?}");
+        assert!(!rendered.contains("super-secret-pass"));
+        assert!(!rendered.contains("top-secret-token"));
+        assert!(rendered.contains("alice"));
+        assert!(rendered.contains("Authorization"));
+        assert!(rendered.contains("<redacted>"));
     }
 }

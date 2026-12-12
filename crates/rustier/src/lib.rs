@@ -3,11 +3,11 @@
 //!
 //! # Deterministic vs. Process Environment Builders
 //!
-//! - Use [`FileCache::with_location`] with [`Resolve::with_cache`], [`Fetch::with_cache`],
-//!   [`Versions::with_cache`], or [`Artifacts::with_cache`] for reproducible, zero-env builds
-//!   (Maven Central only, no ambient mirror files or host OS/JDK reads).
+//! - Use [`Resolve::new`], [`Fetch::new`], [`Versions::new`], [`Artifacts::new`],
+//!   [`FileCache::new`], or `::with_cache` / [`FileCache::with_location`] for reproducible,
+//!   zero-env builds (Maven Central only, no ambient mirror files or host OS/JDK reads).
 //! - Use [`CoursierEnv::from_env`] (or [`Resolve::from_env`], [`Fetch::from_env`],
-//!   [`Versions::from_env`], [`Artifacts::from_env`], and their `::new()` aliases) when you
+//!   [`Versions::from_env`], [`Artifacts::from_env`], [`FileCache::from_env`]) when you
 //!   want `COURSIER_CACHE`, `COURSIER_REPOSITORIES`, `COURSIER_MIRRORS`, proxy variables, and
 //!   host OS/JDK profile activation.
 //!

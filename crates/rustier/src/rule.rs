@@ -7,6 +7,7 @@ use crate::error::ResolutionError;
 use crate::print::{Colors, Print};
 
 /// Action taken when a [`Rule`] detects an unsatisfied condition.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RuleResolution {
     #[default]
@@ -16,6 +17,7 @@ pub enum RuleResolution {
 }
 
 /// Resolution-level rule enforced after convergence (`coursier.params.rule.Rule`).
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Rule {
     AlwaysFail(AlwaysFail),
@@ -90,6 +92,7 @@ impl Rule {
 }
 
 /// Outcome of enforcing a [`Rule`] via [`Rule::enforce`].
+#[non_exhaustive]
 #[derive(Clone, Debug)]
 pub enum RuleOutcome {
     Satisfied,
@@ -523,6 +526,7 @@ impl DontBumpRootDependencies {
 }
 
 /// Warning / conflict discovered when checking a [`Rule`].
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnsatisfiedRule {
     AlwaysFail {
@@ -609,6 +613,7 @@ impl std::fmt::Display for UnsatisfiedRule {
 impl std::error::Error for UnsatisfiedRule {}
 
 /// Fatal rule error produced when a rule cannot be resolved or fails with [`RuleResolution::Fail`].
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnsatisfiableRule {
     StrictRule {

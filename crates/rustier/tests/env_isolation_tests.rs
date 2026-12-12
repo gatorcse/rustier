@@ -205,10 +205,20 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
         ("CI", Some("true")),
     ]);
 
-    // Standalone ResolutionParams::new() is deterministic by default, while ::from_env() opts in.
+    // Standalone ResolutionParams::new() and builder ::new() are deterministic by default, while ::from_env() opts in.
     let standalone_params = ResolutionParams::new();
     assert!(!standalone_params.use_system_os_info());
     assert!(!standalone_params.use_system_jdk_version());
+    let det_resolve = Resolve::new();
+    assert!(det_resolve.mirror_conf_files().is_empty());
+    assert!(!det_resolve.resolution_params().use_system_os_info());
+    assert!(!det_resolve.resolution_params().use_system_jdk_version());
+    assert!(Versions::new().mirror_conf_files().is_empty());
+    assert!(!Fetch::new().resolution_params().use_system_os_info());
+    assert_ne!(
+        rustier::Artifacts::new().cache().location(),
+        hostile_cache_dir.as_path()
+    );
     let env_params = ResolutionParams::from_env();
     assert!(env_params.use_system_os_info());
     assert!(env_params.use_system_jdk_version());
@@ -566,14 +576,14 @@ fn subprocess_with_cache_has_zero_stderr_under_hostile_env() {
         "expected CoursierEnv::from_env() to emit zero stderr, got:\n{env_stderr}"
     );
 
-    // 3. ::new() / ::from_env() builders under the same malformed env also emit zero stderr
+    // 3. ::from_env() builders under the same malformed env also emit zero stderr
     // and silently fall back to Maven Central (callers wanting warnings use CoursierEnv::from_env()).
     let new_out = run_child("new_silent_fallback");
     let new_stderr = String::from_utf8_lossy(&new_out.stderr);
     assert!(new_out.status.success());
     assert!(
         new_stderr.is_empty(),
-        "expected Resolve::new() to emit zero stderr on malformed COURSIER_REPOSITORIES, got stderr:\n{new_stderr}"
+        "expected Resolve::from_env() to emit zero stderr on malformed COURSIER_REPOSITORIES, got stderr:\n{new_stderr}"
     );
 }
 
@@ -615,7 +625,7 @@ fn subprocess_env_isolation_child() {
         assert_eq!(env.warnings().len(), 1);
         assert!(env.warnings()[0].contains("COURSIER_REPOSITORIES"));
     } else if mode == "new_silent_fallback" {
-        let resolve = Resolve::new();
+        let resolve = Resolve::from_env();
         assert_eq!(
             resolve.repositories().len(),
             Repositories::hard_coded_default_repositories().len()

@@ -4,6 +4,7 @@ use thiserror::Error;
 use crate::definitions::Module;
 
 /// Top-level error type for `rustier-core`.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum CoreError {
     #[error(transparent)]
@@ -15,6 +16,7 @@ pub enum CoreError {
 }
 
 /// Errors encountered while resolving dependencies or parent POM chains.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DependencyError {
     #[error("{}", format_parent_cycle(.0))]
@@ -42,6 +44,7 @@ impl DependencyError {
 }
 
 /// Errors encountered while parsing Maven XML, POMs, or repository metadata.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PomError {
     #[error("Invalid coordinate: {0}")]
@@ -63,6 +66,7 @@ impl From<String> for PomError {
 }
 
 /// Errors encountered while parsing module or dependency coordinates.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ParseError {
     #[error("{0}")]

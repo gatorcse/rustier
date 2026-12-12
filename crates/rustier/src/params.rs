@@ -503,7 +503,7 @@ impl ResolutionParams {
                         .with_sem_ver(true);
                     out.push((Rule::Strict(rule), RuleResolution::Fail));
                 }
-                ConstraintReconciliation::Default | ConstraintReconciliation::Relaxed => {}
+                ConstraintReconciliation::Default | ConstraintReconciliation::Relaxed | _ => {}
             }
         }
         out

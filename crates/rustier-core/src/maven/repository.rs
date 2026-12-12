@@ -20,10 +20,10 @@ use crate::validation::validate_coordinate;
 use crate::versions::Versions;
 
 fn validate_module_version(module: &Module, version: Option<&Version>) -> Result<(), String> {
-    validate_coordinate(module.organization.as_str(), "organization")?;
-    validate_coordinate(module.name.as_str(), "module name")?;
+    validate_coordinate(module.organization.as_str(), "organization").map_err(|e| e.to_string())?;
+    validate_coordinate(module.name.as_str(), "module name").map_err(|e| e.to_string())?;
     if let Some(v) = version {
-        validate_coordinate(v.as_str(), "version")?;
+        validate_coordinate(v.as_str(), "version").map_err(|e| e.to_string())?;
     }
     Ok(())
 }

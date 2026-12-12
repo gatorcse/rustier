@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -149,7 +151,7 @@ fn resolve_with_opts(deps: Vec<Dependency>, opts: &ResolveOpts) -> Resolution {
 
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },

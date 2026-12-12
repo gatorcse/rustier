@@ -1,6 +1,7 @@
 use crate::{VersionCompatibility, VersionConstraint};
 
 /// Strategy for reconciling multiple [`VersionConstraint`]s during resolution.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ConstraintReconciliation {
     /// Intersects intervals and retains the highest preferred version, failing on disjoint intervals.

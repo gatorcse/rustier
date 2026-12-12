@@ -442,7 +442,7 @@ async fn disabled_proxy_ignores_env_and_system_env_reads_env() {
         .expect("with_location should bypass hostile HTTP_PROXY env var");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "origin payload");
 
-    // `FileCache::new` defaults to `ProxyConfig::SystemEnv` and routes via HTTP_PROXY.
+    // `FileCache::from_env` defaults to `ProxyConfig::SystemEnv` and routes via HTTP_PROXY.
     drop(_env);
     let _env_with_mock_proxy = EnvGuard::set(&[
         ("HTTP_PROXY", Some(&proxy.proxy_url)),
@@ -452,14 +452,14 @@ async fn disabled_proxy_ignores_env_and_system_env_reads_env() {
         ("COURSIER_CACHE", Some(env_cache_dir.to_str().unwrap())),
     ]);
 
-    let sys_cache = FileCache::new()
+    let sys_cache = FileCache::from_env()
         .with_checksums(Vec::new())
         .with_cache_policies(vec![CachePolicy::FetchMissing])
         .with_retry(0);
     let sys_path = sys_cache
         .file(&Artifact::new(format!("{}/artifact.jar", origin.base_url)))
         .await
-        .expect("FileCache::new should route through HTTP_PROXY");
+        .expect("FileCache::from_env should route through HTTP_PROXY");
     assert_eq!(std::fs::read_to_string(sys_path).unwrap(), "origin payload");
     assert!(!proxy.requests().is_empty());
 }

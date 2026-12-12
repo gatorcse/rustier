@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::{Item, Separator, Tag, Tokenizer, Version, VersionInterval, VersionParse};
+use crate::{Item, Separator, Tokenizer, Version, VersionInterval, VersionParse};
 
 /// Error returned by [`VersionCompatibility::parse`] when given `"semver"`, which is
 /// ambiguous between [`VersionCompatibility::EarlySemVer`] and [`VersionCompatibility::SemVerSpec`].
@@ -26,6 +26,7 @@ impl fmt::Display for AmbiguousSemVerError {
 impl std::error::Error for AmbiguousSemVerError {}
 
 /// Binary/version compatibility strategy used during conflict detection.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VersionCompatibility {
     Default,
@@ -233,6 +234,3 @@ impl VersionCompatibility {
             && !Self::has_pre_release_qualifier(version)
     }
 }
-
-#[allow(dead_code)]
-fn _keep_tag_import(_: &Tag) {}

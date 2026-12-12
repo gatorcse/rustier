@@ -372,21 +372,21 @@ fn interval_to_constraint() {
     );
     assert_eq!(
         VersionParse::version_interval("[1.3,)").map(|i| i.constraint()),
-        Some(VersionConstraint::from_preferred(
-            "1.3",
+        Some(VersionConstraint::from_version(
             VersionParse::version("1.3").unwrap()
         ))
     );
     assert_eq!(
         VersionParse::version_interval("[1.3,2.4)").map(|i| i.constraint()),
-        Some(VersionConstraint::from_interval(
-            "[1.3,2.4)",
+        Some(VersionConstraint::from_parts(
             VersionInterval::new(
                 VersionParse::version("1.3"),
                 VersionParse::version("2.4"),
                 true,
                 false
-            )
+            ),
+            None,
+            None,
         ))
     );
 

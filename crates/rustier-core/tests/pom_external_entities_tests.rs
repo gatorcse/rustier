@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rustier_core::maven::parse_raw_pom;
+use rustier_core::maven::parse_pom;
 
 fn build_pom(doctype: &str, description: &str) -> String {
     format!(
@@ -47,7 +47,7 @@ where
     };
 
     let content = build_pom(&make_doctype(&base_url), description);
-    let res = parse_raw_pom(&content);
+    let res = parse_pom(&content);
     drop(listener_opt);
 
     assert!(!hit.load(Ordering::SeqCst), "XML parser hit the network");
@@ -108,7 +108,7 @@ fn local_dtd_file_not_read() {
         &format!(r#"<!DOCTYPE project SYSTEM "{dtd_uri}">"#),
         "Foo &leaked;",
     );
-    let res = parse_raw_pom(&content);
+    let res = parse_pom(&content);
     let _ = std::fs::remove_file(&dtd_path);
 
     assert!(res.is_err());

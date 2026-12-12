@@ -235,15 +235,15 @@ async fn file_cache_new_reads_env_and_default_user_agent_stays_ci_aware() {
         "Coursier/2.1 (+https://github.com/coursier; ci)"
     );
 
-    let cache = FileCache::new();
-    let from_env_cache = FileCache::from_env();
-    assert_eq!(cache.location(), env_cache_dir.as_path());
-    assert_eq!(from_env_cache.location(), env_cache_dir.as_path());
-    assert_eq!(cache.cache_policies(), &[CachePolicy::ForceDownload]);
+    let det_cache = FileCache::new();
+    let cache = FileCache::from_env();
+    assert_ne!(det_cache.location(), env_cache_dir.as_path());
     assert_eq!(
-        from_env_cache.cache_policies(),
-        &[CachePolicy::ForceDownload]
+        det_cache.cache_policies(),
+        &[CachePolicy::LocalUpdateChanging, CachePolicy::FetchMissing]
     );
+    assert_eq!(cache.location(), env_cache_dir.as_path());
+    assert_eq!(cache.cache_policies(), &[CachePolicy::ForceDownload]);
 
     let ua_path = cache
         .file(&Artifact::new(format!("{}/ua", server.base_url)))

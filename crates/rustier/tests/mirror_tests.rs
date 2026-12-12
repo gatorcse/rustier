@@ -192,8 +192,8 @@ async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
     assert!(with_cache_resolve.mirror_conf_files().is_empty());
     assert!(with_cache_versions.mirror_conf_files().is_empty());
 
-    let env_resolve = Resolve::new();
-    let env_versions = Versions::new();
+    let env_resolve = Resolve::from_env();
+    let env_versions = Versions::from_env();
     let expected_conf_files: Vec<_> = default_mirror_conf_files()
         .into_iter()
         .map(|f| (f.path, f.optional))

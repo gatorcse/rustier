@@ -20,11 +20,11 @@ use crate::validation::validate_coordinate;
 
 fn validate_dependency_coordinates(dep: &Dependency) -> Result<(), DependencyError> {
     validate_coordinate(dep.module.organization.as_str(), "organization")
-        .map_err(DependencyError::InvalidCoordinate)?;
+        .map_err(|e| DependencyError::InvalidCoordinate(e.to_string()))?;
     validate_coordinate(dep.module.name.as_str(), "module name")
-        .map_err(DependencyError::InvalidCoordinate)?;
+        .map_err(|e| DependencyError::InvalidCoordinate(e.to_string()))?;
     validate_coordinate(dep.version_constraint.as_str(), "version")
-        .map_err(DependencyError::InvalidCoordinate)?;
+        .map_err(|e| DependencyError::InvalidCoordinate(e.to_string()))?;
     Ok(())
 }
 
@@ -1645,23 +1645,11 @@ impl Resolution {
 
     /// Actual resolved versions mapped by module.
     ///
-    /// # Panics
-    /// Panics if a reconciled `(module, constraint)` is missing from `project_cache`.
+    /// Falls back to `generate_string()` if a reconciled module isn't in `project_cache`
+    /// (for example on an incomplete or errored resolution).
     #[must_use]
     pub fn retained_versions(&self) -> HashMap<Module, Version> {
-        self.reconciled_versions()
-            .into_iter()
-            .map(|(m, v)| {
-                let actual = self
-                    .project_cache
-                    .get(&(m.clone(), v.clone()))
-                    .map(|(_, proj)| proj.actual_version_or_version().clone())
-                    .unwrap_or_else(|| {
-                        panic!("Cannot find {}:{} in project_cache", m.repr(), v.as_str())
-                    });
-                (m, actual)
-            })
-            .collect()
+        self.retained_versions_loose()
     }
 
     /// Same as [`Resolution::retained_versions`], falling back to `generate_string()`

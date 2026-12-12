@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashSet};
+use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,11 +28,21 @@ pub struct MavenSettingsMirrorEntry {
 }
 
 /// `<server>` entry parsed from a Maven `settings.xml` file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MavenSettingsServer {
     pub id: String,
     pub username: Option<String>,
     pub password: Option<String>,
+}
+
+impl fmt::Debug for MavenSettingsServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MavenSettingsServer")
+            .field("id", &self.id)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl MavenSettings {
@@ -355,6 +366,7 @@ impl MavenSettingsMirror {
 }
 
 /// Repository mirror rule (`coursier.params.Mirror`).
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Mirror {
     Maven(MavenMirror),
@@ -614,4 +626,22 @@ fn unescape_prop_value(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MavenSettingsServer;
+
+    #[test]
+    fn maven_settings_server_debug_redacts_password() {
+        let srv = MavenSettingsServer {
+            id: "corp".to_owned(),
+            username: Some("deploy".to_owned()),
+            password: Some("secret-token-123".to_owned()),
+        };
+        let rendered = format!("{srv:?}");
+        assert!(!rendered.contains("secret-token-123"));
+        assert!(rendered.contains("deploy"));
+        assert!(rendered.contains("<redacted>"));
+    }
 }

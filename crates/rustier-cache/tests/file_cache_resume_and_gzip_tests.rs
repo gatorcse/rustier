@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use common::{MockResponse, MockServer, dir_layout, gzip_bytes};
-use rustier_cache::{ArtifactError, CachePolicy, FileCache, temporary_file};
+use rustier_cache::test_util::temporary_file;
+use rustier_cache::{ArtifactError, CachePolicy, FileCache};
 use rustier_core::Artifact;
 
 #[tokio::test]

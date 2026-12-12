@@ -48,14 +48,14 @@ pub fn default_user_agent() -> String {
 
 /// Returns `true` for HTTP status codes Coursier considers transient / retryable.
 #[must_use]
-pub const fn is_retryable_status(code: u16) -> bool {
+pub(crate) const fn is_retryable_status(code: u16) -> bool {
     matches!(code, 408 | 429 | 500 | 502 | 503 | 504 | 522 | 524)
 }
 
 /// Parses an HTTP `Last-Modified` / `Date` header, normalizing trailing `Z`, `UTC`, or `UT`
 /// timezone markers (case-insensitive) to `GMT`. Returns epoch milliseconds if > 0.
 #[must_use]
-pub fn parse_http_date(value: &str) -> Option<u64> {
+pub(crate) fn parse_http_date(value: &str) -> Option<u64> {
     let trimmed = value.trim();
     if trimmed.is_empty() {
         return None;
@@ -79,7 +79,7 @@ fn normalize_utc_suffix(s: &str) -> String {
 
 /// Parses a `Retry-After` header (non-negative integer seconds or HTTP-date relative to `now_millis`).
 #[must_use]
-pub fn parse_retry_after(value: &str, now_millis: u64) -> Option<Duration> {
+pub(crate) fn parse_retry_after(value: &str, now_millis: u64) -> Option<Duration> {
     let trimmed = value.trim();
     if let Ok(secs) = trimmed.parse::<u64>() {
         return Some(Duration::from_secs(secs));
@@ -90,7 +90,7 @@ pub fn parse_retry_after(value: &str, now_millis: u64) -> Option<Duration> {
 
 /// Extracts the `realm` attribute from a `WWW-Authenticate` header value.
 #[must_use]
-pub fn parse_www_authenticate_realm(header: &str) -> Option<String> {
+pub(crate) fn parse_www_authenticate_realm(header: &str) -> Option<String> {
     let lower = header.to_ascii_lowercase();
     let mut search_from = 0usize;
     while let Some(rel) = lower[search_from..].find("realm=") {
@@ -876,4 +876,34 @@ async fn stream_response_to_file(
         ))
     })??;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{
+        is_retryable_status, parse_http_date, parse_retry_after, parse_www_authenticate_realm,
+    };
+
+    #[test]
+    fn http_date_retry_after_and_realm_helpers() {
+        let ts1 = parse_http_date("Wed, 09 Jan 2019 18:50:09 GMT").unwrap();
+        let ts2 = parse_http_date("Wed, 09 Jan 2019 18:50:09 Z").unwrap();
+        let ts3 = parse_http_date("Wed, 09 Jan 2019 18:50:09 UTC").unwrap();
+        assert_eq!(ts1, ts2);
+        assert_eq!(ts1, ts3);
+
+        assert_eq!(
+            parse_retry_after("7", 1_000_000),
+            Some(Duration::from_secs(7))
+        );
+        assert_eq!(
+            parse_www_authenticate_realm(r#"Basic realm="Sonatype Nexus Repository Manager""#),
+            Some("Sonatype Nexus Repository Manager".to_owned())
+        );
+        assert!(is_retryable_status(429));
+        assert!(is_retryable_status(503));
+        assert!(!is_retryable_status(404));
+    }
 }

@@ -410,7 +410,7 @@ impl<'a> RuleScanner<'a> {
             ModuleName::new(name),
             Default::default(),
         )
-        .map_err(|reason| self.err(reason))
+        .map_err(|reason| self.err(reason.to_string()))
     }
 
     fn parse_module_or_excluded(&mut self) -> Result<(bool, Module), ParseError> {

@@ -384,7 +384,7 @@ fn merge_commutativity_with_empty_bounds() {
         let constraints: Vec<VersionConstraint> = intervals
             .into_iter()
             .chain(twins)
-            .map(|itv| VersionConstraint::eager(itv.repr(), itv, None, None))
+            .map(|itv| VersionConstraint::from_parts(itv, None, None))
             .collect();
         let shuffled = rng.shuffle(constraints.clone());
 

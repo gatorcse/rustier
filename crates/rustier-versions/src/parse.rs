@@ -1,4 +1,4 @@
-use crate::constraint::{ParsedConstraintData, make_constraint_data};
+use crate::constraint::{ConstraintData, make_constraint_data};
 use crate::{Latest, Version, VersionConstraint, VersionInterval};
 
 /// Parsers for versions, intervals, and version constraints.
@@ -171,7 +171,7 @@ impl VersionParse {
         VersionConstraint::from_parsed_data(s.to_owned(), Self::parse_constraint_data(s))
     }
 
-    pub(crate) fn parse_constraint_data(s: &str) -> ParsedConstraintData {
+    pub(crate) fn parse_constraint_data(s: &str) -> ConstraintData {
         if s.is_empty() {
             return make_constraint_data(VersionInterval::empty(), None, None);
         }

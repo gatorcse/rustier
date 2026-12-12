@@ -29,9 +29,9 @@ use crate::locks::{
 };
 use crate::logger::{CacheLogger, NopLogger};
 use crate::paths::{
-    auxiliary_file, canonicalize_best_effort, clear_auxiliary_files, default_cache_dir, error_file,
-    file_url_to_path, length_file, local_file, render_directory_html, sorted_directory_entries,
-    temporary_file, ttl_file, write_no_follow,
+    auxiliary_file, canonicalize_best_effort, clear_auxiliary_files, default_cache_dir,
+    default_cache_dir_no_env, error_file, file_url_to_path, length_file, local_file,
+    render_directory_html, sorted_directory_entries, temporary_file, ttl_file, write_no_follow,
 };
 use crate::policy::{CachePolicy, parse_cache_policies};
 use crate::throttle::{HoldOff, HostThrottle, cap_duration, scale_duration};
@@ -76,7 +76,7 @@ impl Default for RetryConfig {
 /// Returns `None` if `raw` cannot be parsed (preserving defaults), `Some(None)` if zero or
 /// infinite (disabling the timeout), or `Some(Some(duration))` for a positive finite duration.
 #[must_use]
-pub fn parse_timeout_env_value(raw: &str) -> Option<Option<Duration>> {
+pub(crate) fn parse_timeout_env_value(raw: &str) -> Option<Option<Duration>> {
     match parse_duration(raw).ok()? {
         Ttl::Finite(d) if !d.is_zero() => Some(Some(d)),
         Ttl::Finite(_) | Ttl::Infinite => Some(None),
@@ -89,7 +89,7 @@ pub fn parse_timeout_env_value(raw: &str) -> Option<Option<Duration>> {
 /// (uncapped), or `Some(Some(duration))` for any finite duration (including `0`, meaning do not
 /// wait).
 #[must_use]
-pub fn parse_max_wait_env_value(raw: &str) -> Option<Option<Duration>> {
+pub(crate) fn parse_max_wait_env_value(raw: &str) -> Option<Option<Duration>> {
     match parse_duration(raw).ok()? {
         Ttl::Finite(d) => Some(Some(d)),
         Ttl::Infinite => Some(None),
@@ -161,15 +161,14 @@ impl Default for FileCache {
 }
 
 impl FileCache {
-    /// Creates a [`FileCache`] initialized from environment variables (`COURSIER_CACHE`,
-    /// `COURSIER_MODE`, `COURSIER_TTL`, `COURSIER_CHECKSUMS`, `COURSIER_CREDENTIALS`, `CI`,
-    /// timeouts, and standard `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` proxy settings).
+    /// Creates a [`FileCache`] at the platform's default cache directory with deterministic
+    /// settings (ignoring ambient `COURSIER_*` and proxy environment variables).
     ///
-    /// Delegates to [`Self::from_env`]; use [`Self::with_location`] for deterministic zero-env
-    /// cache creation.
+    /// Use [`Self::from_env`] to load Coursier and proxy environment settings, or
+    /// [`Self::with_location`] to specify an explicit cache directory.
     #[must_use]
     pub fn new() -> Self {
-        Self::from_env()
+        Self::with_location(default_cache_dir_no_env())
     }
 
     /// Creates a [`FileCache`] initialized from environment variables (`COURSIER_CACHE`,
@@ -539,6 +538,7 @@ impl FileCache {
         self.rebuild_default_throttle()
     }
 
+    #[cfg(any(test, feature = "test-util"))]
     #[must_use]
     pub fn with_host_throttle(mut self, throttle: Arc<HostThrottle>) -> Self {
         self.host_throttle = throttle;
@@ -2401,7 +2401,7 @@ mod tests {
                 ("COURSIER_MAX_THROTTLE_WAIT", None),
             ]);
 
-            let cache = FileCache::new();
+            let cache = FileCache::from_env();
             assert_eq!(
                 cache.retry.max_http_retry_after,
                 Some(Duration::from_secs(60))
@@ -2444,7 +2444,7 @@ mod tests {
                 ("COURSIER_MAX_THROTTLE_WAIT", None),
             ]);
 
-            let cache = FileCache::new();
+            let cache = FileCache::from_env();
             assert_eq!(
                 cache.retry.max_http_retry_after,
                 Some(Duration::from_secs(5))
@@ -2464,7 +2464,7 @@ mod tests {
                 ("COURSIER_MAX_THROTTLE_WAIT", Some("45s")),
             ]);
 
-            let cache = FileCache::new();
+            let cache = FileCache::from_env();
             assert_eq!(
                 cache.retry.max_http_retry_after,
                 Some(Duration::from_secs(12))
@@ -2487,5 +2487,57 @@ mod tests {
                 HoldOff::TooLong(_)
             ));
         }
+
+        {
+            let _env = EnvGuard::set(&[
+                ("COURSIER_CACHE", Some(cache_str)),
+                ("CI", Some("1")),
+                ("COURSIER_MAX_HTTP_RETRY_AFTER", Some("12s")),
+                ("COURSIER_MAX_THROTTLE_WAIT", Some("45s")),
+                ("HTTP_PROXY", Some("http://127.0.0.1:9")),
+            ]);
+            let det = FileCache::new();
+            assert_ne!(det.location(), tmp.path());
+            assert!(matches!(det.proxy_config, ProxyConfig::Disabled));
+            assert_eq!(
+                det.effective_user_agent(),
+                "Coursier/2.1 (+https://github.com/coursier)"
+            );
+        }
+    }
+
+    #[test]
+    fn timeout_env_parsing_distinguishes_invalid_from_disabled() {
+        assert_eq!(super::parse_timeout_env_value("30"), None);
+        assert_eq!(super::parse_timeout_env_value("abc"), None);
+        assert_eq!(super::parse_timeout_env_value(""), None);
+        assert_eq!(super::parse_timeout_env_value("0"), Some(None));
+        assert_eq!(super::parse_timeout_env_value("0s"), Some(None));
+        assert_eq!(super::parse_timeout_env_value("inf"), Some(None));
+        assert_eq!(
+            super::parse_timeout_env_value("45s"),
+            Some(Some(Duration::from_secs(45)))
+        );
+        assert_eq!(
+            super::parse_timeout_env_value("250ms"),
+            Some(Some(Duration::from_millis(250)))
+        );
+
+        assert_eq!(super::parse_max_wait_env_value("30"), None);
+        assert_eq!(super::parse_max_wait_env_value("abc"), None);
+        assert_eq!(super::parse_max_wait_env_value(""), None);
+        assert_eq!(
+            super::parse_max_wait_env_value("0"),
+            Some(Some(Duration::ZERO))
+        );
+        assert_eq!(
+            super::parse_max_wait_env_value("0s"),
+            Some(Some(Duration::ZERO))
+        );
+        assert_eq!(super::parse_max_wait_env_value("inf"), Some(None));
+        assert_eq!(
+            super::parse_max_wait_env_value("5s"),
+            Some(Some(Duration::from_secs(5)))
+        );
     }
 }

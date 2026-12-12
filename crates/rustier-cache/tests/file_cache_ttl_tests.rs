@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use common::{MockResponse, MockServer};
-use rustier_cache::{ArtifactError, CachePolicy, FileCache, FixedClock, Ttl, ttl_file};
+use rustier_cache::test_util::ttl_file;
+use rustier_cache::{ArtifactError, CachePolicy, FileCache, FixedClock, Ttl};
 use rustier_core::Artifact;
 
 const T0_MILLIS: u64 = 1_704_110_400_000;

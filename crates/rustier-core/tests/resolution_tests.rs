@@ -1,3 +1,5 @@
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -545,7 +547,7 @@ fn resolve0(
 
     ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1338,7 +1340,7 @@ fn boms_global_and_per_dep_override() {
         .with_root_dependencies(vec![dep_("com.example:lib-a:")]);
     let done1 = ResolutionProcess::new(res1).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1368,7 +1370,7 @@ fn boms_global_and_per_dep_override() {
         .with_root_dependencies(vec![root_with_forced_bom]);
     let done2 = ResolutionProcess::new(res2).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1408,7 +1410,7 @@ fn latest_integration_picks_highest_across_repositories() {
         .with_root_dependencies(vec![dep_("com.example:multi:latest.integration")]);
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1462,7 +1464,7 @@ fn latest_integration_tie_breaks_by_earliest_repository() {
         Resolution::new().with_root_dependencies(vec![dep_("com.example:tied:latest.integration")]);
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1518,7 +1520,7 @@ fn property_substituted_invalid_coordinates_are_rejected() {
         let done = ResolutionProcess::new(Resolution::new().with_root_dependencies(vec![root]))
             .run_sync(
                 |batch| {
-                    rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                    common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                         &repos, &fetcher, batch,
                     ))
                 },
@@ -1537,9 +1539,8 @@ fn property_substituted_invalid_coordinates_are_rejected() {
         name: ModuleName::new("foo"),
         attributes: BTreeMap::new(),
     };
-    let find_err =
-        rustier_core::block_on_ready(maven.find(&invalid_mod, &Version::new("1.0"), &fetcher))
-            .unwrap_err();
+    let find_err = common::block_on_ready(maven.find(&invalid_mod, &Version::new("1.0"), &fetcher))
+        .unwrap_err();
     assert!(find_err.contains("invalid '/' character"));
 }
 
@@ -1569,7 +1570,7 @@ fn iteration_limit_counts_missing_and_continue_matching_upstream() {
         )
         .run_sync(
             |batch| {
-                rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                     &repos, &fetcher, batch,
                 ))
             },
@@ -1751,7 +1752,7 @@ fn fetch_one_uses_pass_outer_repo_inner_ordering() {
             (None, url) => Err(format!("unexpected combined fetch for {url}")),
         });
 
-    let (source, proj) = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let (source, proj) = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
@@ -1795,7 +1796,7 @@ fn fetch_one_returns_last_pass_errors_on_total_failure() {
         Err(format!("pass-{p} {repo_tag} error"))
     });
 
-    let errs = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let errs = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
@@ -1842,7 +1843,7 @@ fn fetch_one_latest_integration_discovers_across_repos_and_fetches_pom_multipass
             (None, url) => Err(format!("combined miss for {url}")),
         });
 
-    let (source, proj) = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let (source, proj) = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
@@ -1894,7 +1895,7 @@ fn fetch_one_latest_integration_discovers_across_repos_and_fetches_pom_multipass
             (None, url) => Err(format!("combined miss for {url}")),
         });
 
-    let errs = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let errs = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
@@ -1917,7 +1918,7 @@ fn fetch_one_handles_zero_passes_gracefully() {
 
     let zero_fetcher = MultiPassMockFetch::new(0, |_, _| Err("should not be called".to_owned()));
 
-    let err_exact = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let err_exact = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &mod_("com.example:zero"),
         &vc("1.0-SNAPSHOT"),
@@ -1926,7 +1927,7 @@ fn fetch_one_handles_zero_passes_gracefully() {
     .expect_err("0 passes should fail gracefully for exact constraint");
     assert!(!err_exact.is_empty());
 
-    let err_latest = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let err_latest = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &mod_("com.example:zero"),
         &vc("latest.integration"),

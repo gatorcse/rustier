@@ -15,7 +15,7 @@ impl BigUint {
     ///
     /// # Panics
     /// Panics if `s` contains non-ASCII-digit characters.
-    pub fn from_digits(s: &str) -> Self {
+    pub(crate) fn from_digits(s: &str) -> Self {
         assert!(
             s.bytes().all(|b| b.is_ascii_digit()),
             "BigUint::from_digits expected ASCII digits, got {s:?}"
@@ -52,7 +52,7 @@ impl BigUint {
 
     /// Returns `self + 1`.
     #[must_use]
-    pub fn next(&self) -> Self {
+    pub(crate) fn next(&self) -> Self {
         let mut bytes = self.digits.as_bytes().to_vec();
         let mut carry = true;
         for b in bytes.iter_mut().rev() {
@@ -93,7 +93,7 @@ impl BigUint {
 
     /// Compares this non-negative integer against a signed 32-bit integer.
     #[must_use]
-    pub fn cmp_i32(&self, other: i32) -> Ordering {
+    pub(crate) fn cmp_i32(&self, other: i32) -> Ordering {
         if other < 0 {
             Ordering::Greater
         } else {
@@ -144,5 +144,16 @@ impl From<u128> for BigUint {
         Self {
             digits: value.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BigUint;
+
+    #[test]
+    fn big_uint_sanity() {
+        assert_eq!(BigUint::from_digits("000").as_str(), "0");
+        assert_eq!(BigUint::from_digits("001").as_str(), "1");
     }
 }
