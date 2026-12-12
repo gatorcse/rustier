@@ -1,0 +1,24 @@
+.github/workflows/ci.yml
+  h_1f1269b1d0739b 28-29,32-64,79
+crates/rustier-cache/src/lib.rs
+  h_1f1269b1d0739b 2-33
+crates/rustier-core/src/lib.rs
+  h_1f1269b1d0739b 6-55
+crates/rustier-versions/src/lib.rs
+  h_1f1269b1d0739b 6-31
+crates/rustier/src/lib.rs
+  h_1f1269b1d0739b 3-51
+mise.toml
+  h_1f1269b1d0739b 28-35,44,48,52,56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b9d848e2c9c30bab0724983794737057ba226502",
+  "prompts": {},
+  "humans": {
+    "h_1f1269b1d0739b": {
+      "author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
