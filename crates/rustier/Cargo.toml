@@ -2,8 +2,13 @@
 name = "rustier"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
 description = "High-level async Maven dependency resolution and artifact fetching APIs ported from Coursier"
+keywords = ["maven", "coursier", "dependency-resolution", "jvm", "scala"]
+categories = ["development-tools", "asynchronous"]
 
 [dependencies]
 rustier-versions.workspace = true

@@ -1,0 +1,9 @@
+Rustier
+Copyright 2026 The Rustier Contributors
+
+This product is a Rust port of Coursier and includes code derived from:
+
+- Coursier (https://github.com/coursier/coursier), pinned to v2.1.27
+  Licensed under the Apache License, Version 2.0.
+- Coursier Versions (https://github.com/coursier/versions), pinned to v0.7.0
+  Licensed under the Apache License, Version 2.0.

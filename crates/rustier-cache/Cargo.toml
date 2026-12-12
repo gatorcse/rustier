@@ -2,8 +2,13 @@
 name = "rustier-cache"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+repository.workspace = true
+readme = "README.md"
 description = "Async Coursier v1-compatible disk cache and HTTP/file fetcher ported from coursier-cache"
+keywords = ["maven", "coursier", "cache", "artifact", "jvm"]
+categories = ["caching", "asynchronous", "development-tools"]
 
 [dependencies]
 rustier-core.workspace = true
