@@ -18,6 +18,14 @@ use crate::rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleResolution, SameVersion, Strict,
 };
 
+fn is_windows_drive_path(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
+}
+
 /// Parses a repository shorthand or URL into a [`MavenRepository`]
 /// (`coursier.parse.RepositoryParser.repository`).
 pub fn parse_repository(input: &str) -> Result<MavenRepository, ParseError> {
@@ -85,9 +93,12 @@ pub fn parse_repository(input: &str) -> Result<MavenRepository, ParseError> {
         reason,
     };
     let parsed_url = match Url::parse(&raw_url) {
-        Ok(u) => u,
-        Err(err) => {
-            let msg = format!("error parsing URL {raw_url} ({err})");
+        Ok(u) if !is_windows_drive_path(&raw_url) => u,
+        other => {
+            let msg = match other {
+                Err(err) => format!("error parsing URL {raw_url} ({err})"),
+                Ok(_) => format!("error parsing URL {raw_url} (local Windows path)"),
+            };
             if raw_url.contains(std::path::MAIN_SEPARATOR) || raw_url.contains('/') {
                 let p = Path::new(&raw_url);
                 if p.exists() && !p.is_dir() {
