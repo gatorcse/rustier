@@ -2,6 +2,10 @@
 
 Async Maven dependency resolution, artifact fetching, and Coursier `v1`-compatible disk caching in Rust, ported from [Coursier](https://github.com/coursier/coursier) (`v2.1.27`).
 
+> **Status: Work in Progress (Library Crates Only)**
+>
+> Rustier is under active development (pre-`1.0`, so public APIs may still change between `0.x` releases). Today the project ships **Rust library crates only**—there is no CLI binary published yet. A stripped-down, **Coursier-compatible CLI** (`resolve`, `fetch`, and `versions` subcommands) is planned and coming next.
+
 ## Workspace Crates
 
 | Crate | Description |
@@ -98,12 +102,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - Cross-process file locking (`fcntl` advisory locks on Unix, `File::try_lock` on Windows) plus intra-process in-flight request coalescing
 - Configurable `CachePolicy`, TTLs, mirrors, credentials, HTTP/HTTPS/SOCKS proxies, and custom TLS trust roots
 
-## Scope & Non-Goals
+## Coursier Compatibility & Scope
 
-Rustier targets **Maven** dependency resolution and artifact fetching:
+Rustier focuses on **Maven** dependency resolution, artifact fetching, and cache compatibility rather than porting all of Coursier.
 
-- **Included:** Maven POMs, parent POM inheritance, `dependencyManagement` / BOM imports, relocations, profile activations, Scala cross-version coordinates (`::` / `:::`), `maven-metadata.xml` version & snapshot resolution, mirrors, and resolution rules (`SameVersion`, `Strict`, `AlwaysFail`, `DontBumpRootDependencies`).
-- **Out of scope:** Ivy repositories (`ivy.xml` / `ivy2local`), JVM/JDK management (`cs java`), and application installers/launchers (`cs install` / `cs bootstrap`).
+### In Scope (Available Now — Library Crates)
+
+- **Versions (`coursier/versions` `v0.7.0` parity):** Version parsing, total ordering, semantic comparison, intervals, constraints, `latest.*` selectors, compatibility, and constraint reconciliation.
+- **Maven model & metadata parsing:** Lenient XML reader, `pom.xml` parsing, parent POM inheritance, property interpolation, profile activations, `dependencyManagement` & BOM imports, relocations, `maven-metadata.xml` version/snapshot resolution, and Scala cross-version coordinates (`org::name:ver`, `org:::name:ver`).
+- **Resolution engine:** Sans-IO deterministic `Resolution` / `ResolutionProcess` state machine, multi-pass resolution across repositories, mirrors, and resolution rules (`SameVersion`, `Strict`, `AlwaysFail`, `DontBumpRootDependencies`).
+- **Shared Coursier `v1` cache & transport:** Read/write compatibility with `cs` caches, cross-process locking, TTLs, checksums (`SHA-1`, `MD5`, `SHA-256`), `CachePolicy`, credentials, HTTP/HTTPS/SOCKS proxies, and custom TLS trust roots.
+- **High-level library APIs:** Async (and blocking) `Versions`, `Resolve`, `Fetch`, and `Artifacts` builders, plus `CoursierEnv`.
+
+### In Scope (Coming Soon)
+
+- **Coursier-compatible CLI:** A stripped-down CLI binary covering `resolve`, `fetch`, and `versions` subcommands.
+
+### Out of Scope (Non-Goals)
+
+- **Ivy support:** No `ivy.xml`, `IvyRepository`, Ivy pattern layouts, or `ivy2local`.
+- **App installation & launchers:** No `cs install`, `cs launch`, `cs bootstrap`, `cs setup`, or channel descriptors.
+- **JVM / Java management:** No `cs java`, `cs java-home`, or JDK archive extraction (`ArchiveCache`).
+- **Build-tool plugins & JS/Native targets:** No sbt/Mill plugins or Scala.js / Scala Native build targets.
 
 ## Minimum Supported Rust Version (MSRV)
 
@@ -118,11 +138,10 @@ Integration tests use pinned upstream Coursier metadata fixtures:
 mise run check
 ```
 
-To also run doctests and `cargo publish` verification:
+`mise run check` runs formatting, Clippy, rustdoc (`-D warnings`), workspace tests (`cargo nextest`), and doctests. To also verify crate packaging and publishing dry-runs:
 
 ```sh
-cargo test --doc --workspace
-cargo publish --workspace --dry-run
+mise run publish-dry-run
 ```
 
 ## License & Attribution
