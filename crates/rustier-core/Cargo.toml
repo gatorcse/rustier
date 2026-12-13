@@ -10,8 +10,14 @@ description = "Pure, sans-IO Maven dependency model, lenient POM/metadata parser
 keywords = ["maven", "coursier", "pom", "dependency-resolution", "jvm"]
 categories = ["development-tools", "parser-implementations"]
 
+[features]
+test-util = []
+
 [dependencies]
 rustier-versions.workspace = true
 quick-xml.workspace = true
 thiserror.workspace = true
 html-escape.workspace = true
+
+[dev-dependencies]
+rustier-core = { path = ".", features = ["test-util"] }

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use rustier_versions::{Version, VersionConstraint, VersionParse};
+use rustier_versions::{Version, VersionConstraint, VersionInterval, parse_multi};
 
 use crate::activation::{Activation, ActivationOs, JdkActivation};
 use crate::definitions::{
@@ -34,7 +34,8 @@ fn parse_module(
     let group_id = match node.child_text("groupId") {
         Some(raw) => {
             let trimmed = raw.trim();
-            validate_coordinate(trimmed, "groupId").map_err(PomError::InvalidCoordinate)?;
+            validate_coordinate(trimmed, "groupId")
+                .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
             Organization::new(trimmed)
         }
         None => match default_group_id {
@@ -46,7 +47,8 @@ fn parse_module(
     let artifact_id = match node.child_text("artifactId") {
         Some(raw) => {
             let trimmed = raw.trim();
-            validate_coordinate(trimmed, "artifactId").map_err(PomError::InvalidCoordinate)?;
+            validate_coordinate(trimmed, "artifactId")
+                .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
             ModuleName::new(trimmed)
         }
         None => match default_artifact_id {
@@ -69,7 +71,8 @@ pub fn parse_dependency(node: &XmlNode) -> Result<(Configuration, Dependency), P
     let module = parse_module(node, None, None)?;
 
     let version_raw = read_version_raw(node);
-    validate_coordinate(&version_raw, "version").map_err(PomError::InvalidCoordinate)?;
+    validate_coordinate(&version_raw, "version")
+        .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
     let version_constraint = VersionConstraint::new(version_raw);
 
     let scope = node
@@ -149,10 +152,10 @@ fn parse_profile_activation(node: &XmlNode) -> (Option<bool>, Activation) {
 
     let jdk = node.child_text("jdk").and_then(|raw| {
         let s = raw.trim();
-        VersionParse::version_interval(s)
-            .or_else(|| VersionParse::multi_version_interval(s))
+        VersionInterval::parse(s)
+            .or_else(|| parse_multi(s))
             .map(JdkActivation::Interval)
-            .or_else(|| VersionParse::version(s).map(|v| JdkActivation::Versions(vec![v])))
+            .or_else(|| Version::parse(s).map(|v| JdkActivation::Versions(vec![v])))
     });
 
     (
@@ -262,7 +265,7 @@ pub fn parse_project(pom: &XmlNode) -> Result<Project, PomError> {
             }
             let parent_ver = read_version_raw(pn);
             validate_coordinate(&parent_ver, "parent version")
-                .map_err(PomError::InvalidCoordinate)?;
+                .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
             if parent_ver.is_empty() {
                 return Err(PomError::MissingField("No parent version found".to_owned()));
             }
@@ -287,7 +290,8 @@ pub fn parse_project(pom: &XmlNode) -> Result<Project, PomError> {
     };
 
     let raw_version = read_version_raw(pom);
-    validate_coordinate(&raw_version, "version").map_err(PomError::InvalidCoordinate)?;
+    validate_coordinate(&raw_version, "version")
+        .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
     let version = if !raw_version.is_empty() {
         Version::new(raw_version)
     } else if let Some(pv) = &parent_version_opt {
@@ -380,13 +384,16 @@ pub fn parse_project(pom: &XmlNode) -> Result<Project, PomError> {
 
         if rel_group_opt.is_some() || rel_art_opt.is_some() || rel_ver_opt.is_some() {
             if let Some(g) = &rel_group_opt {
-                validate_coordinate(g, "groupId").map_err(PomError::InvalidCoordinate)?;
+                validate_coordinate(g, "groupId")
+                    .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
             }
             if let Some(a) = &rel_art_opt {
-                validate_coordinate(a, "artifactId").map_err(PomError::InvalidCoordinate)?;
+                validate_coordinate(a, "artifactId")
+                    .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
             }
             if let Some(v) = &rel_ver_opt {
-                validate_coordinate(v, "version").map_err(PomError::InvalidCoordinate)?;
+                validate_coordinate(v, "version")
+                    .map_err(|e| PomError::InvalidCoordinate(e.to_string()))?;
             }
             let rel_org = rel_group_opt
                 .map(Organization::new)
@@ -442,7 +449,7 @@ pub fn parse_project(pom: &XmlNode) -> Result<Project, PomError> {
 }
 
 /// Parses raw POM XML text into a [`Project`] without applying default Maven scope mappings.
-pub fn parse_raw_pom(xml: &str) -> Result<Project, PomError> {
+pub(crate) fn parse_raw_pom(xml: &str) -> Result<Project, PomError> {
     let node = parse_xml(xml)?;
     parse_project(&node)
 }
@@ -463,7 +470,7 @@ pub fn default_configurations() -> BTreeMap<Configuration, Vec<Configuration>> {
 
 /// Promotes optional dependencies from `from_configs` into `optional_config`.
 #[must_use]
-pub fn add_optional_dependencies_in_config(
+pub(crate) fn add_optional_dependencies_in_config(
     mut proj: Project,
     from_configs: &BTreeSet<Configuration>,
     optional_config: Configuration,
@@ -496,7 +503,7 @@ pub fn add_optional_dependencies_in_config(
 
 /// Post-processes a raw Maven [`Project`] with standard Maven scope mappings and optional config.
 #[must_use]
-pub fn post_process_project(mut proj: Project) -> Project {
+pub(crate) fn post_process_project(mut proj: Project) -> Project {
     proj.configurations = default_configurations();
     let mut from_configs = BTreeSet::new();
     from_configs.insert(Configuration::empty());
@@ -511,7 +518,7 @@ pub fn parse_pom(xml: &str) -> Result<Project, PomError> {
 }
 
 /// Parses a `maven-metadata.xml` `<metadata>` node into [`Versions`].
-pub fn parse_versions_node(node: &XmlNode) -> Result<Versions, PomError> {
+pub(crate) fn parse_versions_node(node: &XmlNode) -> Result<Versions, PomError> {
     if node.label() != "metadata" {
         return Err(PomError::MissingField("Metadata not found".to_owned()));
     }
@@ -591,7 +598,9 @@ pub fn guess_snapshot_version(version: &str, timestamp: &str, build_number: i32)
 }
 
 /// Parses a snapshot `maven-metadata.xml` `<metadata>` node into [`SnapshotVersioning`].
-pub fn parse_snapshot_versioning_node(node: &XmlNode) -> Result<SnapshotVersioning, PomError> {
+pub(crate) fn parse_snapshot_versioning_node(
+    node: &XmlNode,
+) -> Result<SnapshotVersioning, PomError> {
     if node.label() != "metadata" {
         return Err(PomError::MissingField("Metadata not found".to_owned()));
     }

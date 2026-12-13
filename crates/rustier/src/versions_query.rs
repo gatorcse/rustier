@@ -1,17 +1,19 @@
 use std::collections::BTreeSet;
+use std::fmt;
 use std::sync::Arc;
 
 use futures_util::future::join_all;
 use rustier_cache::FileCache;
-use rustier_core::{Module, Repository, Versions as CoreVersions};
+use rustier_core::{Module, Repository, RepositoryError, Versions as CoreVersions};
 use rustier_versions::Version;
 
+#[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::defaults::{default_mirror_conf_files, default_repositories};
-use crate::error::{CoursierError, MirrorError};
+use crate::error::{Error, MirrorError};
 use crate::mirror::{Mirror, MirrorConfFile};
-use crate::repositories::Repositories;
+use crate::repositories;
 
 /// High-level async version-listing builder (`coursier.Versions`).
 #[derive(Clone)]
@@ -23,6 +25,19 @@ pub struct Versions<C = FileCache> {
     mirrors: Vec<Mirror>,
 }
 
+impl<C: fmt::Debug> fmt::Debug for Versions<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let repos: Vec<String> = self.repositories.iter().map(|r| r.repr()).collect();
+        f.debug_struct("Versions")
+            .field("cache", &self.cache)
+            .field("module", &self.module)
+            .field("repositories", &repos)
+            .field("mirror_conf_files", &self.mirror_conf_files)
+            .field("mirrors", &self.mirrors)
+            .finish()
+    }
+}
+
 impl Default for Versions<FileCache> {
     fn default() -> Self {
         Self::new()
@@ -30,13 +45,13 @@ impl Default for Versions<FileCache> {
 }
 
 impl Versions<FileCache> {
-    /// Creates a [`Versions`] builder initialized from environment defaults.
+    /// Creates a [`Versions`] builder backed by [`FileCache::new()`] with deterministic
+    /// zero-env defaults (Maven Central only and no ambient mirror config files).
     ///
-    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
-    /// for deterministic zero-env version queries.
+    /// Use [`Self::from_env`] to load ambient Coursier/proxy environment settings.
     #[must_use]
     pub fn new() -> Self {
-        Self::from_env()
+        Self::with_cache(FileCache::new())
     }
 
     /// Creates a [`Versions`] builder using [`FileCache::from_env()`], default repositories,
@@ -57,7 +72,7 @@ impl<C: Cache> Versions<C> {
         Self {
             cache,
             module: None,
-            repositories: Repositories::hard_coded_default_repositories(),
+            repositories: repositories::hard_coded_default_repositories(),
             mirror_conf_files: Vec::new(),
             mirrors: Vec::new(),
         }
@@ -106,8 +121,17 @@ impl<C: Cache> Versions<C> {
     }
 
     #[must_use]
-    pub fn with_repositories(mut self, repositories: Vec<Arc<dyn Repository>>) -> Self {
-        self.repositories = repositories;
+    pub fn with_repositories<I>(mut self, repositories: I) -> Self
+    where
+        I: IntoIterator<Item = Arc<dyn Repository>>,
+    {
+        self.repositories = repositories.into_iter().collect();
+        self
+    }
+
+    #[must_use]
+    pub fn add_repository(mut self, repository: impl Repository + 'static) -> Self {
+        self.repositories.push(Arc::new(repository));
         self
     }
 
@@ -128,9 +152,18 @@ impl<C: Cache> Versions<C> {
     }
 
     #[must_use]
-    pub fn with_mirrors(mut self, mirrors: Vec<Mirror>) -> Self {
-        self.mirrors = mirrors;
+    pub fn with_mirrors<I>(mut self, mirrors: I) -> Self
+    where
+        I: IntoIterator<Item = Mirror>,
+    {
+        self.mirrors = mirrors.into_iter().collect();
         self.mirror_conf_files.clear();
+        self
+    }
+
+    #[must_use]
+    pub fn add_mirror(mut self, mirror: Mirror) -> Self {
+        self.mirrors.push(mirror);
         self
     }
 
@@ -144,8 +177,11 @@ impl<C: Cache> Versions<C> {
     }
 
     #[must_use]
-    pub fn with_mirror_conf_files(mut self, files: Vec<MirrorConfFile>) -> Self {
-        self.mirror_conf_files = files;
+    pub fn with_mirror_conf_files<I>(mut self, files: I) -> Self
+    where
+        I: IntoIterator<Item = MirrorConfFile>,
+    {
+        self.mirror_conf_files = files.into_iter().collect();
         self
     }
 
@@ -174,7 +210,7 @@ impl<C: Cache> Versions<C> {
     }
 
     /// Queries all [`Self::final_repositories`] concurrently and returns per-repository outcomes.
-    pub async fn result(&self) -> Result<VersionsResult, CoursierError> {
+    pub async fn run_result(&self) -> Result<VersionsResult, Error> {
         let repos = self.final_repositories()?;
         let logger = self.cache.logger();
         let results = with_logger(logger, None, async {
@@ -185,7 +221,7 @@ impl<C: Cache> Versions<C> {
                 let repo = Arc::clone(repo);
                 let cache = &self.cache;
                 async move {
-                    let res = repo.fetch_versions(module, cache).await.map(|(v, _)| v);
+                    let res = repo.fetch_versions(module, cache).await.map(|f| f.versions);
                     (repo, res)
                 }
             });
@@ -197,25 +233,56 @@ impl<C: Cache> Versions<C> {
     }
 
     /// Queries all [`Self::final_repositories`] and merges available versions.
-    pub async fn versions(&self) -> Result<CoreVersions, CoursierError> {
-        Ok(self.result().await?.versions())
+    ///
+    /// Returns [`Error::MissingModule`] if no module was configured via
+    /// [`Self::with_module`], or [`Error::VersionsLookup`] if repositories were
+    /// queried and every repository failed.
+    pub async fn run(&self) -> Result<CoreVersions, Error> {
+        let Some(module) = self.module.as_ref() else {
+            return Err(Error::MissingModule);
+        };
+        let res = self.run_result().await?;
+        if !res.results.is_empty() && res.results.iter().all(|(_, r)| r.is_err()) {
+            let per_repository_errors = res
+                .results
+                .into_iter()
+                .filter_map(|(repo, r)| r.err().map(|err| format!("{}: {err}", repo.repr())))
+                .collect();
+            return Err(Error::VersionsLookup {
+                module: Box::new(module.clone()),
+                per_repository_errors,
+            });
+        }
+        Ok(res.versions())
     }
 
-    /// Blocking wrapper around [`Self::result`].
-    pub fn run_result_blocking(&self) -> Result<VersionsResult, CoursierError> {
-        block_on(self.result())
+    /// Alias for [`Self::run_result`].
+    pub async fn result(&self) -> Result<VersionsResult, Error> {
+        self.run_result().await
     }
 
-    /// Blocking wrapper around [`Self::versions`].
-    pub fn run_blocking(&self) -> Result<CoreVersions, CoursierError> {
-        block_on(self.versions())
+    /// Alias for [`Self::run`].
+    pub async fn versions(&self) -> Result<CoreVersions, Error> {
+        self.run().await
+    }
+
+    /// Blocking wrapper around [`Self::run_result`].
+    #[cfg(feature = "blocking")]
+    pub fn run_result_blocking(&self) -> Result<VersionsResult, Error> {
+        block_on(self.run_result())
+    }
+
+    /// Blocking wrapper around [`Self::run`].
+    #[cfg(feature = "blocking")]
+    pub fn run_blocking(&self) -> Result<CoreVersions, Error> {
+        block_on(self.run())
     }
 }
 
 /// Per-repository results returned by [`Versions::result`].
 #[derive(Clone, Debug)]
 pub struct VersionsResult {
-    pub results: Vec<(Arc<dyn Repository>, Result<CoreVersions, String>)>,
+    pub results: Vec<(Arc<dyn Repository>, Result<CoreVersions, RepositoryError>)>,
 }
 
 impl VersionsResult {

@@ -442,7 +442,7 @@ async fn disabled_proxy_ignores_env_and_system_env_reads_env() {
         .expect("with_location should bypass hostile HTTP_PROXY env var");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "origin payload");
 
-    // `FileCache::new` defaults to `ProxyConfig::SystemEnv` and routes via HTTP_PROXY.
+    // `FileCache::from_env` defaults to `ProxyConfig::SystemEnv` and routes via HTTP_PROXY.
     drop(_env);
     let _env_with_mock_proxy = EnvGuard::set(&[
         ("HTTP_PROXY", Some(&proxy.proxy_url)),
@@ -452,14 +452,14 @@ async fn disabled_proxy_ignores_env_and_system_env_reads_env() {
         ("COURSIER_CACHE", Some(env_cache_dir.to_str().unwrap())),
     ]);
 
-    let sys_cache = FileCache::new()
+    let sys_cache = FileCache::from_env()
         .with_checksums(Vec::new())
         .with_cache_policies(vec![CachePolicy::FetchMissing])
         .with_retry(0);
     let sys_path = sys_cache
         .file(&Artifact::new(format!("{}/artifact.jar", origin.base_url)))
         .await
-        .expect("FileCache::new should route through HTTP_PROXY");
+        .expect("FileCache::from_env should route through HTTP_PROXY");
     assert_eq!(std::fs::read_to_string(sys_path).unwrap(), "origin payload");
     assert!(!proxy.requests().is_empty());
 }
@@ -493,7 +493,8 @@ async fn explicit_proxy_routes_traffic_and_honors_no_proxy() {
     );
 
     proxy.reset();
-    let bypass_cache = proxied_cache.with_no_proxy("127.0.0.1");
+    let bypass_cache = proxied_cache
+        .with_proxy_config(ProxyConfig::explicit_http(&proxy.proxy_url).with_no_proxy("127.0.0.1"));
     let f2 = bypass_cache
         .file(&Artifact::new(format!("{}/bypass.jar", origin.base_url)))
         .await
@@ -597,8 +598,8 @@ async fn tls_trust_modes_merge_only_pem_bundle_and_der() {
     assert_eq!(std::fs::read_to_string(p2).unwrap(), "tls verified");
 
     // 4. TlsConfig::Merge with single PEM cert.
-    let merge_pem_cache = cache_for_test(&tmp.path().join("merge-pem"))
-        .with_root_certificates_pem(pki.ca_pem.clone());
+    let merge_pem_cache =
+        cache_for_test(&tmp.path().join("merge-pem")).add_root_certificates_pem(pki.ca_pem.clone());
     let p3 = merge_pem_cache.file(&artifact).await.unwrap();
     assert_eq!(std::fs::read_to_string(p3).unwrap(), "tls verified");
 
@@ -609,8 +610,8 @@ async fn tls_trust_modes_merge_only_pem_bundle_and_der() {
     assert_eq!(std::fs::read_to_string(p4).unwrap(), "tls verified");
 
     // 6. TlsConfig::Merge with DER cert.
-    let merge_der_cache = cache_for_test(&tmp.path().join("merge-der"))
-        .with_root_certificates_der(pki.ca_der.clone());
+    let merge_der_cache =
+        cache_for_test(&tmp.path().join("merge-der")).add_root_certificates_der(pki.ca_der.clone());
     let p5 = merge_der_cache.file(&artifact).await.unwrap();
     assert_eq!(std::fs::read_to_string(p5).unwrap(), "tls verified");
 
@@ -621,7 +622,7 @@ async fn tls_trust_modes_merge_only_pem_bundle_and_der() {
     assert!(matches!(wrong_err, ArtifactError::DownloadError { .. }));
 
     // 8. Adding root certificates onto TlsConfig::Only preserves Only mode and appends certs.
-    let extended_only = wrong_ca_cache.with_root_certificates_pem(pki.ca_pem.clone());
+    let extended_only = wrong_ca_cache.add_root_certificates_pem(pki.ca_pem.clone());
     let p6 = extended_only.file(&artifact).await.unwrap();
     assert_eq!(std::fs::read_to_string(p6).unwrap(), "tls verified");
 }
@@ -736,7 +737,7 @@ async fn invalid_certificates_and_proxy_urls_return_download_error() {
 
     // 3. Invalid DER bytes (both Merge and Only).
     let bad_der_merge = cache_for_test(&tmp.path().join("bad-der-merge"))
-        .with_root_certificates_der(b"not valid der".to_vec());
+        .add_root_certificates_der(b"not valid der".to_vec());
     let err = bad_der_merge.file(&target).await.unwrap_err();
     assert!(matches!(
         err,

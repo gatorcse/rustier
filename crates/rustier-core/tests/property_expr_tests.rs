@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use rustier_core::property::{MAX_DEPTH, MAX_EXPANDED_LENGTH, PropertyExpr};
+use rustier_core::{MAX_DEPTH, MAX_EXPANDED_LENGTH, PropertyExpr};
 
 fn substitute(value: &str, properties: &BTreeMap<String, String>, trim: bool) -> String {
     PropertyExpr::parse(value).substitute(properties, trim)

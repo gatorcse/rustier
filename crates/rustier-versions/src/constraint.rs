@@ -1,9 +1,13 @@
+use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::str::FromStr;
 
-use crate::{Latest, Version, VersionInterval, VersionParse};
+use crate::parse::parse_constraint_data;
+use crate::{Latest, Version, VersionInterval};
 
 #[derive(Clone, Debug)]
 pub(crate) struct ConstraintData {
@@ -28,8 +32,14 @@ impl VersionConstraint {
     #[must_use]
     pub fn new(version: impl Into<String>) -> Self {
         let as_string = version.into();
-        let data = VersionParse::parse_constraint_data(&as_string);
+        let data = parse_constraint_data(&as_string);
         Self { as_string, data }
+    }
+
+    /// Parses a version string, interval, or `latest.*` selector into a [`VersionConstraint`].
+    #[must_use]
+    pub fn parse(s: &str) -> Self {
+        Self::new(s)
     }
 
     /// Creates an eager [`VersionConstraint`] with normalized `interval` and a
@@ -47,7 +57,7 @@ impl VersionConstraint {
 
     /// Creates an eager [`VersionConstraint`] with an explicit string representation.
     #[must_use]
-    pub fn eager(
+    pub(crate) fn eager(
         as_string: impl Into<String>,
         interval: VersionInterval,
         preferred: Option<Version>,
@@ -86,7 +96,7 @@ impl VersionConstraint {
 
     /// Creates an eager preferred-version constraint.
     #[must_use]
-    pub fn from_preferred(input: impl Into<String>, version: Version) -> Self {
+    pub(crate) fn from_preferred(input: impl Into<String>, version: Version) -> Self {
         let input = input.into();
         if input.is_empty() {
             Self::empty()
@@ -97,14 +107,8 @@ impl VersionConstraint {
 
     /// Creates an eager interval constraint.
     #[must_use]
-    pub fn from_interval(input: impl Into<String>, interval: VersionInterval) -> Self {
+    pub(crate) fn from_interval(input: impl Into<String>, interval: VersionInterval) -> Self {
         Self::eager(input, interval, None, None)
-    }
-
-    /// Creates an eager `latest.*` constraint.
-    #[must_use]
-    pub fn from_latest(input: impl Into<String>, latest: Latest) -> Self {
-        Self::eager(input, VersionInterval::zero(), None, Some(latest))
     }
 
     fn data(&self) -> &ConstraintData {
@@ -196,16 +200,11 @@ impl VersionConstraint {
             })
     }
 
-    /// Returns a copy of this constraint with `latest` replaced.
+    /// Returns a copy of this constraint with `latest` replaced and canonical string regenerated.
     #[must_use]
     pub fn with_latest(&self, latest: Option<Latest>) -> Self {
         let d = self.data();
-        Self::eager(
-            self.as_string.clone(),
-            d.interval.clone(),
-            d.preferred.clone(),
-            latest,
-        )
+        Self::from_parts(d.interval.clone(), d.preferred.clone(), latest)
     }
 
     /// Strict merge of `constraints0`: intersects intervals and keeps the highest
@@ -328,6 +327,32 @@ impl fmt::Display for VersionConstraint {
     }
 }
 
+impl Default for VersionConstraint {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl AsRef<str> for VersionConstraint {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl Borrow<str> for VersionConstraint {
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl FromStr for VersionConstraint {
+    type Err = Infallible;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Ok(Self::new(s))
+    }
+}
+
 impl From<&str> for VersionConstraint {
     fn from(s: &str) -> Self {
         Self::new(s)
@@ -340,7 +365,7 @@ impl From<String> for VersionConstraint {
     }
 }
 
-/// Internal constructor helper used by [`VersionParse`](crate::VersionParse).
+/// Internal constructor helper used by `parse`.
 pub(crate) fn make_constraint_data(
     interval: VersionInterval,
     preferred: Option<Version>,
@@ -353,11 +378,37 @@ pub(crate) fn make_constraint_data(
     }
 }
 
-impl VersionConstraint {
-    pub(crate) fn from_parsed_data(as_string: String, data: ConstraintData) -> Self {
-        Self { as_string, data }
+#[cfg(test)]
+mod tests {
+    use std::cmp::Ordering;
+
+    use crate::{Version, VersionConstraint, VersionInterval};
+
+    #[test]
+    fn merge_same_string_different_interval() {
+        let below = Version::new("alpha");
+        assert_eq!(below.compare_semantic(&Version::zero()), Ordering::Less);
+        let bounded = VersionConstraint::eager(
+            "(alpha,)",
+            VersionInterval::new(Some(below.clone()), Some(Version::zero()), false, false),
+            None,
+            None,
+        );
+        let unbounded = VersionConstraint::from_parts(
+            VersionInterval::new(Some(below.clone()), None, false, false),
+            None,
+            None,
+        );
+        assert_eq!(bounded, unbounded);
+        let expected = VersionInterval::new(Some(below), Some(Version::zero()), false, false);
+        assert_eq!(
+            VersionConstraint::merge(&[bounded.clone(), unbounded.clone()])
+                .map(|c| c.interval().clone()),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            VersionConstraint::merge(&[unbounded, bounded]).map(|c| c.interval().clone()),
+            Some(expected)
+        );
     }
 }
-
-#[allow(dead_code)]
-pub(crate) type ParsedConstraintData = ConstraintData;

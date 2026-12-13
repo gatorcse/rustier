@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use common::{MockCache, dep_};
 use rustier::{
-    Colors, Conflict, Module, Print, Repositories, ResolutionError, Resolve, TreeOptions,
+    Colors, Conflict, Module, ResolutionError, Resolve, TreeOptions, print, repositories,
 };
 
 #[tokio::test]
@@ -22,12 +22,12 @@ async fn root_conflict_exact_tree_rendering() {
 
     let err = Resolve::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn rustier::Repository>])
         .add_dependencies([
             dep_("com.softwaremill.sttp.client3:core_2.13:3.8.3"),
             dep_("org.scala-lang:scala-library:[2.13.8]"),
         ])
-        .map_resolution_params(|p| p.with_render_module_version(Arc::clone(&render_mv)))
+        .map_resolution_params(|p| p.with_shared_render_module_version(Arc::clone(&render_mv)))
         .run()
         .await
         .expect_err("expected resolution to fail with a conflict");
@@ -66,7 +66,7 @@ org.scala-lang:scala-library:2.13.8 or 2.13.9 or 2.13.10 or [2.13.8] wanted by
 
 ";
 
-    let tree = Print::conflicting_dependencies_error_message(
+    let tree = print::conflicting_dependencies_error_message(
         resolution,
         Some(&render_mv),
         &Colors::get(false),
@@ -78,13 +78,13 @@ org.scala-lang:scala-library:2.13.8 or 2.13.9 or 2.13.10 or [2.13.8] wanted by
 async fn forward_reverse_and_deduplicated_trees() {
     let res = Resolve::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn rustier::Repository>])
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .run()
         .await
         .unwrap();
 
-    let forward = Print::dependency_tree(
+    let forward = print::dependency_tree(
         &res,
         &TreeOptions {
             colors: false,
@@ -94,7 +94,7 @@ async fn forward_reverse_and_deduplicated_trees() {
     assert!(forward.contains("io.get-coursier:coursier-cli_2.12:1.1.0-M8"));
     assert!(forward.contains("├─ ") || forward.contains("└─ "));
 
-    let reverse = Print::dependency_tree(
+    let reverse = print::dependency_tree(
         &res,
         &TreeOptions {
             reverse: true,
@@ -102,7 +102,7 @@ async fn forward_reverse_and_deduplicated_trees() {
             ..TreeOptions::default()
         },
     );
-    let reverse_dedup = Print::dependency_tree(
+    let reverse_dedup = print::dependency_tree(
         &res,
         &TreeOptions {
             reverse: true,
@@ -120,7 +120,7 @@ async fn forward_reverse_and_deduplicated_trees() {
 async fn print_conflicts_and_unknown_configs() {
     let res = Resolve::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn rustier::Repository>])
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .run()
         .await
@@ -128,15 +128,15 @@ async fn print_conflicts_and_unknown_configs() {
 
     let conflicts = Conflict::find(&res, false, false);
     assert!(!conflicts.is_empty());
-    let formatted = Print::conflicts(&conflicts);
+    let formatted = print::conflicts(&conflicts);
     assert!(!formatted.is_empty());
 
     let deps: Vec<_> = res.ordered_dependencies(true);
     let projects: std::collections::HashMap<_, _> = res
-        .project_cache
+        .project_cache()
         .iter()
         .map(|(k, (_, p))| (k.clone(), p.clone()))
         .collect();
-    let list_text = Print::dependencies_unknown_configs(&deps, &projects, false, true, true);
+    let list_text = print::dependencies_unknown_configs(&deps, &projects, false, true, true);
     assert!(list_text.contains("io.get-coursier:coursier-cli_2.12:1.1.0-M8"));
 }

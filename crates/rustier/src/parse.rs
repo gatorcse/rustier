@@ -1,19 +1,94 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use rustier_core::{Authentication, MavenRepository, Module, ModuleName, Organization, Repository};
-use rustier_versions::{ConstraintReconciliation, ModuleMatcher, ModuleMatchers};
+use rustier_core::{
+    Authentication, Configuration, Dependency, MavenRepository, Module, ModuleName, Organization,
+    Repository,
+};
+use rustier_versions::{
+    ConstraintReconciliation, ModuleMatcher, ModuleMatchers, VersionConstraint,
+};
 use url::Url;
 
-pub use rustier_core::parse::{
-    JavaOrScalaDependency, JavaOrScalaModule, parse_dependency, parse_dependency_params,
-    parse_dependency_with_config, parse_java_or_scala_dependency_params,
-    parse_java_or_scala_module, parse_module, parse_module_version, scala_binary_version,
-};
+pub use rustier_core::parse::{JavaOrScalaDependency, JavaOrScalaModule, scala_binary_version};
+
+/// Parses a module coordinate (`org:name`, `org::name`, or `org:::name`, optionally
+/// with `;k=v` attributes).
+pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, ParseError> {
+    Ok(rustier_core::parse::parse_java_or_scala_module(s)?)
+}
+
+/// Parses a module coordinate and resolves any Scala cross-version suffix against
+/// `default_scala_version`.
+pub fn parse_module(s: &str, default_scala_version: &str) -> Result<Module, ParseError> {
+    Ok(rustier_core::parse::parse_module(s, default_scala_version)?)
+}
+
+/// Parses `org:name:version` or `org::name:version` into `(Module, VersionConstraint)`.
+pub fn parse_module_version(
+    input: &str,
+    default_scala_version: &str,
+) -> Result<(Module, VersionConstraint), ParseError> {
+    Ok(rustier_core::parse::parse_module_version(
+        input,
+        default_scala_version,
+    )?)
+}
+
+/// Parses a dependency coordinate and its comma-separated parameters without resolving
+/// Scala cross-version suffixes.
+pub fn parse_java_or_scala_dependency_params(
+    input: &str,
+    default_configuration: Configuration,
+) -> Result<(JavaOrScalaDependency, BTreeMap<String, String>), ParseError> {
+    Ok(rustier_core::parse::parse_java_or_scala_dependency_params(
+        input,
+        default_configuration,
+    )?)
+}
+
+/// Parses a dependency coordinate and its comma-separated parameters, resolving Scala
+/// cross-version suffixes against `default_scala_version`.
+pub fn parse_dependency_params(
+    input: &str,
+    default_scala_version: &str,
+    default_configuration: Configuration,
+) -> Result<(Dependency, BTreeMap<String, String>), ParseError> {
+    Ok(rustier_core::parse::parse_dependency_params(
+        input,
+        default_scala_version,
+        default_configuration,
+    )?)
+}
+
+/// Parses a dependency coordinate (rejecting trailing extra parameters such as `url=...`).
+pub fn parse_dependency(
+    input: &str,
+    default_scala_version: &str,
+) -> Result<Dependency, ParseError> {
+    Ok(rustier_core::parse::parse_dependency(
+        input,
+        default_scala_version,
+    )?)
+}
+
+/// Parses a dependency coordinate with an explicit `default_configuration` (rejecting
+/// trailing extra parameters such as `url=...`).
+pub fn parse_dependency_with_config(
+    input: &str,
+    default_scala_version: &str,
+    default_configuration: Configuration,
+) -> Result<Dependency, ParseError> {
+    Ok(rustier_core::parse::parse_dependency_with_config(
+        input,
+        default_scala_version,
+        default_configuration,
+    )?)
+}
 
 use crate::error::ParseError;
-use crate::repositories::{LocalRepositories, Repositories};
+use crate::repositories;
 use crate::rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleResolution, SameVersion, Strict,
 };
@@ -30,7 +105,7 @@ fn is_windows_drive_path(s: &str) -> bool {
 /// (`coursier.parse.RepositoryParser.repository`).
 pub fn parse_repository(input: &str) -> Result<MavenRepository, ParseError> {
     if input == "m2Local" || input == "m2local" {
-        return Ok(LocalRepositories::maven2_local());
+        return Ok(repositories::maven2_local());
     }
     if input == "ivy2local"
         || input == "ivy2Local"
@@ -47,42 +122,42 @@ pub fn parse_repository(input: &str) -> Result<MavenRepository, ParseError> {
     }
 
     let mut repo = if input == "central" {
-        Repositories::central()
+        repositories::central()
     } else if let Some(rest) = input.strip_prefix("central:") {
-        Repositories::central_repository(rest)
+        repositories::central_repository(rest)
     } else if let Some(rest) = input.strip_prefix("sonatype:") {
-        Repositories::sonatype(rest)
+        repositories::sonatype(rest)
     } else if let Some(rest) = input.strip_prefix("sonatype-s01:") {
-        Repositories::sonatype_s01(rest)
+        repositories::sonatype_s01(rest)
     } else if let Some(rest) = input.strip_prefix("bintray:") {
         let id = if rest.contains('/') {
             rest.to_owned()
         } else {
             format!("{rest}/maven")
         };
-        Repositories::bintray(&id)
+        repositories::bintray(&id)
     } else if let Some(rest) = input.strip_prefix("typesafe:") {
-        Repositories::typesafe(rest)
+        repositories::typesafe(rest)
     } else if let Some(rest) = input.strip_prefix("sbt-maven:") {
-        Repositories::sbt_maven(rest)
+        repositories::sbt_maven(rest)
     } else if input == "scala-integration" || input == "scala-nightlies" {
-        Repositories::scala_integration()
+        repositories::scala_integration()
     } else if input == "jitpack" {
-        Repositories::jitpack()
+        repositories::jitpack()
     } else if input == "clojars" {
-        Repositories::clojars()
+        repositories::clojars()
     } else if input == "jcenter" {
-        Repositories::jcenter()
+        repositories::jcenter()
     } else if input == "google" {
-        Repositories::google()
+        repositories::google()
     } else if input == "gcs" {
-        Repositories::central_gcs()
+        repositories::central_gcs()
     } else if input == "gcs-eu" {
-        Repositories::central_gcs_eu()
+        repositories::central_gcs_eu()
     } else if input == "gcs-asia" {
-        Repositories::central_gcs_asia()
+        repositories::central_gcs_asia()
     } else if let Some(rest) = input.strip_prefix("apache:") {
-        Repositories::apache(rest)
+        repositories::apache(rest)
     } else {
         MavenRepository::new(input)
     };
@@ -182,9 +257,9 @@ pub fn parse_reconciliation(
 
     for input in inputs {
         match parse_module_version(input, default_scala_version) {
-            Err(reason) => errors.push(ParseError::InvalidReconciliation {
+            Err(err) => errors.push(ParseError::InvalidReconciliation {
                 input: (*input).to_owned(),
-                reason,
+                reason: err.to_string(),
             }),
             Ok((module, ver)) => {
                 let matchers = if module.organization.as_str() == "*"
@@ -335,7 +410,7 @@ impl<'a> RuleScanner<'a> {
             ModuleName::new(name),
             Default::default(),
         )
-        .map_err(|reason| self.err(reason))
+        .map_err(|reason| self.err(reason.to_string()))
     }
 
     fn parse_module_or_excluded(&mut self) -> Result<(bool, Module), ParseError> {

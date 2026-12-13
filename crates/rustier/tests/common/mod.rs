@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 
 use rustier::cache::ArtifactError;
-use rustier::core::{Artifact, ArtifactFetch, BoxFuture, Dependency, Module, Resolution};
+use rustier::core::{
+    Artifact, ArtifactFetch, BoxFuture, Dependency, Module, RepositoryError, Resolution,
+};
 use rustier::parse::{parse_dependency, parse_module};
 use rustier::{Cache, DEFAULT_SCALA_VERSION, ResolutionParams};
 use tempfile::TempDir;
@@ -190,7 +192,7 @@ impl MockCache {
 }
 
 impl ArtifactFetch for MockCache {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         let url = artifact
             .url
             .strip_suffix("/.links")
@@ -198,9 +200,17 @@ impl ArtifactFetch for MockCache {
             .to_owned();
         let res = self
             .resolve_fixture_file(&url, artifact.changing)
-            .map_err(|e| e.describe())
+            .map_err(|e| {
+                if e.is_not_found() {
+                    RepositoryError::NotFound(e.to_string())
+                } else {
+                    RepositoryError::Transport(e.to_string())
+                }
+            })
             .and_then(|p| {
-                fs::read_to_string(&p).map_err(|e| format!("Failed reading {}: {e}", p.display()))
+                fs::read_to_string(&p).map_err(|e| {
+                    RepositoryError::Other(format!("Failed reading {}: {e}", p.display()))
+                })
             });
         Box::pin(std::future::ready(res))
     }
@@ -362,7 +372,7 @@ impl Drop for TestHttpServer {
 }
 
 pub fn sha1_hex(bytes: &[u8]) -> String {
-    use rustier::cache::checksum::{compute_digest, digest_hex};
+    use rustier::cache::{compute_digest, digest_hex};
     let mut tmp = tempfile::NamedTempFile::new().expect("temp file for SHA-1");
     tmp.write_all(bytes).expect("write bytes for SHA-1");
     tmp.flush().expect("flush temp file for SHA-1");

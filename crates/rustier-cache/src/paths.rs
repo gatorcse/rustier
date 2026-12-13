@@ -8,16 +8,10 @@ use url::Url;
 
 use crate::error::ArtifactError;
 
-/// Returns the default Coursier `v1` cache directory for the current platform
-/// (respecting `COURSIER_CACHE`).
+/// Returns the deterministic platform default Coursier `v1` cache directory
+/// without reading `COURSIER_CACHE`.
 #[must_use]
-pub fn default_cache_dir() -> PathBuf {
-    if let Ok(val) = env::var("COURSIER_CACHE")
-        && !val.trim().is_empty()
-    {
-        return PathBuf::from(val);
-    }
-
+pub(crate) fn default_cache_dir_no_env() -> PathBuf {
     #[cfg(target_os = "macos")]
     {
         if let Some(home) = env::var_os("HOME") {
@@ -63,6 +57,19 @@ pub fn default_cache_dir() -> PathBuf {
     }
 
     env::temp_dir().join("coursier").join("v1")
+}
+
+/// Returns the default Coursier `v1` cache directory for the current platform
+/// (respecting `COURSIER_CACHE`).
+#[must_use]
+pub fn default_cache_dir() -> PathBuf {
+    if let Ok(val) = env::var("COURSIER_CACHE")
+        && !val.trim().is_empty()
+    {
+        return PathBuf::from(val);
+    }
+
+    default_cache_dir_no_env()
 }
 
 /// Returns Coursier configuration directories for the current platform
@@ -284,7 +291,7 @@ pub(crate) fn canonicalize_best_effort(path: &Path) -> PathBuf {
 
 /// Temporary partial download file (`<dir>/.<name>.part`).
 #[must_use]
-pub fn temporary_file(file: &Path) -> PathBuf {
+pub(crate) fn temporary_file(file: &Path) -> PathBuf {
     let name = file
         .file_name()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -296,7 +303,7 @@ pub fn temporary_file(file: &Path) -> PathBuf {
 
 /// Lock file path (`<file>.lock`).
 #[must_use]
-pub fn lock_file(file: &Path) -> PathBuf {
+pub(crate) fn lock_file(file: &Path) -> PathBuf {
     let name = file
         .file_name()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -308,13 +315,13 @@ pub fn lock_file(file: &Path) -> PathBuf {
 
 /// Structure lock path (`<cache_dir>/.structure.lock`).
 #[must_use]
-pub fn structure_lock_file(cache_dir: &Path) -> PathBuf {
+pub(crate) fn structure_lock_file(cache_dir: &Path) -> PathBuf {
     cache_dir.join(".structure.lock")
 }
 
 /// Last-checked TTL marker file (`<dir>/.<name>.checked`).
 #[must_use]
-pub fn ttl_file(file: &Path) -> PathBuf {
+pub(crate) fn ttl_file(file: &Path) -> PathBuf {
     let name = file
         .file_name()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -326,7 +333,7 @@ pub fn ttl_file(file: &Path) -> PathBuf {
 
 /// Cached negative 404 marker file (`<dir>/.<name>.error`).
 #[must_use]
-pub fn error_file(file: &Path) -> PathBuf {
+pub(crate) fn error_file(file: &Path) -> PathBuf {
     let name = file
         .file_name()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -338,7 +345,7 @@ pub fn error_file(file: &Path) -> PathBuf {
 
 /// Sidecar `.length` file stored alongside `.part` while streaming (`<tmp_name>.length`).
 #[must_use]
-pub fn length_file(tmp: &Path) -> PathBuf {
+pub(crate) fn length_file(tmp: &Path) -> PathBuf {
     let name = tmp
         .file_name()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
@@ -357,7 +364,7 @@ fn auxiliary_prefix(file: &Path) -> String {
 
 /// Auxiliary sidecar file (`<dir>/.<name>__<key_lower_no_dash>`).
 #[must_use]
-pub fn auxiliary_file(file: &Path, key: &str) -> PathBuf {
+pub(crate) fn auxiliary_file(file: &Path, key: &str) -> PathBuf {
     let key0: String = key
         .to_ascii_lowercase()
         .chars()
@@ -371,7 +378,7 @@ pub fn auxiliary_file(file: &Path, key: &str) -> PathBuf {
 }
 
 /// Deletes all auxiliary files matching `.<name>__*` next to `file`.
-pub fn clear_auxiliary_files(file: &Path) -> io::Result<()> {
+pub(crate) fn clear_auxiliary_files(file: &Path) -> io::Result<()> {
     let Some(parent) = file.parent() else {
         return Ok(());
     };
@@ -391,7 +398,7 @@ pub fn clear_auxiliary_files(file: &Path) -> io::Result<()> {
 }
 
 /// Removes `path` without following it if it is a symbolic link.
-pub fn delete_if_symlink(path: &Path) -> io::Result<()> {
+pub(crate) fn delete_if_symlink(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => fs::remove_file(path),
         Ok(_) => Ok(()),
@@ -401,7 +408,7 @@ pub fn delete_if_symlink(path: &Path) -> io::Result<()> {
 }
 
 /// Atomically writes `data` to `path` without ever writing through a planted symlink.
-pub fn write_no_follow(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_no_follow(path: &Path, data: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -450,4 +457,77 @@ pub(crate) fn render_directory_html(names: &[String]) -> String {
     format!(
         "<!DOCTYPE html>\n<html>\n<head></head>\n<body>\n<ul>\n{list_items}\n</ul>\n</body>\n</html>"
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{
+        auxiliary_file, clear_auxiliary_files, error_file, length_file, lock_file,
+        structure_lock_file, temporary_file, ttl_file, write_no_follow,
+    };
+
+    #[test]
+    fn sidecar_filenames_match_coursier_v1_layout() {
+        let cache = Path::new("/tmp/cache");
+        let target = Path::new("/tmp/cache/https/example.com/foo.jar");
+
+        assert_eq!(
+            temporary_file(target),
+            Path::new("/tmp/cache/https/example.com/.foo.jar.part")
+        );
+        assert_eq!(
+            lock_file(target),
+            Path::new("/tmp/cache/https/example.com/foo.jar.lock")
+        );
+        assert_eq!(
+            ttl_file(target),
+            Path::new("/tmp/cache/https/example.com/.foo.jar.checked")
+        );
+        assert_eq!(
+            error_file(target),
+            Path::new("/tmp/cache/https/example.com/.foo.jar.error")
+        );
+        assert_eq!(
+            length_file(&temporary_file(target)),
+            Path::new("/tmp/cache/https/example.com/.foo.jar.part.length")
+        );
+        assert_eq!(
+            auxiliary_file(target, "SHA-1"),
+            Path::new("/tmp/cache/https/example.com/.foo.jar__sha1")
+        );
+        assert_eq!(
+            auxiliary_file(target, "SHA-256.computed"),
+            Path::new("/tmp/cache/https/example.com/.foo.jar__sha256.computed")
+        );
+        assert_eq!(
+            structure_lock_file(cache),
+            Path::new("/tmp/cache/.structure.lock")
+        );
+    }
+
+    #[test]
+    fn write_no_follow_replaces_symlinks_without_modifying_target() {
+        let tmp = tempfile::tempdir().unwrap();
+        let victim = tmp.path().join("victim.txt");
+        std::fs::write(&victim, b"untouched").unwrap();
+
+        let link_path = tmp.path().join("link.txt");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&victim, &link_path).unwrap();
+
+        write_no_follow(&link_path, b"safe").unwrap();
+        assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+        assert_eq!(std::fs::read(&link_path).unwrap(), b"safe");
+
+        let target = tmp.path().join("foo.jar");
+        let aux1 = auxiliary_file(&target, "SHA-1");
+        let aux2 = auxiliary_file(&target, "SHA-1.computed");
+        std::fs::write(&aux1, b"a").unwrap();
+        std::fs::write(&aux2, b"b").unwrap();
+        clear_auxiliary_files(&target).unwrap();
+        assert!(!aux1.exists());
+        assert!(!aux2.exists());
+    }
 }

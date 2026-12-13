@@ -20,11 +20,11 @@ use crate::validation::validate_coordinate;
 
 fn validate_dependency_coordinates(dep: &Dependency) -> Result<(), DependencyError> {
     validate_coordinate(dep.module.organization.as_str(), "organization")
-        .map_err(DependencyError::InvalidCoordinate)?;
+        .map_err(|e| DependencyError::InvalidCoordinate(e.to_string()))?;
     validate_coordinate(dep.module.name.as_str(), "module name")
-        .map_err(DependencyError::InvalidCoordinate)?;
+        .map_err(|e| DependencyError::InvalidCoordinate(e.to_string()))?;
     validate_coordinate(dep.version_constraint.as_str(), "version")
-        .map_err(DependencyError::InvalidCoordinate)?;
+        .map_err(|e| DependencyError::InvalidCoordinate(e.to_string()))?;
     Ok(())
 }
 
@@ -144,7 +144,7 @@ pub fn static_project_properties(project: &Project) -> Vec<(String, String)> {
 }
 
 /// Raw property sequence for `project`: `project.properties` followed by
-/// [`static_project_properties`].
+/// static project coordinate and parent metadata properties.
 #[must_use]
 pub fn project_properties(project: &Project) -> Vec<(String, String)> {
     let mut out = project.properties.clone();
@@ -358,7 +358,7 @@ pub fn override_scala_module(
 
     move |dep: Dependency| {
         if dep.module.organization == scala_org && scala_modules.contains(&dep.module.name) {
-            dep.with_version_constraint_conserve(sv.clone())
+            dep.with_version_constraint(sv.clone())
         } else {
             dep
         }
@@ -464,7 +464,7 @@ pub fn merge(
         match forced_version_opt {
             Some(forced_ver) => {
                 for dep in deps {
-                    merged.push(dep.with_version_constraint_conserve(forced_ver.clone()));
+                    merged.push((*dep).clone().with_version_constraint(forced_ver.clone()));
                 }
                 retained.insert(module, forced_ver.clone());
             }
@@ -483,8 +483,9 @@ pub fn merge(
                     match strategy.reconcile(&versions0) {
                         Some(reconciled) => {
                             for dep in deps {
-                                merged
-                                    .push(dep.with_version_constraint_conserve(reconciled.clone()));
+                                merged.push(
+                                    (*dep).clone().with_version_constraint(reconciled.clone()),
+                                );
                             }
                             retained.insert(module, reconciled);
                         }
@@ -600,7 +601,7 @@ where
                         || dep.version_constraint.as_str().is_empty()
                         || overrides_opt.as_ref().is_some_and(|o| o.contains(&key)));
                 if use_managed_version {
-                    dep = dep.with_version_constraint_conserve(mgmt_values.version_constraint);
+                    dep = dep.with_version_constraint(mgmt_values.version_constraint);
                 }
                 if !mgmt_values.minimized_exclusions.is_empty() {
                     let new_excl = dep
@@ -773,9 +774,9 @@ pub struct Resolution {
     pub dependency_set: DependencySet,
     pub force_versions: HashMap<Module, VersionConstraint>,
     pub conflicts: HashSet<Dependency>,
-    pub project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
-    pub error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
-    pub final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
+    pub(crate) project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
+    pub(crate) error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
+    pub(crate) final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
     final_dependencies_cache0: Arc<Mutex<HashMap<Dependency, Vec<Dependency>>>>,
     pub filter: Option<DependencyFilterFn>,
     pub reconciliation: Option<ReconciliationFn>,
@@ -894,6 +895,33 @@ impl Resolution {
     pub fn with_filter(mut self, filter: Option<DependencyFilterFn>) -> Self {
         self.filter = filter;
         self
+    }
+
+    /// Returns cached fetched projects keyed by `(Module, VersionConstraint)`.
+    #[must_use]
+    pub fn project_cache(&self) -> &HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)> {
+        &self.project_cache
+    }
+
+    /// Mutable access to the cached project entries for test fixtures.
+    #[cfg(any(test, feature = "test-util"))]
+    #[must_use]
+    pub fn project_cache_mut(
+        &mut self,
+    ) -> &mut HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)> {
+        &mut self.project_cache
+    }
+
+    /// Returns cached per-module metadata fetch errors keyed by `(Module, VersionConstraint)`.
+    #[must_use]
+    pub fn error_cache(&self) -> &HashMap<ModuleVersionConstraint, Vec<String>> {
+        &self.error_cache
+    }
+
+    /// Returns memoized transitive dependency lists keyed by [`Dependency`].
+    #[must_use]
+    pub fn final_dependencies_cache(&self) -> &HashMap<Dependency, Vec<Dependency>> {
+        &self.final_dependencies_cache
     }
 
     #[must_use]
@@ -1645,23 +1673,11 @@ impl Resolution {
 
     /// Actual resolved versions mapped by module.
     ///
-    /// # Panics
-    /// Panics if a reconciled `(module, constraint)` is missing from `project_cache`.
+    /// Falls back to `generate_string()` if a reconciled module isn't in `project_cache`
+    /// (for example on an incomplete or errored resolution).
     #[must_use]
     pub fn retained_versions(&self) -> HashMap<Module, Version> {
-        self.reconciled_versions()
-            .into_iter()
-            .map(|(m, v)| {
-                let actual = self
-                    .project_cache
-                    .get(&(m.clone(), v.clone()))
-                    .map(|(_, proj)| proj.actual_version_or_version().clone())
-                    .unwrap_or_else(|| {
-                        panic!("Cannot find {}:{} in project_cache", m.repr(), v.as_str())
-                    });
-                (m, actual)
-            })
-            .collect()
+        self.retained_versions_loose()
     }
 
     /// Same as [`Resolution::retained_versions`], falling back to `generate_string()`
@@ -2189,7 +2205,7 @@ impl Resolution {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (dep, err) in self.transitive_dependencies_and_errors().0 {
-            out.push((dep.module_version_constraint(), vec![err.message()]));
+            out.push((dep.module_version_constraint(), vec![err.to_string()]));
         }
         out.sort_by(|a, b| {
             a.0.0
@@ -2208,9 +2224,9 @@ impl Resolution {
             .set()
             .iter()
             .map(|dep| match retained.get(&dep.module) {
-                Some(v) => {
-                    dep.with_version_constraint_conserve(VersionConstraint::from_version(v.clone()))
-                }
+                Some(v) => dep
+                    .clone()
+                    .with_version_constraint(VersionConstraint::from_version(v.clone())),
                 None => dep.clone(),
             })
             .collect()

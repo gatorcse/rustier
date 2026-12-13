@@ -3,12 +3,20 @@
 //!
 //! # Deterministic vs. Process Environment Builders
 //!
-//! - Use [`FileCache::with_location`] with [`Resolve::with_cache`], [`Fetch::with_cache`],
-//!   [`Versions::with_cache`], or [`Artifacts::with_cache`] for reproducible, zero-env builds
-//!   (Maven Central only, no ambient mirror files or host OS/JDK reads).
-//! - Use [`CoursierEnv::from_process`] (or `::from_env()` / `::new()`) when you want
-//!   `COURSIER_CACHE`, `COURSIER_REPOSITORIES`, `COURSIER_MIRRORS`, proxy variables, and host
-//!   OS/JDK profile activation.
+//! - Use [`Resolve::new`], [`Fetch::new`], [`Versions::new`], [`Artifacts::new`],
+//!   [`FileCache::new`], or `::with_cache` / [`FileCache::with_location`] for reproducible,
+//!   zero-env builds (Maven Central only, no ambient mirror files or host OS/JDK reads).
+//! - Use [`CoursierEnv::from_env`] (or [`Resolve::from_env`], [`Fetch::from_env`],
+//!   [`Versions::from_env`], [`Artifacts::from_env`], [`FileCache::from_env`]) when you
+//!   want `COURSIER_CACHE`, `COURSIER_REPOSITORIES`, `COURSIER_MIRRORS`, proxy variables, and
+//!   host OS/JDK profile activation.
+//!
+//! # Cargo Features
+//!
+//! - **`blocking`** *(enabled by default)*: Enables `*_blocking` synchronous wrappers
+//!   (`Resolve::run_blocking`, `Fetch::run_blocking`, `Artifacts::run_blocking`,
+//!   `Versions::run_blocking`) backed by Tokio's multi-threaded runtime. Disable with
+//!   `default-features = false` when using async APIs directly.
 //!
 //! # Examples
 //!
@@ -16,12 +24,18 @@
 //!
 //! ```
 //! use rustier::{
-//!     DEFAULT_SCALA_VERSION, JavaOrScalaModule, parse_dependency, parse_java_or_scala_module,
-//!     parse_repository,
+//!     DEFAULT_SCALA_VERSION, Dependency, JavaOrScalaModule, Module, parse_dependency,
+//!     parse_java_or_scala_module, parse_repository,
 //! };
 //!
-//! let dep = parse_dependency("org.typelevel::cats-core:2.12.0", DEFAULT_SCALA_VERSION).unwrap();
-//! assert_eq!(dep.module.name.as_str(), "cats-core_2.13");
+//! let java_dep: Dependency = "com.google.guava:guava:33.3.1-jre".parse().unwrap();
+//! assert_eq!(java_dep.module.name.as_str(), "guava");
+//!
+//! let java_mod: Module = "org.slf4j:slf4j-api".parse().unwrap();
+//! assert_eq!(java_mod.organization.as_str(), "org.slf4j");
+//!
+//! let scala_dep = parse_dependency("org.typelevel::cats-core:2.12.0", DEFAULT_SCALA_VERSION).unwrap();
+//! assert_eq!(scala_dep.module.name.as_str(), "cats-core_2.13");
 //!
 //! let parsed = parse_java_or_scala_module("com.example::lib").unwrap();
 //! assert!(matches!(parsed, JavaOrScalaModule::Scala { .. }));
@@ -30,42 +44,48 @@
 //! assert_eq!(central.root_url(), "https://repo1.maven.org/maven2");
 //! ```
 //!
-//! Resolve and fetch artifacts asynchronously:
+//! Resolve, fetch artifacts, and query versions asynchronously:
 //!
 //! ```no_run
-//! use std::path::PathBuf;
-//! use rustier::{DEFAULT_SCALA_VERSION, Fetch, FileCache, parse_dependency};
+//! use rustier::{CoursierEnv, Dependency, Fetch, FileCache, Module, Versions, parse_repository};
 //!
-//! # async fn run() -> Result<(), Box<dyn std::error::Error>> {
-//! let dep = parse_dependency("org.slf4j:slf4j-api:2.0.16", DEFAULT_SCALA_VERSION)?;
-//! let cache = FileCache::with_location(PathBuf::from("/tmp/rustier-cache"));
+//! # async fn run() -> Result<(), rustier::Error> {
+//! let dep: Dependency = "com.google.guava:guava:33.3.1-jre".parse()?;
+//! let cache = FileCache::with_location("/tmp/rustier-cache");
 //!
 //! let files = Fetch::with_cache(cache)
-//!     .add_dependencies([dep])
+//!     .add_repository(parse_repository("google")?)
+//!     .add_dependency(dep)
 //!     .run()
 //!     .await?;
 //!
-//! println!("Downloaded {} artifacts", files.len());
+//! let module: Module = "org.slf4j:slf4j-api".parse()?;
+//! let versions = Versions::from_env().with_module(module).run().await?;
+//! let env = CoursierEnv::from_env();
+//!
+//! println!("Downloaded {} artifacts, latest slf4j: {}", files.len(), versions.latest);
+//! println!("Captured {} env warnings", env.warnings().len());
 //! # Ok(())
 //! # }
 //! ```
 
-pub mod artifacts;
+mod artifacts;
+#[cfg(feature = "blocking")]
 mod blocking;
-pub mod cache_ext;
-pub mod defaults;
-pub mod env;
+mod cache_ext;
+mod defaults;
+mod env;
 pub mod error;
-pub mod fetch;
+mod fetch;
 pub mod mirror;
-pub mod params;
+mod params;
 pub mod parse;
 pub mod print;
 pub mod repositories;
-pub mod resolve;
+mod resolve;
 pub mod rule;
-pub mod tree;
-pub mod versions_query;
+mod tree;
+mod versions_query;
 
 pub use rustier_cache as cache;
 pub use rustier_core as core;
@@ -79,7 +99,7 @@ pub use defaults::{
     system_jdk_version, system_os_info,
 };
 pub use env::CoursierEnv;
-pub use error::{CoursierError, FetchError, MirrorError, ParseError, ResolutionError};
+pub use error::{Error, FetchError, MirrorError, ParseError, ResolutionError};
 pub use fetch::{Fetch, FetchResult};
 pub use mirror::{
     MavenMirror, MavenSettings, MavenSettingsMirror, MavenSettingsMirrorEntry, MavenSettingsServer,
@@ -92,8 +112,7 @@ pub use parse::{
     parse_java_or_scala_module, parse_module, parse_module_version, parse_reconciliation,
     parse_repositories, parse_repository, parse_rule, parse_rules, scala_binary_version,
 };
-pub use print::{Colors, Print, RenderModuleVersionFn, TreeOptions, compatible_versions};
-pub use repositories::{LocalRepositories, Repositories};
+pub use print::{Colors, RenderModuleVersionFn, TreeOptions, compatible_versions};
 pub use resolve::{BatchFetcher, Resolve};
 pub use rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleOutcome, RuleResolution, SameVersion, Strict,
@@ -103,14 +122,19 @@ pub use tree::{Tree, TreeRenderOptions};
 pub use versions_query::{Versions, VersionsResult};
 
 pub use rustier_cache::{
-    CacheLogger, CachePolicy, CertificateInput, FileCache, NopLogger, ProxyConfig, ProxyResolverFn,
-    TlsConfig,
+    CacheLogger, CachePolicy, CertificateInput, ChecksumAlgorithm, FileCache, NopLogger,
+    ProxyConfig, ProxyResolverFn, TlsConfig,
 };
 pub use rustier_core::{
     Artifact, BomDependency, Classifier, Configuration, Conflict, Conflicted, Dependency,
-    DependencyTreeNode, Extension, MavenRepository, Module, ModuleName, Organization, Project,
-    Publication, Repository, Resolution, ReverseModuleTree, Type,
+    DependencyTreeNode, Extension, FetchedVersions, MavenRepository, Module, ModuleName,
+    Organization, Project, Publication, Repository, RepositoryError, Resolution, ReverseModuleTree,
+    Type, Versions as ModuleVersions,
 };
 pub use rustier_versions::{
     ConstraintReconciliation, ModuleMatcher, ModuleMatchers, Version, VersionConstraint,
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../../../README.md")]
+mod readme_doctests {}

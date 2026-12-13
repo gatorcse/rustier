@@ -1,11 +1,15 @@
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::str::FromStr;
 
 use rustier_versions::{Version, VersionConstraint};
 
 use crate::activation::Activation;
 use crate::dependency::{Dependency, Overrides};
+use crate::error::ParseError;
 use crate::orders::all_configurations;
+use crate::parse::scala::JavaOrScalaModule;
 use crate::property::{PropertyValueLookup, apply_substitution};
 use crate::validation::validate_coordinate;
 use crate::versions::{DateTime, Versions};
@@ -42,6 +46,18 @@ macro_rules! string_newtype {
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str(&self.0)
+            }
+        }
+
+        impl AsRef<str> for $name {
+            fn as_ref(&self) -> &str {
+                self.as_str()
+            }
+        }
+
+        impl Borrow<str> for $name {
+            fn borrow(&self) -> &str {
+                self.as_str()
             }
         }
 
@@ -136,9 +152,22 @@ impl Type {
         Self("aar".to_owned())
     }
 
+    /// Converts this dependency [`Type`] into an [`Extension`].
     #[must_use]
-    pub fn as_extension(&self) -> Extension {
+    pub fn to_extension(&self) -> Extension {
         Extension(self.0.clone())
+    }
+}
+
+impl From<Type> for Extension {
+    fn from(ty: Type) -> Self {
+        Self(ty.0)
+    }
+}
+
+impl From<&Type> for Extension {
+    fn from(ty: &Type) -> Self {
+        ty.to_extension()
     }
 }
 
@@ -175,9 +204,22 @@ impl Extension {
         Self(String::new())
     }
 
+    /// Converts this file [`Extension`] into a [`Type`].
     #[must_use]
-    pub fn as_type(&self) -> Type {
+    pub fn to_type(&self) -> Type {
         Type(self.0.clone())
+    }
+}
+
+impl From<Extension> for Type {
+    fn from(ext: Extension) -> Self {
+        Self(ext.0)
+    }
+}
+
+impl From<&Extension> for Type {
+    fn from(ext: &Extension) -> Self {
+        ext.to_type()
     }
 }
 
@@ -248,7 +290,7 @@ impl Module {
         organization: Organization,
         name: ModuleName,
         attributes: BTreeMap<String, String>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, crate::error::ParseError> {
         validate_coordinate(&organization.0, "organization")?;
         validate_coordinate(&name.0, "module name")?;
         Ok(Self {
@@ -327,6 +369,24 @@ impl Module {
 impl fmt::Display for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.repr())
+    }
+}
+
+impl FromStr for Module {
+    type Err = ParseError;
+
+    /// Parses a pure Java module coordinate (`org:name`, optionally with `;k=v` attributes).
+    ///
+    /// Rejects Scala cross-version coordinates (`::` / `:::`) with an explicit error directing
+    /// callers to [`crate::parse::parse_module`] or
+    /// [`crate::parse::parse_java_or_scala_module`].
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match crate::parse::parse_java_or_scala_module(s)? {
+            JavaOrScalaModule::Java(module) => Ok(module),
+            JavaOrScalaModule::Scala { .. } => Err(ParseError::Message(format!(
+                "Scala cross-version module '{s}' requires a Scala version; use parse_module or parse_java_or_scala_module instead"
+            ))),
+        }
     }
 }
 
@@ -526,7 +586,7 @@ pub struct SnapshotVersioning {
 }
 
 /// HTTP authentication settings for a repository or artifact.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Authentication {
     pub user: Option<String>,
     pub password: Option<String>,
@@ -535,6 +595,39 @@ pub struct Authentication {
     pub realm: Option<String>,
     pub https_only: bool,
     pub pass_on_redirect: bool,
+}
+
+impl fmt::Debug for Authentication {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let redacted_headers: Vec<(&str, &str)> = self
+            .http_headers
+            .iter()
+            .map(|(k, _)| (k.as_str(), "<redacted>"))
+            .collect();
+        f.debug_struct("Authentication")
+            .field("user", &self.user)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("http_headers", &redacted_headers)
+            .field("optional", &self.optional)
+            .field("realm", &self.realm)
+            .field("https_only", &self.https_only)
+            .field("pass_on_redirect", &self.pass_on_redirect)
+            .finish()
+    }
+}
+
+impl Default for Authentication {
+    fn default() -> Self {
+        Self {
+            user: None,
+            password: None,
+            http_headers: Vec::new(),
+            optional: false,
+            realm: None,
+            https_only: true,
+            pass_on_redirect: false,
+        }
+    }
 }
 
 impl Authentication {
@@ -679,5 +772,26 @@ impl Project {
     #[must_use]
     pub fn all_configurations(&self) -> BTreeMap<Configuration, BTreeSet<Configuration>> {
         all_configurations(&self.configurations)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Authentication;
+
+    #[test]
+    fn authentication_debug_redacts_secrets() {
+        let mut auth = Authentication::from_user_pass("alice", "super-secret-pass");
+        auth.http_headers.push((
+            "Authorization".to_owned(),
+            "Bearer top-secret-token".to_owned(),
+        ));
+
+        let rendered = format!("{auth:?}");
+        assert!(!rendered.contains("super-secret-pass"));
+        assert!(!rendered.contains("top-secret-token"));
+        assert!(rendered.contains("alice"));
+        assert!(rendered.contains("Authorization"));
+        assert!(rendered.contains("<redacted>"));
     }
 }

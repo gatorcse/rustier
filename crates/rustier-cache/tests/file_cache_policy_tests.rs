@@ -75,7 +75,7 @@ async fn check_matrix(
         let seed_cache = base_cache
             .clone()
             .with_cache_policies(vec![CachePolicy::FetchMissing])
-            .with_clock(Arc::new(FixedClock::from_epoch_millis(SEED_MILLIS)));
+            .with_clock(FixedClock::from_epoch_millis(SEED_MILLIS));
         seed_cache.file(&Artifact::new(&url)).await.unwrap();
     }
 
@@ -94,7 +94,7 @@ async fn check_matrix(
 
     let test_cache = base_cache
         .with_cache_policies(vec![policy])
-        .with_clock(Arc::new(FixedClock::from_epoch_millis(now_millis)));
+        .with_clock(FixedClock::from_epoch_millis(now_millis));
 
     let mut artifact = Artifact::new(&url);
     artifact.changing = changing;
@@ -463,7 +463,7 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
     let cache = FileCache::with_location(tmp.path().join("cache"))
         .with_ttl(Some(Ttl::Finite(TTL)))
         .with_checksums(Vec::new())
-        .with_clock(Arc::new(FixedClock::from_epoch_millis(SEED_MILLIS)));
+        .with_clock(FixedClock::from_epoch_millis(SEED_MILLIS));
 
     // cache_policies() exposes defaults and custom policies
     assert_eq!(
@@ -523,7 +523,7 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
 
     let stale_cache = cache
         .clone()
-        .with_clock(Arc::new(FixedClock::from_epoch_millis(STALE_MILLIS)));
+        .with_clock(FixedClock::from_epoch_millis(STALE_MILLIS));
     let err_too_old = stale_cache
         .fetch_text_per_policy(&ok_art, CachePolicy::LocalOnlyIfValid)
         .await

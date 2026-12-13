@@ -1,11 +1,12 @@
 use std::cmp::Ordering;
 use std::fmt;
+use std::str::FromStr;
 
-use crate::{Item, Separator, Tag, Tokenizer, Version, VersionInterval, VersionParse};
+use crate::{Item, Separator, Version, VersionConstraint, VersionInterval};
 
 /// Error returned by [`VersionCompatibility::parse`] when given `"semver"`, which is
 /// ambiguous between [`VersionCompatibility::EarlySemVer`] and [`VersionCompatibility::SemVerSpec`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct AmbiguousSemVerError;
 
 impl fmt::Display for AmbiguousSemVerError {
@@ -25,9 +26,38 @@ impl fmt::Display for AmbiguousSemVerError {
 
 impl std::error::Error for AmbiguousSemVerError {}
 
+/// Error returned when parsing a [`VersionCompatibility`] from a string.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ParseCompatibilityError {
+    /// `"semver"` is ambiguous between `early-semver` and `semver-spec`.
+    AmbiguousSemVer,
+    /// Unknown compatibility strategy name.
+    Unknown(String),
+}
+
+impl fmt::Display for ParseCompatibilityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AmbiguousSemVer => fmt::Display::fmt(&AmbiguousSemVerError, f),
+            Self::Unknown(name) => write!(f, "unknown version compatibility strategy: {name}"),
+        }
+    }
+}
+
+impl std::error::Error for ParseCompatibilityError {}
+
+impl From<AmbiguousSemVerError> for ParseCompatibilityError {
+    fn from(_: AmbiguousSemVerError) -> Self {
+        Self::AmbiguousSemVer
+    }
+}
+
 /// Binary/version compatibility strategy used during conflict detection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum VersionCompatibility {
+    #[default]
     Default,
     Always,
     Strict,
@@ -37,6 +67,19 @@ pub enum VersionCompatibility {
 }
 
 impl VersionCompatibility {
+    /// Canonical strategy identifier (`"default"`, `"always"`, `"strict"`, `"early-semver"`,
+    /// `"semver-spec"`, `"pvp"`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Always => "always",
+            Self::Strict => "strict",
+            Self::EarlySemVer => "early-semver",
+            Self::SemVerSpec => "semver-spec",
+            Self::PackVer => "pvp",
+        }
+    }
     /// Human-readable strategy name.
     #[must_use]
     pub const fn name(self) -> &'static str {
@@ -72,7 +115,7 @@ impl VersionCompatibility {
             Self::Always => true,
             Self::Strict => {
                 constraint == version || {
-                    let c = VersionParse::version_constraint(constraint);
+                    let c = VersionConstraint::parse(constraint);
                     let v = Version::new(version);
                     if *c.interval() == VersionInterval::zero() {
                         c.preferred() == Some(&v)
@@ -83,7 +126,7 @@ impl VersionCompatibility {
             }
             Self::EarlySemVer => {
                 constraint == version || {
-                    let c = VersionParse::version_constraint(constraint);
+                    let c = VersionConstraint::parse(constraint);
                     let v = Version::new(version);
                     if *c.interval() == VersionInterval::zero() {
                         c.preferred().is_some_and(|wanted| {
@@ -99,7 +142,7 @@ impl VersionCompatibility {
             }
             Self::SemVerSpec => {
                 constraint == version || {
-                    let c = VersionParse::version_constraint(constraint);
+                    let c = VersionConstraint::parse(constraint);
                     let v = Version::new(version);
                     if *c.interval() == VersionInterval::zero() {
                         c.preferred().is_some_and(|wanted| {
@@ -115,7 +158,7 @@ impl VersionCompatibility {
             }
             Self::PackVer => {
                 constraint == version || {
-                    let c = VersionParse::version_constraint(constraint);
+                    let c = VersionConstraint::parse(constraint);
                     let v = Version::new(version);
                     if *c.interval() == VersionInterval::zero() {
                         c.preferred()
@@ -181,7 +224,7 @@ impl VersionCompatibility {
     }
 
     fn has_pre_release_qualifier(version: &Version) -> bool {
-        let (first, rest) = Tokenizer::tokenize(version.as_str());
+        let (first, rest) = Version::tokenize(version.as_str());
         let is_pre_release = |item: &Item, after_hyphen: bool| match item {
             Item::Tag(t) => {
                 if t.is_qualifier() {
@@ -234,5 +277,25 @@ impl VersionCompatibility {
     }
 }
 
-#[allow(dead_code)]
-fn _keep_tag_import(_: &Tag) {}
+impl fmt::Display for VersionCompatibility {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for VersionCompatibility {
+    type Err = ParseCompatibilityError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "default" => Ok(Self::Default),
+            "always" => Ok(Self::Always),
+            "strict" => Ok(Self::Strict),
+            "early-semver" => Ok(Self::EarlySemVer),
+            "semver-spec" => Ok(Self::SemVerSpec),
+            "pvp" => Ok(Self::PackVer),
+            "semver" => Err(ParseCompatibilityError::AmbiguousSemVer),
+            other => Err(ParseCompatibilityError::Unknown(other.to_owned())),
+        }
+    }
+}

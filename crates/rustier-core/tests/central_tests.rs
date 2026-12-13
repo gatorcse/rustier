@@ -1,15 +1,17 @@
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustier_core::maven::{MAVEN_CENTRAL_URL, MavenRepository};
 use rustier_core::parse::parse_dependency;
-use rustier_core::resolution::{DependencyMapFn, override_full_suffix, override_scala_module};
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
     ActivationOs, Artifact, ArtifactFetch, BoxFuture, Classifier, Configuration, Conflict,
-    Dependency, Module, ModuleName, Organization, Publication, Repository, Resolution,
-    ResolutionProcess, Type,
+    Dependency, DependencyMapFn, Module, ModuleName, Organization, Publication, Repository,
+    RepositoryError, Resolution, ResolutionProcess, Type, override_full_suffix,
+    override_scala_module,
 };
 
 fn workspace_root() -> PathBuf {
@@ -76,20 +78,21 @@ impl MockFixtureFetch {
 }
 
 impl ArtifactFetch for MockFixtureFetch {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         let res = (|| {
             let url = artifact
                 .url
                 .strip_suffix("/.links")
                 .unwrap_or(&artifact.url);
-            let rel = url_as_path(url)?;
+            let rel = url_as_path(url).map_err(RepositoryError::Other)?;
             let dir = if artifact.changing {
                 &self.base_changing
             } else {
                 &self.base
             };
             let path = dir.join(&rel);
-            std::fs::read_to_string(&path).map_err(|_| format!("Not found: {}", path.display()))
+            std::fs::read_to_string(&path)
+                .map_err(|_| RepositoryError::NotFound(format!("Not found: {}", path.display())))
         })();
         Box::pin(std::future::ready(res))
     }
@@ -149,7 +152,7 @@ fn resolve_with_opts(deps: Vec<Dependency>, opts: &ResolveOpts) -> Resolution {
 
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -218,7 +221,7 @@ fn resolution_check_with_opts(
     let mut seen = HashSet::new();
     for d in res.ordered_dependencies(false) {
         let ver_str = res
-            .project_cache
+            .project_cache()
             .get(&d.module_version_constraint())
             .map(|(_, p)| p.actual_version_or_version().as_str())
             .unwrap_or_else(|| d.version_constraint.as_str());
@@ -360,9 +363,9 @@ fn logback() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("ch.qos.logback:logback-core:1.1.3").with_default_scope(),
-                dep_("org.slf4j:slf4j-api:1.7.7").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("ch.qos.logback:logback-core:1.1.3").with_default_configuration(),
+                dep_("org.slf4j:slf4j-api:1.7.7").with_default_configuration(),
             ]
             .into(),
         );
@@ -380,9 +383,9 @@ fn asm() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("org.ow2.asm:asm-tree:5.0.2").with_default_scope(),
-                dep_("org.ow2.asm:asm:5.0.2").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("org.ow2.asm:asm-tree:5.0.2").with_default_configuration(),
+                dep_("org.ow2.asm:asm:5.0.2").with_default_configuration(),
             ]
             .into(),
         );
@@ -394,7 +397,7 @@ fn joda_version_interval() {
     let dep = dep_("joda-time:joda-time:[2.2,2.8]");
     let res0 = resolve_with_opts(vec![dep.clone()], &ResolveOpts::default());
     let proj = &res0
-        .project_cache
+        .project_cache()
         .get(&dep.module_version_constraint())
         .expect("project cached")
         .1;
@@ -402,7 +405,7 @@ fn joda_version_interval() {
 
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res0.clear_caches(), expected);
 }
 

@@ -8,22 +8,25 @@ use crate::definitions::{
 use crate::dependency::{
     BomDependency, Dependency, DependencyManagementKey, DependencyManagementValues,
 };
+use crate::error::ParseError;
 use crate::exclusions::MinimizedExclusions;
 use crate::parse::scala::{JavaOrScalaDependency, JavaOrScalaModule};
 use crate::validation::validate_coordinate;
 
-fn parse_module_attributes(raw_name: &str) -> Result<(&str, BTreeMap<String, String>), String> {
+fn parse_module_attributes(raw_name: &str) -> Result<(&str, BTreeMap<String, String>), ParseError> {
     let mut parts = raw_name.split(';');
     let name = parts.next().unwrap_or("");
     let mut attrs = BTreeMap::new();
     for attr in parts {
         let Some((k, v)) = attr.split_once('=') else {
-            return Err(format!(
+            return Err(ParseError::Message(format!(
                 "Malformed module attribute '{attr}' in '{raw_name}'"
-            ));
+            )));
         };
         if k.is_empty() {
-            return Err(format!("Empty attribute key in '{raw_name}'"));
+            return Err(ParseError::Message(format!(
+                "Empty attribute key in '{raw_name}'"
+            )));
         }
         attrs.insert(k.to_owned(), v.to_owned());
     }
@@ -32,9 +35,9 @@ fn parse_module_attributes(raw_name: &str) -> Result<(&str, BTreeMap<String, Str
 
 /// Parses a module coordinate (`org:name`, `org::name`, or `org:::name`, optionally
 /// with `;k=v` attributes).
-pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, String> {
+pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, ParseError> {
     let Some((org_raw, after_first)) = s.split_once(':') else {
-        return Err(format!("Malformed module: {s}"));
+        return Err(ParseError::Message(format!("Malformed module: {s}")));
     };
     let (rest, full_cross_opt) = if let Some(r) = after_first.strip_prefix("::") {
         (r, Some(true))
@@ -45,18 +48,18 @@ pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, String> 
     };
 
     if org_raw.is_empty() || rest.is_empty() || rest.contains(':') {
-        return Err(format!("Malformed module: {s}"));
+        return Err(ParseError::Message(format!("Malformed module: {s}")));
     }
 
     let (name_raw, attrs) = parse_module_attributes(rest)?;
     if name_raw.is_empty() {
-        return Err(format!("Malformed module: {s}"));
+        return Err(ParseError::Message(format!("Malformed module: {s}")));
     }
 
     let org_err = validate_coordinate(org_raw, "organization").err();
     let name_err = validate_coordinate(name_raw, "module name").err();
     match (org_err, name_err) {
-        (Some(e1), Some(e2)) => return Err(format!("{e1}, {e2}")),
+        (Some(e1), Some(e2)) => return Err(ParseError::Message(format!("{e1}, {e2}"))),
         (Some(e), None) | (None, Some(e)) => return Err(e),
         (None, None) => {}
     }
@@ -78,7 +81,7 @@ pub fn parse_java_or_scala_module(s: &str) -> Result<JavaOrScalaModule, String> 
 
 /// Parses a module coordinate and resolves any Scala cross-version suffix against
 /// `default_scala_version`.
-pub fn parse_module(s: &str, default_scala_version: &str) -> Result<Module, String> {
+pub fn parse_module(s: &str, default_scala_version: &str) -> Result<Module, ParseError> {
     parse_java_or_scala_module(s).map(|m| m.module_for_scala_version(default_scala_version))
 }
 
@@ -86,7 +89,7 @@ pub fn parse_module(s: &str, default_scala_version: &str) -> Result<Module, Stri
 pub fn parse_module_version(
     input: &str,
     default_scala_version: &str,
-) -> Result<(Module, VersionConstraint), String> {
+) -> Result<(Module, VersionConstraint), ParseError> {
     let parts: Vec<&str> = input.splitn(4, ':').collect();
     match parts.as_slice() {
         [org, raw_name, version] => {
@@ -99,7 +102,9 @@ pub fn parse_module_version(
             validate_coordinate(version, "version")?;
             Ok((m, VersionConstraint::new(*version)))
         }
-        _ => Err(format!("Malformed dependency: {input}")),
+        _ => Err(ParseError::Message(format!(
+            "Malformed dependency: {input}"
+        ))),
     }
 }
 
@@ -132,10 +137,12 @@ struct ParsedCoordinate<'a> {
     with_platform_suffix: bool,
 }
 
-fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
+fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, ParseError> {
     // Check `:::`, `::`, or `:` immediately after organization.
     let Some((org, after_first)) = coord.split_once(':') else {
-        return Err(format!("Malformed dependency: {coord}"));
+        return Err(ParseError::Message(format!(
+            "Malformed dependency: {coord}"
+        )));
     };
     let (after_org, scala_full_cross) = if let Some(r) = after_first.strip_prefix("::") {
         (r, Some(true))
@@ -146,7 +153,9 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
     };
 
     if org.is_empty() || after_org.is_empty() || after_org.starts_with(':') {
-        return Err(format!("Malformed dependency: {coord}"));
+        return Err(ParseError::Message(format!(
+            "Malformed dependency: {coord}"
+        )));
     }
 
     // `after_org` can be:
@@ -159,11 +168,15 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
                 && let Some(after_double) = rest.strip_prefix(':')
             {
                 if after_double.starts_with(':') {
-                    return Err(format!("Malformed dependency: {coord}"));
+                    return Err(ParseError::Message(format!(
+                        "Malformed dependency: {coord}"
+                    )));
                 }
                 (n, Some(after_double), true)
             } else if rest.starts_with(':') {
-                return Err(format!("Malformed dependency: {coord}"));
+                return Err(ParseError::Message(format!(
+                    "Malformed dependency: {coord}"
+                )));
             } else {
                 (n, Some(rest), false)
             }
@@ -172,7 +185,9 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
     };
 
     if raw_name.is_empty() {
-        return Err(format!("Malformed dependency: {coord}"));
+        return Err(ParseError::Message(format!(
+            "Malformed dependency: {coord}"
+        )));
     }
 
     let (version, config) = match after_name {
@@ -180,7 +195,9 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
         Some(rest) => match rest.split_once(':') {
             Some((v, c)) => {
                 if v.is_empty() || c.contains(':') {
-                    return Err(format!("Malformed dependency: {coord}"));
+                    return Err(ParseError::Message(format!(
+                        "Malformed dependency: {coord}"
+                    )));
                 }
                 (v.trim(), Some(c))
             }
@@ -198,9 +215,11 @@ fn parse_coordinate_part(coord: &str) -> Result<ParsedCoordinate<'_>, String> {
     })
 }
 
-fn parse_excluded_module(raw: &str) -> Result<JavaOrScalaModule, String> {
+fn parse_excluded_module(raw: &str) -> Result<JavaOrScalaModule, ParseError> {
     let Some((org, after_first)) = raw.split_once('%') else {
-        return Err(format!("Unrecognized excluded module: {raw}"));
+        return Err(ParseError::Message(format!(
+            "Unrecognized excluded module: {raw}"
+        )));
     };
     let mod_str = if let Some(name) = after_first.strip_prefix("%%") {
         format!("{org}:::{name}")
@@ -210,20 +229,23 @@ fn parse_excluded_module(raw: &str) -> Result<JavaOrScalaModule, String> {
         format!("{org}:{after_first}")
     };
     if mod_str.contains('%') {
-        return Err(format!("Unrecognized excluded module: {raw}"));
+        return Err(ParseError::Message(format!(
+            "Unrecognized excluded module: {raw}"
+        )));
     }
-    parse_java_or_scala_module(&mod_str).map_err(|_| format!("Unrecognized excluded module: {raw}"))
+    parse_java_or_scala_module(&mod_str)
+        .map_err(|_| ParseError::Message(format!("Unrecognized excluded module: {raw}")))
 }
 
 fn parse_bom_or_override_triple(
     raw: &str,
     kind: &str,
-) -> Result<(Organization, ModuleName, VersionConstraint), String> {
+) -> Result<(Organization, ModuleName, VersionConstraint), ParseError> {
     let parts: Vec<&str> = raw.split('%').collect();
     if parts.len() != 3 || parts[0].is_empty() || parts[1].is_empty() {
-        return Err(format!(
+        return Err(ParseError::Message(format!(
             "Invalid {kind} value '{raw}' (expected org%name%version)"
-        ));
+        )));
     }
     validate_coordinate(parts[0], "organization")?;
     validate_coordinate(parts[1], "module name")?;
@@ -239,7 +261,7 @@ fn validate_extra_attributes(
     attrs: &BTreeMap<String, String>,
     dep: &str,
     valid_keys: &[&str],
-) -> Result<(), String> {
+) -> Result<(), ParseError> {
     let extra: Vec<&String> = attrs
         .keys()
         .filter(|k| !k.starts_with("variant.") && !valid_keys.contains(&k.as_str()))
@@ -248,11 +270,11 @@ fn validate_extra_attributes(
         Ok(())
     } else {
         let invalid_list: Vec<String> = extra.iter().map(|k| format!("{k} in {dep}")).collect();
-        Err(format!(
+        Err(ParseError::Message(format!(
             "The only attributes allowed are: {} and variant.* . The following are invalid: {}",
             valid_keys.join(", "),
             invalid_list.join(", ")
-        ))
+        )))
     }
 }
 
@@ -261,14 +283,16 @@ fn validate_extra_attributes(
 pub fn parse_java_or_scala_dependency_params(
     input: &str,
     default_configuration: Configuration,
-) -> Result<(JavaOrScalaDependency, BTreeMap<String, String>), String> {
+) -> Result<(JavaOrScalaDependency, BTreeMap<String, String>), ParseError> {
     let mut parts = split_top_level_commas(input);
     let coord_str = parts.remove(0);
     let coord = parse_coordinate_part(coord_str)?;
 
     let (name_raw, mod_attrs) = parse_module_attributes(coord.raw_name)?;
     if name_raw.is_empty() {
-        return Err(format!("Malformed dependency: {input}"));
+        return Err(ParseError::Message(format!(
+            "Malformed dependency: {input}"
+        )));
     }
 
     validate_coordinate(coord.org, "organization")?;
@@ -313,7 +337,7 @@ pub fn parse_java_or_scala_dependency_params(
             "exclude" => match val_opt {
                 Some(v) => match parse_excluded_module(v) {
                     Ok(excl) => excludes.push(excl),
-                    Err(e) => errors.push(e),
+                    Err(e) => errors.push(e.to_string()),
                 },
                 None => errors.push("Unrecognized excluded module: ".to_owned()),
             },
@@ -323,7 +347,7 @@ pub fn parse_java_or_scala_dependency_params(
                         dep.bom_dependencies
                             .push(BomDependency::new(Module::new(org, name), ver));
                     }
-                    Err(e) => errors.push(e),
+                    Err(e) => errors.push(e.to_string()),
                 },
                 None => errors.push("Invalid empty bom parameter".to_owned()),
             },
@@ -345,7 +369,7 @@ pub fn parse_java_or_scala_dependency_params(
                         };
                         dep.overrides.extend_entries([(dm_key, dm_val)], true);
                     }
-                    Err(e) => errors.push(e),
+                    Err(e) => errors.push(e.to_string()),
                 },
                 None => errors.push("Invalid empty override parameter".to_owned()),
             },
@@ -356,7 +380,7 @@ pub fn parse_java_or_scala_dependency_params(
     }
 
     if !errors.is_empty() {
-        return Err(errors.join(", "));
+        return Err(ParseError::Message(errors.join(", ")));
     }
 
     validate_extra_attributes(&extra_params, input, &["url"])?;
@@ -383,7 +407,7 @@ pub fn parse_dependency_params(
     input: &str,
     default_scala_version: &str,
     default_configuration: Configuration,
-) -> Result<(Dependency, BTreeMap<String, String>), String> {
+) -> Result<(Dependency, BTreeMap<String, String>), ParseError> {
     let (dep, params) = parse_java_or_scala_dependency_params(input, default_configuration)?;
     Ok((
         dep.dependency_for_scala_version(default_scala_version),
@@ -392,7 +416,10 @@ pub fn parse_dependency_params(
 }
 
 /// Parses a dependency coordinate (rejecting trailing extra parameters such as `url=...`).
-pub fn parse_dependency(input: &str, default_scala_version: &str) -> Result<Dependency, String> {
+pub fn parse_dependency(
+    input: &str,
+    default_scala_version: &str,
+) -> Result<Dependency, ParseError> {
     parse_dependency_with_config(input, default_scala_version, Configuration::empty())
 }
 
@@ -402,16 +429,16 @@ pub fn parse_dependency_with_config(
     input: &str,
     default_scala_version: &str,
     default_configuration: Configuration,
-) -> Result<Dependency, String> {
+) -> Result<Dependency, ParseError> {
     let (dep, params) =
         parse_dependency_params(input, default_scala_version, default_configuration)?;
     if params.is_empty() {
         Ok(dep)
     } else {
         let params_str: Vec<String> = params.iter().map(|(k, v)| format!("{k}={v}")).collect();
-        Err(format!(
+        Err(ParseError::Message(format!(
             "Unexpected parameter(s) not accepted at this point: {}",
             params_str.join(", ")
-        ))
+        )))
     }
 }

@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::fmt;
+use std::str::FromStr;
 
 use crate::error::CacheParseError;
 
 /// Artifact resolution and cache update policy (port of `coursier.cache.CachePolicy`).
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CachePolicy {
     /// Only pick local files, possibly from cache; never download.
@@ -35,6 +37,14 @@ pub enum CachePolicy {
 impl fmt::Display for CachePolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+impl FromStr for CachePolicy {
+    type Err = CacheParseError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        parse_cache_policy(s)
     }
 }
 

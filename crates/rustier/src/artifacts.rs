@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use rustier_core::{
     Artifact, Classifier, Dependency, Publication, Resolution, Type, default_types,
 };
 
+#[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::error::FetchError;
@@ -58,6 +60,20 @@ pub struct Artifacts<C = FileCache> {
     classpath_order: bool,
 }
 
+impl<C: fmt::Debug> fmt::Debug for Artifacts<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Artifacts")
+            .field("cache", &self.cache)
+            .field("resolutions_len", &self.resolutions.len())
+            .field("classifiers", &self.classifiers)
+            .field("main_artifacts", &self.main_artifacts)
+            .field("artifact_types", &self.artifact_types)
+            .field("other_caches_len", &self.other_caches.len())
+            .field("classpath_order", &self.classpath_order)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Default for Artifacts<FileCache> {
     fn default() -> Self {
         Self::new()
@@ -65,14 +81,13 @@ impl Default for Artifacts<FileCache> {
 }
 
 impl Artifacts<FileCache> {
-    /// Creates an [`Artifacts`] builder initialized from environment defaults via
-    /// [`FileCache::from_env()`].
+    /// Creates an [`Artifacts`] builder backed by [`FileCache::new()`] with deterministic
+    /// zero-env defaults (ignoring ambient `COURSIER_*` and proxy environment variables).
     ///
-    /// Delegates to [`Self::from_env`]; use [`Self::with_cache`] with [`FileCache::with_location`]
-    /// for deterministic zero-env artifact downloading.
+    /// Use [`Self::from_env`] to load ambient Coursier/proxy environment settings.
     #[must_use]
     pub fn new() -> Self {
-        Self::from_env()
+        Self::with_cache(FileCache::new())
     }
 
     /// Creates an [`Artifacts`] builder initialized from environment defaults via
@@ -157,14 +172,23 @@ impl<C: Cache> Artifacts<C> {
     }
 
     #[must_use]
-    pub fn with_resolutions(mut self, resolutions: Vec<Resolution>) -> Self {
-        self.resolutions = resolutions;
+    pub fn with_resolutions<I>(mut self, resolutions: I) -> Self
+    where
+        I: IntoIterator<Item = Resolution>,
+    {
+        self.resolutions = resolutions.into_iter().collect();
         self
     }
 
     #[must_use]
     pub fn with_classifiers(mut self, classifiers: BTreeSet<Classifier>) -> Self {
         self.classifiers = classifiers;
+        self
+    }
+
+    #[must_use]
+    pub fn add_classifier(mut self, classifier: Classifier) -> Self {
+        self.classifiers.insert(classifier);
         self
     }
 
@@ -186,6 +210,14 @@ impl<C: Cache> Artifacts<C> {
     #[must_use]
     pub fn with_artifact_types(mut self, artifact_types: Option<BTreeSet<Type>>) -> Self {
         self.artifact_types = artifact_types;
+        self
+    }
+
+    #[must_use]
+    pub fn add_artifact_type(mut self, artifact_type: Type) -> Self {
+        self.artifact_types
+            .get_or_insert_with(BTreeSet::new)
+            .insert(artifact_type);
         self
     }
 
@@ -419,11 +451,13 @@ impl<C: Cache> Artifacts<C> {
     }
 
     /// Blocking wrapper around [`Self::run_result`].
+    #[cfg(feature = "blocking")]
     pub fn run_result_blocking(&self) -> Result<ArtifactsResult, FetchError> {
         block_on(self.run_result())
     }
 
     /// Blocking wrapper around [`Self::run`].
+    #[cfg(feature = "blocking")]
     pub fn run_blocking(&self) -> Result<Vec<(Artifact, PathBuf)>, FetchError> {
         block_on(self.run())
     }

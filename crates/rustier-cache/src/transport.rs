@@ -11,6 +11,7 @@ pub type ProxyResolverFn = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// Proxy routing configuration for [`crate::FileCache`] HTTP/HTTPS requests.
 ///
 /// This type intentionally does not expose underlying HTTP client types in the public API.
+#[non_exhaustive]
 #[derive(Clone)]
 pub enum ProxyConfig {
     /// Reads proxy settings from standard environment variables (`HTTP_PROXY`, `HTTPS_PROXY`,
@@ -60,6 +61,17 @@ impl ProxyConfig {
     {
         Self::Custom(Arc::new(resolver))
     }
+
+    /// Sets the `no_proxy` exclusion list when `self` is [`ProxyConfig::Explicit`].
+    #[must_use]
+    pub fn with_no_proxy(mut self, no_proxy: impl Into<String>) -> Self {
+        let value = no_proxy.into();
+        let normalized = (!value.trim().is_empty()).then_some(value);
+        if let Self::Explicit { no_proxy: slot, .. } = &mut self {
+            *slot = normalized;
+        }
+        self
+    }
 }
 
 fn redact_proxy_url(raw: &str) -> String {
@@ -105,6 +117,7 @@ impl fmt::Debug for ProxyConfig {
 }
 
 /// X.509 certificate bytes in PEM or DER format.
+#[non_exhaustive]
 #[derive(Clone, PartialEq, Eq)]
 pub enum CertificateInput {
     /// PEM-encoded certificate or multi-certificate bundle.
@@ -137,6 +150,7 @@ impl CertificateInput {
 }
 
 /// TLS trust root configuration for [`crate::FileCache`] HTTPS requests.
+#[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum TlsConfig {
     /// Trusts the operating system's platform certificate verifier.

@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::fmt;
 
 use rustier_versions::{Latest, Version, VersionInterval};
 
@@ -40,6 +41,16 @@ impl PartialOrd for DateTime {
     }
 }
 
+impl fmt::Display for DateTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:04}{:02}{:02}{:02}{:02}{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        )
+    }
+}
+
 /// Available versions parsed from `maven-metadata.xml`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Versions {
@@ -47,6 +58,13 @@ pub struct Versions {
     pub release: Version,
     pub available: Vec<Version>,
     pub last_updated: Option<DateTime>,
+}
+
+/// Result of querying available versions from a [`Repository`](crate::Repository).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FetchedVersions {
+    pub versions: Versions,
+    pub url: String,
 }
 
 impl Versions {

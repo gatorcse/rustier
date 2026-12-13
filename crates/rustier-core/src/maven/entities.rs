@@ -106,5 +106,9 @@ mod tests {
             preprocess_xml(xml).as_ref(),
             "<p>hello&#160;world &amp; &#8861; &#160; &bogus;</p>"
         );
+        assert_eq!(
+            preprocess_xml("&中文字符中文字符 &nbsp;ok").as_ref(),
+            "&中文字符中文字符 &#160;ok"
+        );
     }
 }

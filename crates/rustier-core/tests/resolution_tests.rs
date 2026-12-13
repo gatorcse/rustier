@@ -1,16 +1,18 @@
+mod common;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use rustier_core::maven::{MavenRepository, default_configurations};
 use rustier_core::parse::parse_dependency;
-use rustier_core::resolution::{DependencyFilterFn, project_properties, resolve_properties_map};
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
     Activation, ActivationOs, Artifact, ArtifactFetch, ArtifactSource, ArtifactSourceRef,
-    BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency,
+    BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency, DependencyFilterFn,
     DependencyManagementKey, DependencyManagementValues, LayeredProperties, Module, ModuleName,
     Organization, Overrides, Profile, Project, PropertyExpr, PropertyValueLookup, Repository,
-    Resolution, ResolutionProcess, SyncArtifactFetch, TestRepository,
+    RepositoryError, Resolution, ResolutionProcess, SyncArtifactFetch, TestRepository,
+    project_properties, resolve_properties_map,
 };
 
 fn mod_(s: &str) -> Module {
@@ -33,8 +35,13 @@ fn project(module: &str, version: &str) -> Project {
     p
 }
 
-fn empty_fetch() -> SyncArtifactFetch<impl Fn(Artifact) -> Result<String, String>> {
-    SyncArtifactFetch(|a: Artifact| Err(format!("Unexpected artifact fetch: {}", a.url)))
+fn empty_fetch() -> SyncArtifactFetch<impl Fn(Artifact) -> Result<String, RepositoryError>> {
+    SyncArtifactFetch(|a: Artifact| {
+        Err(RepositoryError::Other(format!(
+            "Unexpected artifact fetch: {}",
+            a.url
+        )))
+    })
 }
 
 fn build_test_repo() -> Arc<TestRepository> {
@@ -545,7 +552,7 @@ fn resolve0(
 
     ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -572,7 +579,7 @@ fn clear_project_properties(res: &mut Resolution) {
         "parent.artifactId",
         "parent.version",
     ];
-    for (_, proj) in res.project_cache.values_mut() {
+    for (_, proj) in res.project_cache_mut().values_mut() {
         proj.properties
             .retain(|(k, _)| !PROJ_PROPS.contains(&k.as_str()));
     }
@@ -592,11 +599,11 @@ fn not_found() {
     let mut err_cache = HashMap::new();
     err_cache.insert(
         dep.module_version_constraint(),
-        vec!["Not found".to_owned()],
+        vec!["not found: Not found".to_owned()],
     );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into_iter().collect())
+        .with_dependencies([dep.with_default_configuration()].into_iter().collect())
         .add_to_error_cache(err_cache);
 
     assert_eq!(res, expected);
@@ -610,7 +617,7 @@ fn missing_pom() {
     let direct_dep_errors: Vec<_> = res
         .dependencies()
         .iter()
-        .filter_map(|d| res.error_cache.get(&d.module_version_constraint()))
+        .filter_map(|d| res.error_cache().get(&d.module_version_constraint()))
         .collect();
     assert!(direct_dep_errors.is_empty());
 
@@ -618,7 +625,7 @@ fn missing_pom() {
         res.errors(),
         vec![(
             (mod_("acme:missing-pom"), vc("1.0.0")),
-            vec!["Not found".to_owned()]
+            vec!["not found: Not found".to_owned()]
         )]
     );
 }
@@ -650,7 +657,7 @@ fn bom_import_cycle() {
     assert!(res.is_done());
     assert!(res.errors().is_empty());
     assert!(
-        res.project_cache
+        res.project_cache()
             .contains_key(&(mod_("acme:bom-cycle-b"), vc("1.0")))
     );
     assert!(
@@ -671,8 +678,12 @@ fn single() {
     let proj = project("acme:config", "1.3.0");
     let mut expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.clone().with_default_scope()].into_iter().collect());
-    expected.project_cache.insert(
+        .with_dependencies(
+            [dep.clone().with_default_configuration()]
+                .into_iter()
+                .collect(),
+        );
+    expected.project_cache_mut().insert(
         dep.module_version_constraint(),
         (
             ArtifactSourceRef::from(repo as Arc<dyn ArtifactSource>),
@@ -700,17 +711,17 @@ fn one_transitive_dependency() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.clone().with_default_scope(),
-                tr_dep.clone().with_default_scope(),
+                dep.clone().with_default_configuration(),
+                tr_dep.clone().with_default_configuration(),
             ]
             .into_iter()
             .collect(),
         );
-    expected.project_cache.insert(
+    expected.project_cache_mut().insert(
         dep.module_version_constraint(),
         (ArtifactSourceRef(Arc::clone(&repo)), p1),
     );
-    expected.project_cache.insert(
+    expected.project_cache_mut().insert(
         tr_dep.module_version_constraint(),
         (ArtifactSourceRef(repo), p2),
     );
@@ -724,8 +735,12 @@ fn two_transitive_dependencies_with_props() {
     let tr_deps = [dep_("acme:play-json:2.4.0"), dep_("acme:config:1.3.0")];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -743,8 +758,12 @@ fn exclude() {
     ];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -762,8 +781,12 @@ fn exclude_org_wildcard() {
     ];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -777,7 +800,7 @@ fn filter() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
 }
 
@@ -792,7 +815,13 @@ fn parent_dep_mgmt() {
 
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope(), tr.with_default_scope()].into());
+        .with_dependencies(
+            [
+                dep.with_default_configuration(),
+                tr.with_default_configuration(),
+            ]
+            .into(),
+        );
     assert_eq!(res, expected);
 }
 
@@ -802,8 +831,12 @@ fn parent_dependencies() {
     let tr_deps = [dep_("org.gnu:glib:13.4"), dep_("org.gnome:desktop:7.0")];
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -819,8 +852,8 @@ fn parent_version_interval() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("acme:config:1.3.0").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("acme:config:1.3.0").with_default_configuration(),
             ]
             .into(),
         );
@@ -836,7 +869,13 @@ fn properties_in_exclusions() {
 
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope(), tr.with_default_scope()].into());
+        .with_dependencies(
+            [
+                dep.with_default_configuration(),
+                tr.with_default_configuration(),
+            ]
+            .into(),
+        );
     assert_eq!(res, expected);
 }
 
@@ -846,7 +885,7 @@ fn properties_in_artifact_id() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new());
 
     let proj = &res
-        .project_cache
+        .project_cache()
         .get(&dep.module_version_constraint())
         .expect("project cached")
         .1;
@@ -856,8 +895,8 @@ fn properties_in_artifact_id() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("acme:config:1.3.0").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("acme:config:1.3.0").with_default_configuration(),
             ]
             .into(),
         );
@@ -870,7 +909,7 @@ fn properties_in_artifact_id_from_parent() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new());
 
     let proj = &res
-        .project_cache
+        .project_cache()
         .get(&dep.module_version_constraint())
         .expect("project cached")
         .1;
@@ -880,8 +919,8 @@ fn properties_in_artifact_id_from_parent() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("acme:frobnicator-utils-api:1.0").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("acme:frobnicator-utils-api:1.0").with_default_configuration(),
             ]
             .into(),
         );
@@ -892,7 +931,7 @@ fn properties_in_artifact_id_from_parent() {
 fn properties_in_artifact_id_artifact_names() {
     let dep = dep_("acme:frobnicator-scala:1.0");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new());
-    let proj = &res.project_cache[&dep.module_version_constraint()].1;
+    let proj = &res.project_cache()[&dep.module_version_constraint()].1;
     let repo = MavenRepository::central();
     let urls: Vec<String> = repo
         .artifacts(&dep, proj, None)
@@ -911,7 +950,7 @@ fn dep_mgmt_in_parent_deps() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
 }
 
@@ -923,8 +962,8 @@ fn deps_from_default_profile() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("org.escalier:librairie-standard:2.11.6").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("org.escalier:librairie-standard:2.11.6").with_default_configuration(),
             ]
             .into(),
         );
@@ -940,8 +979,8 @@ fn deps_from_property_activated_profile() {
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
-                    dep.with_default_scope(),
-                    dep_("org.escalier:librairie-standard:2.11.6").with_default_scope(),
+                    dep.with_default_configuration(),
+                    dep_("org.escalier:librairie-standard:2.11.6").with_default_configuration(),
                 ]
                 .into(),
             );
@@ -955,7 +994,7 @@ fn deps_from_profile_disactivated_by_property_absence() {
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep.clone()])
-        .with_dependencies([dep.with_default_scope()].into());
+        .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
 }
 
@@ -967,8 +1006,8 @@ fn deps_scope_override_from_profile() {
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
-                dep.with_default_scope(),
-                dep_("org.escalier:librairie-standard:2.11.6").with_default_scope(),
+                dep.with_default_configuration(),
+                dep_("org.escalier:librairie-standard:2.11.6").with_default_configuration(),
             ]
             .into(),
         );
@@ -992,8 +1031,12 @@ fn exclusions_and_optional_should_go_along() {
     )
     .clear_caches();
 
-    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_scope()].into();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    let mut expected_deps: HashSet<Dependency> = [dep.clone().with_default_configuration()].into();
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
@@ -1023,9 +1066,13 @@ fn exclusions_of_dependencies_from_different_paths_should_not_collide() {
     let mut expected_deps: HashSet<Dependency> = deps
         .iter()
         .cloned()
-        .map(Dependency::with_default_scope)
+        .map(Dependency::with_default_configuration)
         .collect();
-    expected_deps.extend(tr_deps.into_iter().map(Dependency::with_default_scope));
+    expected_deps.extend(
+        tr_deps
+            .into_iter()
+            .map(Dependency::with_default_configuration),
+    );
     let expected = Resolution::new()
         .with_root_dependencies(deps)
         .with_dependencies(expected_deps);
@@ -1041,7 +1088,7 @@ fn dependency_overrides() {
         let res = resolve0(deps.clone(), None, force.clone(), BTreeMap::new()).clear_caches();
         let expected = Resolution::new()
             .with_root_dependencies(deps)
-            .with_dependencies([dep_("an-org:a-name:1.0").with_default_scope()].into())
+            .with_dependencies([dep_("an-org:a-name:1.0").with_default_configuration()].into())
             .with_force_versions(force);
         assert_eq!(res, expected);
     }
@@ -1055,9 +1102,9 @@ fn dependency_overrides() {
             .with_root_dependencies(deps)
             .with_dependencies(
                 [
-                    dep_("an-org:an-app:1.1").with_default_scope(),
-                    dep_("an-org:a-lib:1.0").with_default_scope(),
-                    dep_("an-org:a-name:1.0").with_default_scope(),
+                    dep_("an-org:an-app:1.1").with_default_configuration(),
+                    dep_("an-org:a-lib:1.0").with_default_configuration(),
+                    dep_("an-org:a-name:1.0").with_default_configuration(),
                 ]
                 .into(),
             )
@@ -1074,9 +1121,9 @@ fn dependency_overrides() {
             .with_root_dependencies(deps)
             .with_dependencies(
                 [
-                    dep_("an-org:an-app:1.1").with_default_scope(),
-                    dep_("an-org:a-lib:1.0").with_default_scope(),
-                    dep_("an-org:a-name:1.0").with_default_scope(),
+                    dep_("an-org:an-app:1.1").with_default_configuration(),
+                    dep_("an-org:a-lib:1.0").with_default_configuration(),
+                    dep_("an-org:a-name:1.0").with_default_configuration(),
                 ]
                 .into(),
             )
@@ -1093,8 +1140,8 @@ fn dependency_overrides() {
             .with_root_dependencies(deps)
             .with_dependencies(
                 [
-                    dep_("an-org:an-app:1.2").with_default_scope(),
-                    dep_("an-org:a-lib:1.1").with_default_scope(),
+                    dep_("an-org:an-app:1.2").with_default_configuration(),
+                    dep_("an-org:a-lib:1.1").with_default_configuration(),
                 ]
                 .into(),
             )
@@ -1163,7 +1210,9 @@ fn forced_properties() {
     let res = resolve0(deps.clone(), None, HashMap::new(), force_props.clone()).clear_caches();
     let expected = Resolution::new()
         .with_root_dependencies(deps)
-        .with_dependencies([dep_("com.github.dummy:libb:0.5.4").with_default_scope()].into())
+        .with_dependencies(
+            [dep_("com.github.dummy:libb:0.5.4").with_default_configuration()].into(),
+        )
         .with_force_properties(force_props);
     assert_eq!(res, expected);
 }
@@ -1177,10 +1226,10 @@ fn merging_transitive_deps() {
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
-                    dep.with_default_scope(),
-                    dep_("an-org:my-lib-1:1.1.0+build.018").with_default_scope(),
-                    dep_("an-org:my-lib-2:1.0").with_default_scope(),
-                    dep_("an-org:my-lib-3:1.0").with_default_scope(),
+                    dep.with_default_configuration(),
+                    dep_("an-org:my-lib-1:1.1.0+build.018").with_default_configuration(),
+                    dep_("an-org:my-lib-2:1.0").with_default_configuration(),
+                    dep_("an-org:my-lib-3:1.0").with_default_configuration(),
                 ]
                 .into(),
             );
@@ -1194,10 +1243,10 @@ fn merging_transitive_deps() {
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
-                    dep.with_default_scope(),
-                    dep_("an-org:my-lib-1:1.2.0").with_default_scope(),
-                    dep_("an-org:my-lib-2:1.0").with_default_scope(),
-                    dep_("an-org:my-lib-3:1.1").with_default_scope(),
+                    dep.with_default_configuration(),
+                    dep_("an-org:my-lib-1:1.2.0").with_default_configuration(),
+                    dep_("an-org:my-lib-2:1.0").with_default_configuration(),
+                    dep_("an-org:my-lib-3:1.1").with_default_configuration(),
                 ]
                 .into(),
             );
@@ -1338,7 +1387,7 @@ fn boms_global_and_per_dep_override() {
         .with_root_dependencies(vec![dep_("com.example:lib-a:")]);
     let done1 = ResolutionProcess::new(res1).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1368,7 +1417,7 @@ fn boms_global_and_per_dep_override() {
         .with_root_dependencies(vec![root_with_forced_bom]);
     let done2 = ResolutionProcess::new(res2).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1408,7 +1457,7 @@ fn latest_integration_picks_highest_across_repositories() {
         .with_root_dependencies(vec![dep_("com.example:multi:latest.integration")]);
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1462,7 +1511,7 @@ fn latest_integration_tie_breaks_by_earliest_repository() {
         Resolution::new().with_root_dependencies(vec![dep_("com.example:tied:latest.integration")]);
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
-            rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+            common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                 &repos, &fetcher, batch,
             ))
         },
@@ -1518,7 +1567,7 @@ fn property_substituted_invalid_coordinates_are_rejected() {
         let done = ResolutionProcess::new(Resolution::new().with_root_dependencies(vec![root]))
             .run_sync(
                 |batch| {
-                    rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                    common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                         &repos, &fetcher, batch,
                     ))
                 },
@@ -1537,10 +1586,9 @@ fn property_substituted_invalid_coordinates_are_rejected() {
         name: ModuleName::new("foo"),
         attributes: BTreeMap::new(),
     };
-    let find_err =
-        rustier_core::block_on_ready(maven.find(&invalid_mod, &Version::new("1.0"), &fetcher))
-            .unwrap_err();
-    assert!(find_err.contains("invalid '/' character"));
+    let find_err = common::block_on_ready(maven.find(&invalid_mod, &Version::new("1.0"), &fetcher))
+        .unwrap_err();
+    assert!(find_err.to_string().contains("invalid '/' character"));
 }
 
 #[test]
@@ -1569,7 +1617,7 @@ fn iteration_limit_counts_missing_and_continue_matching_upstream() {
         )
         .run_sync(
             |batch| {
-                rustier_core::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                common::block_on_ready(ResolutionProcess::fetch_from_repositories(
                     &repos, &fetcher, batch,
                 ))
             },
@@ -1582,12 +1630,12 @@ fn iteration_limit_counts_missing_and_continue_matching_upstream() {
     assert!(!partial.is_done());
     assert!(
         partial
-            .project_cache
+            .project_cache()
             .contains_key(&(mod_("com.example:hop-a"), vc("1.0")))
     );
     assert!(
         !partial
-            .project_cache
+            .project_cache()
             .contains_key(&(mod_("com.example:hop-c"), vc("1.0")))
     );
 
@@ -1595,7 +1643,7 @@ fn iteration_limit_counts_missing_and_continue_matching_upstream() {
     assert!(complete.is_done());
     assert!(
         complete
-            .project_cache
+            .project_cache()
             .contains_key(&(mod_("com.example:hop-c"), vc("1.0")))
     );
 }
@@ -1616,11 +1664,11 @@ fn errors_and_dependency_artifacts_non_classpath_order_are_deterministic() {
 
     let mut res = Resolution::new()
         .with_dependencies([dep_("com.example:z-mod:1.0"), dep_("com.example:a-mod:1.0")].into());
-    res.project_cache.insert(
+    res.project_cache_mut().insert(
         (mod_("com.example:z-mod"), vc("1.0")),
         (maven_source.clone(), project("com.example:z-mod", "1.0")),
     );
-    res.project_cache.insert(
+    res.project_cache_mut().insert(
         (mod_("com.example:a-mod"), vc("1.0")),
         (maven_source, project("com.example:a-mod", "1.0")),
     );
@@ -1675,12 +1723,14 @@ impl MultiPassMockFetch {
 }
 
 impl ArtifactFetch for MultiPassMockFetch {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         self.calls
             .lock()
             .unwrap()
             .push((None, artifact.url.clone()));
-        Box::pin(std::future::ready((self.handler)(None, &artifact)))
+        Box::pin(std::future::ready(
+            (self.handler)(None, &artifact).map_err(RepositoryError::from),
+        ))
     }
 
     fn fetch_passes(&self) -> usize {
@@ -1691,12 +1741,14 @@ impl ArtifactFetch for MultiPassMockFetch {
         &'a self,
         pass: usize,
         artifact: Artifact,
-    ) -> BoxFuture<'a, Result<String, String>> {
+    ) -> BoxFuture<'a, Result<String, RepositoryError>> {
         self.calls
             .lock()
             .unwrap()
             .push((Some(pass), artifact.url.clone()));
-        Box::pin(std::future::ready((self.handler)(Some(pass), &artifact)))
+        Box::pin(std::future::ready(
+            (self.handler)(Some(pass), &artifact).map_err(RepositoryError::from),
+        ))
     }
 }
 
@@ -1751,7 +1803,7 @@ fn fetch_one_uses_pass_outer_repo_inner_ordering() {
             (None, url) => Err(format!("unexpected combined fetch for {url}")),
         });
 
-    let (source, proj) = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let (source, proj) = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
@@ -1795,7 +1847,7 @@ fn fetch_one_returns_last_pass_errors_on_total_failure() {
         Err(format!("pass-{p} {repo_tag} error"))
     });
 
-    let errs = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let errs = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
@@ -1806,8 +1858,8 @@ fn fetch_one_returns_last_pass_errors_on_total_failure() {
     assert_eq!(
         errs,
         vec![
-            "pass-1 repo1 error".to_owned(),
-            "pass-1 repo2 error".to_owned(),
+            RepositoryError::Other("pass-1 repo1 error".to_owned()),
+            RepositoryError::Other("pass-1 repo2 error".to_owned()),
         ]
     );
 }
@@ -1842,7 +1894,7 @@ fn fetch_one_latest_integration_discovers_across_repos_and_fetches_pom_multipass
             (None, url) => Err(format!("combined miss for {url}")),
         });
 
-    let (source, proj) = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let (source, proj) = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
@@ -1894,14 +1946,20 @@ fn fetch_one_latest_integration_discovers_across_repos_and_fetches_pom_multipass
             (None, url) => Err(format!("combined miss for {url}")),
         });
 
-    let errs = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let errs = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &module,
         &constraint,
         &fail_pom_fetcher,
     ))
     .expect_err("all POM passes failed");
-    assert_eq!(errs, vec![String::new(), "pom pass-1 failed".to_owned()]);
+    assert_eq!(
+        errs,
+        vec![
+            RepositoryError::Other(String::new()),
+            RepositoryError::Other("pom pass-1 failed".to_owned()),
+        ]
+    );
 }
 
 #[test]
@@ -1917,7 +1975,7 @@ fn fetch_one_handles_zero_passes_gracefully() {
 
     let zero_fetcher = MultiPassMockFetch::new(0, |_, _| Err("should not be called".to_owned()));
 
-    let err_exact = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let err_exact = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &mod_("com.example:zero"),
         &vc("1.0-SNAPSHOT"),
@@ -1926,7 +1984,7 @@ fn fetch_one_handles_zero_passes_gracefully() {
     .expect_err("0 passes should fail gracefully for exact constraint");
     assert!(!err_exact.is_empty());
 
-    let err_latest = rustier_core::block_on_ready(ResolutionProcess::fetch_one(
+    let err_latest = common::block_on_ready(ResolutionProcess::fetch_one(
         &repos,
         &mod_("com.example:zero"),
         &vc("latest.integration"),
@@ -1934,7 +1992,7 @@ fn fetch_one_handles_zero_passes_gracefully() {
     ))
     .expect_err("0 passes should fail gracefully for latest.integration");
     assert_eq!(err_latest.len(), 2);
-    assert!(!err_latest[0].is_empty());
-    assert_eq!(err_latest[1], "");
+    assert!(!err_latest[0].to_string().is_empty());
+    assert_eq!(err_latest[1], RepositoryError::Other(String::new()));
     assert!(zero_fetcher.calls().is_empty());
 }

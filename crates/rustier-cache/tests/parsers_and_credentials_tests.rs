@@ -2,10 +2,10 @@ use std::io::{self, ErrorKind};
 use std::time::Duration;
 
 use rustier_cache::{
-    ArtifactError, CacheParseError, CachePolicy, DirectCredentials, FileCredentials, Ttl,
-    compute_digest, default_checksums, digest_hex, parse_cache_policies, parse_cache_policy,
-    parse_checksum, parse_checksums_env, parse_credentials, parse_credentials_seq, parse_duration,
-    parse_raw_checksum, persisted_digest,
+    ArtifactError, CacheParseError, CachePolicy, ChecksumAlgorithm, DirectCredentials,
+    FileCredentials, Ttl, compute_digest, default_checksums, digest_hex, parse_cache_policies,
+    parse_cache_policy, parse_checksum, parse_checksums_env, parse_credentials,
+    parse_credentials_seq, parse_duration, parse_raw_checksum, persisted_digest,
 };
 
 #[test]
@@ -120,9 +120,26 @@ fn parse_duration_and_checksums_env_cases() {
 
     assert_eq!(
         parse_checksums_env("sha256,sha-1,none,SHA-256"),
-        vec![Some("SHA-256".to_owned()), Some("SHA-1".to_owned()), None]
+        vec![
+            Some(ChecksumAlgorithm::Sha256),
+            Some(ChecksumAlgorithm::Sha1),
+            None
+        ]
     );
-    assert_eq!(default_checksums(), vec![Some("SHA-1".to_owned()), None]);
+    assert_eq!(
+        default_checksums(),
+        vec![Some(ChecksumAlgorithm::Sha1), None]
+    );
+    assert_eq!(
+        "md5".parse::<ChecksumAlgorithm>(),
+        Ok(ChecksumAlgorithm::Md5)
+    );
+    assert!("".parse::<ChecksumAlgorithm>().is_err());
+    assert_eq!("offline".parse::<CachePolicy>(), Ok(CachePolicy::LocalOnly));
+    assert_eq!(
+        "24h".parse::<Ttl>(),
+        Ok(Ttl::Finite(Duration::from_secs(24 * 60 * 60)))
+    );
 }
 
 #[test]
@@ -163,7 +180,7 @@ fn checksum_formats_and_persisted_digest() {
 
     let persisted = persisted_digest(&cache, "SHA-1", &artifact_path).unwrap();
     assert_eq!(persisted, computed);
-    let sidecar = rustier_cache::auxiliary_file(&artifact_path, "SHA-1.computed");
+    let sidecar = rustier_cache::test_util::auxiliary_file(&artifact_path, "SHA-1.computed");
     assert_eq!(std::fs::read(&sidecar).unwrap(), computed);
 }
 
@@ -242,41 +259,6 @@ repo1.auto=true
 }
 
 #[test]
-fn timeout_env_parsing_distinguishes_invalid_from_disabled() {
-    assert_eq!(rustier_cache::parse_timeout_env_value("30"), None);
-    assert_eq!(rustier_cache::parse_timeout_env_value("abc"), None);
-    assert_eq!(rustier_cache::parse_timeout_env_value(""), None);
-    assert_eq!(rustier_cache::parse_timeout_env_value("0"), Some(None));
-    assert_eq!(rustier_cache::parse_timeout_env_value("0s"), Some(None));
-    assert_eq!(rustier_cache::parse_timeout_env_value("inf"), Some(None));
-    assert_eq!(
-        rustier_cache::parse_timeout_env_value("45s"),
-        Some(Some(Duration::from_secs(45)))
-    );
-    assert_eq!(
-        rustier_cache::parse_timeout_env_value("250ms"),
-        Some(Some(Duration::from_millis(250)))
-    );
-
-    assert_eq!(rustier_cache::parse_max_wait_env_value("30"), None);
-    assert_eq!(rustier_cache::parse_max_wait_env_value("abc"), None);
-    assert_eq!(rustier_cache::parse_max_wait_env_value(""), None);
-    assert_eq!(
-        rustier_cache::parse_max_wait_env_value("0"),
-        Some(Some(Duration::ZERO))
-    );
-    assert_eq!(
-        rustier_cache::parse_max_wait_env_value("0s"),
-        Some(Some(Duration::ZERO))
-    );
-    assert_eq!(rustier_cache::parse_max_wait_env_value("inf"), Some(None));
-    assert_eq!(
-        rustier_cache::parse_max_wait_env_value("5s"),
-        Some(Some(Duration::from_secs(5)))
-    );
-}
-
-#[test]
 fn file_credentials_java_properties_rules() {
     let props = concat!(
         "# comment with trailing continuation \\\n",
@@ -329,13 +311,14 @@ fn io_error_retryability_classification() {
         assert!(
             matches!(
                 err,
-                ArtifactError::DownloadError {
+                ArtifactError::Io {
                     retryable: false,
                     ..
                 }
             ),
-            "expected permanent DownloadError for {kind:?}, got {err:?}"
+            "expected permanent Io error for {kind:?}, got {err:?}"
         );
+        assert!(std::error::Error::source(&err).is_some());
     }
 
     for kind in [
@@ -350,12 +333,13 @@ fn io_error_retryability_classification() {
         assert!(
             matches!(
                 err,
-                ArtifactError::DownloadError {
+                ArtifactError::Io {
                     retryable: true,
                     ..
                 }
             ),
-            "expected transient DownloadError for {kind:?}, got {err:?}"
+            "expected transient Io error for {kind:?}, got {err:?}"
         );
+        assert!(std::error::Error::source(&err).is_some());
     }
 }

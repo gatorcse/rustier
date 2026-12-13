@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use url::Url;
 
-use crate::clock::{Clock, SystemClock};
+use crate::clock::Clock;
+#[cfg(any(test, feature = "test-util"))]
+use crate::clock::SystemClock;
 
 /// Whether a host is currently clear for requests or under a rate-limit hold-off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,7 @@ impl HostThrottle {
     }
 
     /// Creates an isolated [`HostThrottle`] using the system clock and standard defaults.
+    #[cfg(any(test, feature = "test-util"))]
     #[must_use]
     pub fn with_defaults() -> Self {
         Self::new(
@@ -68,6 +71,7 @@ impl HostThrottle {
     }
 
     /// Creates a no-op throttle that never holds requests off.
+    #[cfg(any(test, feature = "test-util"))]
     #[must_use]
     pub fn nop() -> Self {
         Self {
@@ -81,7 +85,7 @@ impl HostThrottle {
         }
     }
 
-    /// Returns `true` if host throttling is enabled (false for [`HostThrottle::nop`]).
+    /// Returns `true` if host throttling is enabled.
     #[must_use]
     pub const fn is_enabled(&self) -> bool {
         self.enabled

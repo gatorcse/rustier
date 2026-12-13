@@ -54,22 +54,22 @@
 //! assert_eq!(versions.available.len(), 2);
 //! ```
 
-pub mod activation;
-pub mod definitions;
-pub mod dependency;
-pub mod dependency_set;
-pub mod error;
-pub mod exclusions;
-pub mod graph;
+mod activation;
+mod definitions;
+mod dependency;
+mod dependency_set;
+mod error;
+mod exclusions;
+mod graph;
 pub mod maven;
-pub mod orders;
+mod orders;
 pub mod parse;
-pub mod property;
-pub mod repository;
-pub mod resolution;
-pub mod resolution_process;
-pub mod validation;
-pub mod versions;
+mod property;
+mod repository;
+mod resolution;
+mod resolution_process;
+mod validation;
+mod versions;
 
 pub use rustier_versions as versions_lib;
 
@@ -83,7 +83,7 @@ pub use dependency::{
     BomDependency, Dependency, DependencyManagementKey, DependencyManagementValues, Overrides,
 };
 pub use dependency_set::DependencySet;
-pub use error::{CoreError, DependencyError, ParseError, PomError};
+pub use error::{CoreError, DependencyError, ParseError, PomError, RepositoryError};
 pub use exclusions::{ExclusionData, MinimizedExclusions};
 pub use graph::{
     Conflict, Conflicted, DependencyTreeNode, ReverseModuleTree, ReverseModuleTreeNode,
@@ -92,11 +92,19 @@ pub use maven::{MAVEN_CENTRAL_URL, MavenRepository};
 pub use orders::{
     actual_configuration, all_configurations, parent_configurations, with_fallback_config,
 };
-pub use property::{LayeredProperties, PropertyExpr, PropertyValueLookup, apply_substitution};
+pub use property::{
+    LayeredProperties, MAX_DEPTH, MAX_EXPANDED_LENGTH, PropertyExpr, PropertyValueLookup,
+    apply_substitution,
+};
+#[cfg(any(test, feature = "test-util"))]
+pub use repository::TestRepository;
 pub use repository::{
     ArtifactFetch, ArtifactSource, ArtifactSourceRef, BoxFuture, Repository, SyncArtifactFetch,
-    TestRepository, block_on_ready,
 };
-pub use resolution::{ModuleVersionConstraint, Resolution, default_filter, default_types};
+pub use resolution::{
+    DependencyFilterFn, DependencyMapFn, ModuleVersionConstraint, ReconciliationFn, Resolution,
+    default_filter, default_types, override_full_suffix, override_scala_module, project_properties,
+    resolve_properties_map,
+};
 pub use resolution_process::{DEFAULT_MAX_ITERATIONS, FetchResult, ResolutionProcess};
-pub use versions::{DateTime, Versions};
+pub use versions::{DateTime, FetchedVersions, Versions};

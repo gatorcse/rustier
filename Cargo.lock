@@ -1146,6 +1146,7 @@ dependencies = [
  "md-5",
  "rcgen",
  "reqwest",
+ "rustier-cache",
  "rustier-core",
  "rustix",
  "rustls",
@@ -1164,6 +1165,7 @@ version = "0.2.0"
 dependencies = [
  "html-escape",
  "quick-xml",
+ "rustier-core",
  "rustier-versions",
  "thiserror",
 ]

@@ -6,14 +6,14 @@ use std::sync::Arc;
 use common::{MockCache, TestHttpServer, dep_, handmade_metadata_base, sha1_hex, unique_urls};
 use rustier::core::{Classifier, Configuration, MavenRepository, Type};
 use rustier::{
-    Artifacts, Cache, CoursierError, Fetch, FetchError, FileCache, MainArtifacts, Repositories,
-    Repository, Resolve,
+    Artifacts, Cache, Error, Fetch, FetchError, FileCache, MainArtifacts, Repository, Resolve,
+    repositories,
 };
 
 fn base_fetch() -> Fetch<MockCache> {
     Fetch::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
 }
 
 #[tokio::test]
@@ -170,14 +170,14 @@ async fn fetch_missing_jar_optional_vs_required() {
 
     let err = Fetch::with_cache(strict_cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("javax.media:jai_core:1.1.3")])
         .run()
         .await
         .expect_err("expected required missing JAR to fail");
     assert!(matches!(
         err,
-        CoursierError::Fetch(FetchError::DownloadingArtifacts { .. })
+        Error::Fetch(FetchError::DownloadingArtifacts { .. })
     ));
 
     for (coord, expected_url) in [
@@ -196,7 +196,7 @@ async fn fetch_missing_jar_optional_vs_required() {
     ] {
         let res = Fetch::with_cache(strict_cache.clone())
             .no_mirrors()
-            .with_repositories(vec![Arc::new(Repositories::central())])
+            .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
             .add_dependencies([dep_(coord)])
             .run_result()
             .await
@@ -218,14 +218,14 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
     let cache = MockCache::new();
     let res1 = Resolve::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("io.argonaut:argonaut_2.12:6.2.2")])
         .run()
         .await
         .unwrap();
     let res2 = Resolve::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("com.chuusai:shapeless_2.12:2.3.2")])
         .run()
         .await
@@ -305,7 +305,7 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
 
     let res_order = Resolve::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([
             dep_("io.get-coursier:coursier-core_2.12:2.0.0-RC6"),
             dep_("io.get-coursier:coursier_2.12:2.0.0-RC6-16"),
@@ -340,7 +340,7 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
 
     let res_aws = Resolve::with_cache(cache)
         .no_mirrors()
-        .with_repositories(vec![Arc::new(Repositories::central())])
+        .with_repositories([Arc::new(repositories::central()) as Arc<dyn Repository>])
         .add_dependencies([dep_("com.amazonaws:aws-java-sdk-s3:1.11.507")])
         .run()
         .await
@@ -492,4 +492,59 @@ fn main_artifacts_policy_and_artifacts_getters() {
     assert_eq!(arts.other_caches().len(), 1);
     assert!(!arts.classpath_order());
     let _ = arts.cache();
+}
+
+#[tokio::test]
+async fn singular_builder_helpers_on_resolve_artifacts_and_fetch() {
+    use rustier::{Dependency, Mirror, Resolve, TreeMirror, parse_repository};
+
+    let dep: Dependency = "com.example:lib:1.0.0".parse().unwrap();
+    let repo = parse_repository("https://repo.example/maven").unwrap();
+    let mirror = Mirror::Tree(TreeMirror::new(
+        "https://mirror.example/maven",
+        vec!["https://repo.example/maven".to_owned()],
+    ));
+
+    let resolve = Resolve::with_cache(MockCache::new())
+        .no_mirrors()
+        .with_repositories(Vec::new())
+        .add_repository(repo.clone())
+        .add_mirror(mirror.clone())
+        .add_dependency(dep.clone());
+    assert_eq!(resolve.dependencies().len(), 1);
+    assert_eq!(resolve.repositories().len(), 1);
+    assert_eq!(resolve.mirrors().len(), 1);
+    let final_repos = resolve.final_repositories().unwrap();
+    assert_eq!(
+        final_repos[0].as_maven().unwrap().root_url(),
+        "https://mirror.example/maven"
+    );
+
+    let arts = Artifacts::with_cache(MockCache::new())
+        .add_classifier(Classifier::sources())
+        .add_classifier(Classifier::javadoc())
+        .add_artifact_type(Type::jar())
+        .add_artifact_type(Type::source());
+    assert_eq!(arts.classifiers().len(), 2);
+    assert_eq!(arts.artifact_types().unwrap().len(), 2);
+
+    let fetch = Fetch::with_cache(MockCache::new())
+        .no_mirrors()
+        .with_repositories(Vec::new())
+        .add_repository(repo)
+        .add_mirror(mirror)
+        .add_dependency(dep)
+        .add_classifier(Classifier::sources())
+        .add_artifact_type(Type::source());
+    assert_eq!(fetch.dependencies().len(), 1);
+    assert_eq!(fetch.repositories().len(), 1);
+    assert_eq!(fetch.mirrors().len(), 1);
+    assert!(fetch.classifiers().contains(&Classifier::sources()));
+    assert!(
+        fetch
+            .artifacts_builder()
+            .artifact_types()
+            .unwrap()
+            .contains(&Type::source())
+    );
 }

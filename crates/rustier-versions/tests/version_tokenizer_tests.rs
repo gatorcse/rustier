@@ -1,19 +1,36 @@
 use std::cmp::Ordering;
 
-use rustier_versions::{BigUint, Item, Separator, Tokenizer, Version};
+use rustier_versions::{BigUint, Item, Separator, Version};
 
 fn check(str_val: &str, expected: &[Item]) {
     assert_eq!(Version::parse_items(str_val), expected);
-    let (first, others) = Tokenizer::tokenize(str_val);
+    let (first, others) = Version::tokenize(str_val);
     let mut combined = vec![first];
     combined.extend(others.into_iter().map(|(_, item)| item));
     assert_eq!(combined, expected);
 }
 
 #[test]
+fn trait_impls_version_and_biguint() {
+    use std::borrow::Borrow;
+
+    let v: Version = "1.2.3".parse().unwrap();
+    let s: &str = v.as_ref();
+    let b: &str = v.borrow();
+    assert_eq!(s, "1.2.3");
+    assert_eq!(b, "1.2.3");
+    assert_eq!(Version::default(), Version::zero());
+    assert!("bad version".parse::<Version>().is_err());
+
+    let n = BigUint::from(42u32);
+    assert_eq!(<BigUint as AsRef<str>>::as_ref(&n), "42");
+    assert_eq!(<BigUint as Borrow<str>>::borrow(&n), "42");
+}
+
+#[test]
 fn separators() {
     assert_eq!(
-        Tokenizer::tokenize("1.a-2_b"),
+        Version::tokenize("1.a-2_b"),
         (
             Item::Number(1),
             vec![
@@ -24,7 +41,7 @@ fn separators() {
         )
     );
     assert_eq!(
-        Tokenizer::tokenize("1c2"),
+        Version::tokenize("1c2"),
         (
             Item::Number(1),
             vec![
@@ -96,7 +113,7 @@ fn star() {
 #[test]
 fn plus() {
     assert_eq!(
-        Tokenizer::tokenize("1.+"),
+        Version::tokenize("1.+"),
         (
             Item::Number(1),
             vec![

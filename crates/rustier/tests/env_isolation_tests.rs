@@ -8,8 +8,8 @@ use std::sync::Arc;
 use common::{TestHttpServer, dep_, mod_, sha1_hex};
 use rustier::core::ActivationOs;
 use rustier::{
-    CachePolicy, CoursierEnv, Fetch, FileCache, MavenRepository, Repositories, Repository,
-    ResolutionParams, Resolve, Version, Versions, system_os_info,
+    CachePolicy, CoursierEnv, Fetch, FileCache, MavenRepository, Repository, ResolutionParams,
+    Resolve, Version, Versions, repositories, system_os_info,
 };
 
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -205,10 +205,20 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
         ("CI", Some("true")),
     ]);
 
-    // Standalone ResolutionParams::new() is deterministic by default, while ::from_env() opts in.
+    // Standalone ResolutionParams::new() and builder ::new() are deterministic by default, while ::from_env() opts in.
     let standalone_params = ResolutionParams::new();
     assert!(!standalone_params.use_system_os_info());
     assert!(!standalone_params.use_system_jdk_version());
+    let det_resolve = Resolve::new();
+    assert!(det_resolve.mirror_conf_files().is_empty());
+    assert!(!det_resolve.resolution_params().use_system_os_info());
+    assert!(!det_resolve.resolution_params().use_system_jdk_version());
+    assert!(Versions::new().mirror_conf_files().is_empty());
+    assert!(!Fetch::new().resolution_params().use_system_os_info());
+    assert_ne!(
+        rustier::Artifacts::new().cache().location(),
+        hostile_cache_dir.as_path()
+    );
     let env_params = ResolutionParams::from_env();
     assert!(env_params.use_system_os_info());
     assert!(env_params.use_system_jdk_version());
@@ -248,11 +258,11 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     let resolve = Resolve::with_cache(cache.clone());
     assert_eq!(
         resolve.repositories().len(),
-        Repositories::hard_coded_default_repositories().len()
+        repositories::hard_coded_default_repositories().len()
     );
     assert_eq!(
         resolve.repositories()[0].as_maven().unwrap().root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert!(resolve.mirror_conf_files().is_empty());
     assert!(resolve.mirrors().is_empty());
@@ -267,7 +277,7 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     assert_eq!(versions.repositories().len(), 1);
     assert_eq!(
         versions.repositories()[0].as_maven().unwrap().root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert!(versions.mirror_conf_files().is_empty());
     assert!(versions.mirrors().is_empty());
@@ -277,7 +287,7 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     assert_eq!(fetch.repositories().len(), 1);
     assert_eq!(
         fetch.repositories()[0].as_maven().unwrap().root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert!(fetch.resolve_builder().mirror_conf_files().is_empty());
     assert!(fetch.mirrors().is_empty());
@@ -295,7 +305,7 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
             .as_maven()
             .unwrap()
             .root_url(),
-        Repositories::central().root_url()
+        repositories::central().root_url()
     );
     assert_eq!(captured_env.mirror_conf_files().len(), 2);
 
@@ -440,9 +450,13 @@ fn new_constructors_read_env_vars_and_system_activation() {
     assert_eq!(files.len(), 3);
     assert!(files.iter().all(|p| p.starts_with(&fresh_cache_dir)));
 
-    // CoursierEnv::from_process() helpers build working Resolve / Versions / Fetch and apply_to_*.
-    let env_adapter = CoursierEnv::from_process();
+    // CoursierEnv::from_env() / ::from_process() helpers build working Resolve / Versions / Fetch and apply_to_*.
+    let env_adapter = CoursierEnv::from_env();
     assert!(env_adapter.warnings().is_empty());
+    assert_eq!(
+        CoursierEnv::from_process().file_cache().location(),
+        env_adapter.file_cache().location()
+    );
     assert_eq!(
         env_adapter.file_cache().location(),
         fresh_cache_dir.as_path()
@@ -553,22 +567,23 @@ fn subprocess_with_cache_has_zero_stderr_under_hostile_env() {
         "expected zero stderr under with_location + with_cache, got:\n{isolated_stderr}"
     );
 
-    // 2. CoursierEnv::from_process() under the same malformed env captures warnings without stderr.
+    // 2. CoursierEnv::from_env() under the same malformed env captures warnings without stderr.
     let env_out = run_child("coursier_env_silent");
     let env_stderr = String::from_utf8_lossy(&env_out.stderr);
     assert!(env_out.status.success());
     assert!(
         env_stderr.is_empty(),
-        "expected CoursierEnv::from_process() to emit zero stderr, got:\n{env_stderr}"
+        "expected CoursierEnv::from_env() to emit zero stderr, got:\n{env_stderr}"
     );
 
-    // 3. Sanity check: ::new() under the exact same malformed env emits COURSIER_REPOSITORIES warning on stderr.
-    let new_out = run_child("new_warns");
+    // 3. ::from_env() builders under the same malformed env also emit zero stderr
+    // and silently fall back to Maven Central (callers wanting warnings use CoursierEnv::from_env()).
+    let new_out = run_child("new_silent_fallback");
     let new_stderr = String::from_utf8_lossy(&new_out.stderr);
     assert!(new_out.status.success());
     assert!(
-        new_stderr.contains("Ignoring COURSIER_REPOSITORIES"),
-        "expected Resolve::new() to warn on malformed COURSIER_REPOSITORIES, got stderr:\n{new_stderr}"
+        new_stderr.is_empty(),
+        "expected Resolve::from_env() to emit zero stderr on malformed COURSIER_REPOSITORIES, got stderr:\n{new_stderr}"
     );
 }
 
@@ -606,11 +621,20 @@ fn subprocess_env_isolation_child() {
             .unwrap();
         assert_eq!(files.len(), 1);
     } else if mode == "coursier_env_silent" {
-        let env = CoursierEnv::from_process();
+        let env = CoursierEnv::from_env();
         assert_eq!(env.warnings().len(), 1);
         assert!(env.warnings()[0].contains("COURSIER_REPOSITORIES"));
-    } else if mode == "new_warns" {
-        let _resolve = Resolve::new();
+    } else if mode == "new_silent_fallback" {
+        let resolve = Resolve::from_env();
+        assert_eq!(
+            resolve.repositories().len(),
+            repositories::hard_coded_default_repositories().len()
+        );
+        assert_eq!(
+            resolve.repositories()[0].as_maven().unwrap().root_url(),
+            repositories::central().root_url()
+        );
+        assert!(rustier::default_mirrors().is_empty());
     } else {
         panic!("unexpected RUSTIER_ENV_ISOLATION_CHILD mode: {mode:?}");
     }

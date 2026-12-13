@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rustier_versions::{BigUint, Item, Version};
+use rustier_versions::{Item, Version};
 
 fn compare(first: &str, second: &str) -> Ordering {
     Version::new(first).compare_semantic(&Version::new(second))
@@ -870,10 +870,4 @@ fn ordering_doc_qualifier_list() {
     assert_eq!(compare("1-dev", "1-alpha"), Ordering::Less);
     assert_eq!(compare("1-beta", "1-pre"), Ordering::Less);
     assert_eq!(compare("1-pre", "1-milestone"), Ordering::Less);
-}
-
-#[test]
-fn big_uint_sanity() {
-    assert_eq!(BigUint::from_digits("000").as_str(), "0");
-    assert_eq!(BigUint::from_digits("001").as_str(), "1");
 }

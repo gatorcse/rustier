@@ -1,10 +1,10 @@
-use rustier_core::maven::{parse_raw_pom, parse_xml, preprocess_xml};
+use rustier_core::maven::{parse_pom, parse_xml};
 use rustier_core::{License, Module, ModuleName, Organization, PomError, Scm};
 use rustier_versions::{Latest, VersionConstraint};
 
 #[test]
 fn scm_field_is_optional() {
-    let proj = parse_raw_pom(
+    let proj = parse_pom(
         r#"<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
@@ -18,7 +18,7 @@ fn scm_field_is_optional() {
 
 #[test]
 fn all_fields_in_scm_are_optional() {
-    let proj = parse_raw_pom(
+    let proj = parse_pom(
         r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
@@ -37,7 +37,7 @@ fn all_fields_in_scm_are_optional() {
 
 #[test]
 fn can_parse_scm_info() {
-    let proj = parse_raw_pom(
+    let proj = parse_pom(
         r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
@@ -63,7 +63,7 @@ fn can_parse_scm_info() {
 
 #[test]
 fn properties_are_parsed() {
-    let proj = parse_raw_pom(
+    let proj = parse_pom(
         r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
@@ -83,13 +83,13 @@ fn properties_are_parsed() {
 
 #[test]
 fn licenses_parsing() {
-    let no_licenses = parse_raw_pom(
+    let no_licenses = parse_pom(
         r#"<project><modelVersion>4.0.0</modelVersion><groupId>com.example</groupId><artifactId>a</artifactId><version>1.0</version></project>"#,
     )
     .unwrap();
     assert!(no_licenses.info.license_info.is_empty());
 
-    let single = parse_raw_pom(
+    let single = parse_pom(
         r#"<project>
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.example</groupId>
@@ -121,7 +121,7 @@ fn licenses_parsing() {
         )]
     );
 
-    let multiple = parse_raw_pom(
+    let multiple = parse_pom(
         r#"<project>
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.example</groupId>
@@ -142,7 +142,7 @@ fn licenses_parsing() {
     .unwrap();
     assert_eq!(multiple.info.license_info.len(), 2);
 
-    let with_extra = parse_raw_pom(
+    let with_extra = parse_pom(
         r#"<project>
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.example</groupId>
@@ -172,7 +172,7 @@ fn licenses_parsing() {
 
 #[test]
 fn slashes_invalid_in_coordinates() {
-    let bad_group = parse_raw_pom(
+    let bad_group = parse_pom(
         r#"<project>
     <modelVersion>4.0.0</modelVersion>
     <groupId>com/example</groupId>
@@ -183,7 +183,7 @@ fn slashes_invalid_in_coordinates() {
     .unwrap_err();
     assert!(bad_group.to_string().contains("com/example"));
 
-    let bad_artifact = parse_raw_pom(
+    let bad_artifact = parse_pom(
         r#"<project>
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
@@ -194,7 +194,7 @@ fn slashes_invalid_in_coordinates() {
     .unwrap_err();
     assert!(bad_artifact.to_string().contains("awesome\\project"));
 
-    let bad_version = parse_raw_pom(
+    let bad_version = parse_pom(
         r#"<project>
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
@@ -218,7 +218,7 @@ fn parent_version_interval_and_inheritance() {
     <artifactId>child</artifactId>
     <version>1.0</version>
 </project>"#;
-    let proj = parse_raw_pom(pom).unwrap();
+    let proj = parse_pom(pom).unwrap();
     assert_eq!(
         proj.parent,
         Some((
@@ -236,7 +236,7 @@ fn parent_version_interval_and_inheritance() {
     </parent>
     <artifactId>child</artifactId>
 </project>"#;
-    let inherited = parse_raw_pom(inherited_pom).unwrap();
+    let inherited = parse_pom(inherited_pom).unwrap();
     assert_eq!(inherited.version.as_str(), "[1.0,2.0)");
 }
 
@@ -270,7 +270,7 @@ fn maven_2_meta_versions() {
     </dependencyManagement>
 </project>"#;
 
-    let proj = parse_raw_pom(pom).unwrap();
+    let proj = parse_pom(pom).unwrap();
     let deps: Vec<(&str, Option<Latest>)> = proj
         .dependencies
         .iter()
@@ -295,20 +295,17 @@ fn maven_2_meta_versions() {
 #[test]
 fn entities_preprocess_handles_multibyte_utf8_after_ampersand() {
     let raw_amp = "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version><description>&amp;中文字符</description></project>";
-    let parsed_amp = parse_raw_pom(raw_amp).unwrap();
+    let parsed_amp = parse_pom(raw_amp).unwrap();
     assert_eq!(parsed_amp.info.description, "&中文字符");
 
     let raw_nbsp = "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId><version>1</version><description>&nbsp;中文字符</description></project>";
-    let parsed_nbsp = parse_raw_pom(raw_nbsp).unwrap();
+    let parsed_nbsp = parse_pom(raw_nbsp).unwrap();
     assert_eq!(parsed_nbsp.info.description, "\u{a0}中文字符");
-
-    let unclosed = preprocess_xml("&中文字符中文字符 &nbsp;ok");
-    assert_eq!(unclosed, "&中文字符中文字符 &#160;ok");
 }
 
 #[test]
 fn relocation_requires_coordinate_override() {
-    let message_only = parse_raw_pom(
+    let message_only = parse_pom(
         r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>
@@ -325,7 +322,7 @@ fn relocation_requires_coordinate_override() {
     assert!(!message_only.relocated);
     assert!(message_only.dependencies.is_empty());
 
-    let relocated = parse_raw_pom(
+    let relocated = parse_pom(
         r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.example</groupId>

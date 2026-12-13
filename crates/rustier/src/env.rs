@@ -46,6 +46,12 @@ impl CoursierEnv {
         }
     }
 
+    /// Alias for [`Self::from_process`], matching `::from_env()` constructors across builders.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self::from_process()
+    }
+
     /// Configured repositories (from `COURSIER_REPOSITORIES`, or Maven Central by default).
     #[must_use]
     pub fn repositories(&self) -> &[Arc<dyn Repository>] {

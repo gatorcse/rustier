@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use common::{MockResponse, MockServer, RecordingLogger, dir_layout};
 use futures_util::future::join_all;
-use rustier_cache::{ArtifactError, CachePolicy, FileCache, temporary_file};
+use rustier_cache::test_util::{temporary_file, try_acquire_file_lock, with_structure_lock_async};
+use rustier_cache::{ArtifactError, CachePolicy, FileCache};
 use rustier_core::maven::MavenRepository;
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
@@ -34,7 +35,7 @@ async fn concurrent_in_process_downloads_coalesce_to_single_get() {
             .with_checksums(Vec::new())
             .with_cache_policies(vec![CachePolicy::FetchMissing])
             .with_concurrent_downloads(8)
-            .with_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>),
+            .with_shared_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>),
     );
 
     let url = format!("{}/dir/foo.jar", server.base_url);
@@ -75,14 +76,14 @@ async fn watches_external_file_lock_until_owner_finishes() {
     let cache = FileCache::with_location(&cache_dir)
         .with_checksums(Vec::new())
         .with_cache_policies(vec![CachePolicy::FetchMissing])
-        .with_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
+        .with_shared_logger(Arc::clone(&logger) as Arc<dyn rustier_cache::CacheLogger>);
 
     let url = format!("{}/dir/ext.jar", server.base_url);
     let target = cache.local_file(&url, None).unwrap();
     std::fs::create_dir_all(target.parent().unwrap()).unwrap();
     std::fs::write(temporary_file(&target), &content[..8]).unwrap();
 
-    let ext_lock = rustier_cache::locks::try_acquire_file_lock(&cache_dir, &target)
+    let ext_lock = try_acquire_file_lock(&cache_dir, &target)
         .unwrap()
         .expect("external lock should be available");
 
@@ -273,7 +274,7 @@ async fn concurrent_structure_locks_preserve_mutual_exclusion() {
         let dir = cache_dir.clone();
         let counter = counter_path.clone();
         tokio::spawn(async move {
-            rustier_cache::locks::with_structure_lock_async(dir, move || {
+            with_structure_lock_async(dir, move || {
                 let prev: u32 = std::fs::read_to_string(&counter)
                     .ok()
                     .and_then(|s| s.trim().parse().ok())
@@ -411,7 +412,7 @@ fn dropped_file_lock_during_runtime_shutdown_does_not_leak_lock_key() {
         .unwrap();
 
     rt.block_on(async {
-        let guard = rustier_cache::locks::try_acquire_file_lock(&cache_dir, &target)
+        let guard = try_acquire_file_lock(&cache_dir, &target)
             .unwrap()
             .expect("initial lock acquisition should succeed");
         tokio::spawn(async move {
@@ -423,7 +424,7 @@ fn dropped_file_lock_during_runtime_shutdown_does_not_leak_lock_key() {
 
     rt.shutdown_timeout(Duration::from_secs(1));
 
-    let reacquired = rustier_cache::locks::try_acquire_file_lock(&cache_dir, &target)
+    let reacquired = try_acquire_file_lock(&cache_dir, &target)
         .unwrap()
         .expect("lock key should be cleaned up after runtime shutdown");
     drop(reacquired);

@@ -26,4 +26,4 @@ assert_eq!(project.version.as_str(), "1.0.0");
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](../../LICENSE).
+Licensed under the [Apache License, Version 2.0](https://github.com/gatorcse/rustier/blob/main/LICENSE).

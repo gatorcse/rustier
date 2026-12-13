@@ -1,61 +1,79 @@
-use std::cmp::Ordering;
-
 use rustier_versions::{
-    ConstraintReconciliation, Version, VersionCompatibility, VersionConstraint, VersionInterval,
-    VersionParse,
+    ConstraintReconciliation, Latest, Version, VersionCompatibility, VersionConstraint,
+    VersionInterval,
 };
 
 #[test]
+fn constraint_and_reconciliation_traits() {
+    use std::borrow::Borrow;
+
+    let c: VersionConstraint = "[1.0,2.0)".parse().unwrap();
+    assert_eq!(<VersionConstraint as AsRef<str>>::as_ref(&c), "[1.0,2.0)");
+    assert_eq!(<VersionConstraint as Borrow<str>>::borrow(&c), "[1.0,2.0)");
+    assert_eq!(VersionConstraint::default(), VersionConstraint::empty());
+
+    assert_eq!(
+        ConstraintReconciliation::default(),
+        ConstraintReconciliation::Default
+    );
+    assert_eq!(
+        "relaxed".parse::<ConstraintReconciliation>(),
+        Ok(ConstraintReconciliation::Relaxed)
+    );
+    assert_eq!(ConstraintReconciliation::Relaxed.to_string(), "relaxed");
+    assert!("unknown".parse::<ConstraintReconciliation>().is_err());
+}
+
+#[test]
 fn parse_constraints() {
+    assert_eq!(VersionConstraint::parse(""), VersionConstraint::empty());
+    let c_pref = VersionConstraint::parse("1.2");
+    assert_eq!(c_pref, VersionConstraint::from_version(Version::new("1.2")));
+    assert_eq!(c_pref.preferred(), Some(&Version::new("1.2")));
+
+    let c_upper = VersionConstraint::parse("(,1.2]");
     assert_eq!(
-        VersionParse::version_constraint(""),
-        VersionConstraint::empty()
-    );
-    assert_eq!(
-        VersionParse::version_constraint("1.2"),
-        VersionConstraint::from_preferred("1.2", Version::new("1.2"))
-    );
-    assert_eq!(
-        VersionParse::version_constraint("(,1.2]"),
-        VersionConstraint::from_interval(
-            "(,1.2]",
-            VersionInterval::new(None, Some(Version::new("1.2")), false, true)
+        c_upper,
+        VersionConstraint::from_parts(
+            VersionInterval::new(None, Some(Version::new("1.2")), false, true),
+            None,
+            None,
         )
     );
+
+    let c_sub = VersionConstraint::parse("1.2.3-+");
+    assert_eq!(c_sub.as_str(), "1.2.3-+");
     assert_eq!(
-        VersionParse::version_constraint("1.2.3-+"),
-        VersionConstraint::from_interval(
-            "1.2.3-+",
-            VersionInterval::new(
-                Some(Version::new("1.2.3")),
-                Some(Version::new("1.2.3-max")),
-                true,
-                true
-            )
+        c_sub.interval(),
+        &VersionInterval::new(
+            Some(Version::new("1.2.3")),
+            Some(Version::new("1.2.3-max")),
+            true,
+            true,
         )
     );
+
+    let c_sub_rc = VersionConstraint::parse("1.2.3-rc-+");
+    assert_eq!(c_sub_rc.as_str(), "1.2.3-rc-+");
     assert_eq!(
-        VersionParse::version_constraint("1.2.3-rc-+"),
-        VersionConstraint::from_interval(
-            "1.2.3-rc-+",
-            VersionInterval::new(
-                Some(Version::new("1.2.3-rc")),
-                Some(Version::new("1.2.3-rc-max")),
-                true,
-                true
-            )
+        c_sub_rc.interval(),
+        &VersionInterval::new(
+            Some(Version::new("1.2.3-rc")),
+            Some(Version::new("1.2.3-rc-max")),
+            true,
+            true,
         )
     );
+
+    let c_sub_dot = VersionConstraint::parse("1.0.+");
+    assert_eq!(c_sub_dot.as_str(), "1.0.+");
     assert_eq!(
-        VersionParse::version_constraint("1.0.+"),
-        VersionConstraint::from_interval(
-            "1.0.+",
-            VersionInterval::new(
-                Some(Version::new("1.0")),
-                Some(Version::new("1.0.max")),
-                true,
-                true
-            )
+        c_sub_dot.interval(),
+        &VersionInterval::new(
+            Some(Version::new("1.0")),
+            Some(Version::new("1.0.max")),
+            true,
+            true,
         )
     );
 }
@@ -100,13 +118,14 @@ fn interval_checks() {
 fn repr() {
     assert_eq!(VersionConstraint::empty().generate_string(), "");
     assert_eq!(
-        VersionConstraint::from_preferred("2.1", Version::new("2.1")).generate_string(),
+        VersionConstraint::from_version(Version::new("2.1")).generate_string(),
         "2.1"
     );
     assert_eq!(
-        VersionConstraint::from_interval(
-            "(,2.1]",
-            VersionInterval::new(None, Some(Version::new("2.1")), false, true)
+        VersionConstraint::from_parts(
+            VersionInterval::new(None, Some(Version::new("2.1")), false, true),
+            None,
+            None,
         )
         .generate_string(),
         "(,2.1]"
@@ -114,10 +133,20 @@ fn repr() {
 }
 
 #[test]
+fn with_latest_updates_string_and_equality() {
+    let base = VersionConstraint::from_version(Version::new("1.2"));
+    let updated = base.with_latest(Some(Latest::Integration));
+    assert_ne!(updated, base);
+    assert_eq!(updated.as_str(), "1.2;latest.integration");
+    assert_eq!(updated.latest(), Some(Latest::Integration));
+    assert_eq!(updated.with_latest(None), base);
+}
+
+#[test]
 fn merge() {
     let s0 = VersionConstraint::merge(&[
-        VersionParse::version_constraint("[1.0,3.2]"),
-        VersionParse::version_constraint("[3.0,4.0)"),
+        VersionConstraint::parse("[1.0,3.2]"),
+        VersionConstraint::parse("[3.0,4.0)"),
     ])
     .unwrap()
     .generate_string();
@@ -125,43 +154,43 @@ fn merge() {
 
     assert!(
         VersionConstraint::merge(&[
-            VersionParse::version_constraint("[1.0,2.0)"),
-            VersionParse::version_constraint("[3.0,4.0)"),
+            VersionConstraint::parse("[1.0,2.0)"),
+            VersionConstraint::parse("[3.0,4.0)"),
         ])
         .is_none()
     );
 
     assert!(
         VersionConstraint::merge(&[
-            VersionParse::version_constraint("[1.0,2.0)"),
-            VersionParse::version_constraint("[3.0,4.0)"),
-            VersionParse::version_constraint("2.8"),
+            VersionConstraint::parse("[1.0,2.0)"),
+            VersionConstraint::parse("[3.0,4.0)"),
+            VersionConstraint::parse("2.8"),
         ])
         .is_none()
     );
 
     let s0 = VersionConstraint::merge(&[
-        VersionParse::version_constraint("[1.0,3.2)"),
-        VersionParse::version_constraint("[3.0,4.0)"),
-        VersionParse::version_constraint("2.8"),
+        VersionConstraint::parse("[1.0,3.2)"),
+        VersionConstraint::parse("[3.0,4.0)"),
+        VersionConstraint::parse("2.8"),
     ])
     .unwrap()
     .generate_string();
     assert_eq!(s0, "[3.0,3.2)");
 
     let s0 = VersionConstraint::merge(&[
-        VersionParse::version_constraint("[1.0,3.2)"),
-        VersionParse::version_constraint("[3.0,4.0)"),
-        VersionParse::version_constraint("3.0"),
+        VersionConstraint::parse("[1.0,3.2)"),
+        VersionConstraint::parse("[3.0,4.0)"),
+        VersionConstraint::parse("3.0"),
     ])
     .unwrap()
     .generate_string();
     assert_eq!(s0, "[3.0,3.2)&3.0");
 
     let s0 = VersionConstraint::merge(&[
-        VersionParse::version_constraint("[1.0,3.2)"),
-        VersionParse::version_constraint("[3.0,4.0)"),
-        VersionParse::version_constraint("3.1"),
+        VersionConstraint::parse("[1.0,3.2)"),
+        VersionConstraint::parse("[3.0,4.0)"),
+        VersionConstraint::parse("3.1"),
     ])
     .unwrap()
     .generate_string();
@@ -169,18 +198,18 @@ fn merge() {
 
     assert!(
         VersionConstraint::merge(&[
-            VersionParse::version_constraint("[1.0,3.2)"),
-            VersionParse::version_constraint("[3.0,4.0)"),
-            VersionParse::version_constraint("3.2"),
+            VersionConstraint::parse("[1.0,3.2)"),
+            VersionConstraint::parse("[3.0,4.0)"),
+            VersionConstraint::parse("3.2"),
         ])
         .is_none()
     );
 
     assert!(
         VersionConstraint::merge(&[
-            VersionParse::version_constraint("[1.0,3.2)"),
-            VersionParse::version_constraint("[3.0,4.0)"),
-            VersionParse::version_constraint("4.0"),
+            VersionConstraint::parse("[1.0,3.2)"),
+            VersionConstraint::parse("[3.0,4.0)"),
+            VersionConstraint::parse("4.0"),
         ])
         .is_none()
     );
@@ -211,32 +240,6 @@ fn merge() {
         VersionConstraint::merge(&[with_none, with_empty]).map(|c| c.interval().clone()),
         Some(expected)
     );
-
-    // sameStringDifferentInterval
-    let below = Version::new("alpha");
-    assert_eq!(below.compare_semantic(&Version::zero()), Ordering::Less);
-    let bounded = VersionConstraint::eager(
-        "(alpha,)",
-        VersionInterval::new(Some(below.clone()), Some(Version::zero()), false, false),
-        None,
-        None,
-    );
-    let unbounded = VersionConstraint::from_parts(
-        VersionInterval::new(Some(below.clone()), None, false, false),
-        None,
-        None,
-    );
-    assert_eq!(bounded, unbounded);
-    let expected = VersionInterval::new(Some(below), Some(Version::zero()), false, false);
-    assert_eq!(
-        VersionConstraint::merge(&[bounded.clone(), unbounded.clone()])
-            .map(|c| c.interval().clone()),
-        Some(expected.clone())
-    );
-    assert_eq!(
-        VersionConstraint::merge(&[unbounded, bounded]).map(|c| c.interval().clone()),
-        Some(expected)
-    );
 }
 
 #[test]
@@ -261,7 +264,7 @@ fn from_parts() {
     assert_eq!(c0.interval(), c1.interval());
     assert_eq!(
         c0.interval(),
-        VersionParse::version_constraint(c0.as_str()).interval()
+        VersionConstraint::parse(c0.as_str()).interval()
     );
 
     let c0 = VersionConstraint::from_parts(
@@ -296,16 +299,16 @@ fn from_parts() {
 #[test]
 fn relaxed_merge() {
     let s0 = VersionConstraint::relaxed_merge(&[
-        VersionParse::version_constraint("[1.0,2.0)"),
-        VersionParse::version_constraint("[3.0,4.0)"),
+        VersionConstraint::parse("[1.0,2.0)"),
+        VersionConstraint::parse("[3.0,4.0)"),
     ])
     .generate_string();
     assert_eq!(s0, "[3.0,4.0)");
 
     let s0 = VersionConstraint::relaxed_merge(&[
-        VersionParse::version_constraint("[1.0,2.0)"),
-        VersionParse::version_constraint("[3.0,4.0)"),
-        VersionParse::version_constraint("2.8"),
+        VersionConstraint::parse("[1.0,2.0)"),
+        VersionConstraint::parse("[3.0,4.0)"),
+        VersionConstraint::parse("2.8"),
     ])
     .generate_string();
     assert_eq!(s0, "[3.0,4.0)");
@@ -314,8 +317,8 @@ fn relaxed_merge() {
 #[test]
 fn constraint_reconciliation() {
     let disjoint = [
-        VersionParse::version_constraint("[1.0,2.0)"),
-        VersionParse::version_constraint("[3.0,4.0)"),
+        VersionConstraint::parse("[1.0,2.0)"),
+        VersionConstraint::parse("[3.0,4.0)"),
     ];
     assert_eq!(ConstraintReconciliation::Default.reconcile(&disjoint), None);
     assert_eq!(ConstraintReconciliation::Strict.reconcile(&disjoint), None);

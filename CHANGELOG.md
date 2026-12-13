@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (Breaking)
+- **crate roots & visibility**: Made internal implementation submodules private across `rustier-versions`, `rustier-cache`, `rustier-core` (keeping curated `maven` and `parse` modules public), and `rustier` (keeping curated `error`, `mirror`, `parse`, `print`, `repositories`, and `rule` modules public). Gated test utilities (`TestRepository`, `FixedClock`, `HostThrottle::with_defaults`/`nop`, `FileCache::with_host_throttle`, `rustier_cache::test_util`) behind `feature = "test-util"`. Encapsulated `Resolution` internal caches and `Tree` fields behind getters.
+- **Deterministic constructors**: `FileCache::new()`, `Resolve::new()`, `Fetch::new()`, `Versions::new()`, `Artifacts::new()`, and their `Default` implementations are now deterministic and ignore ambient `COURSIER_*`/proxy env vars; use `::from_env()` for environment-initialized defaults.
+- **Typed errors & `Error::source()` chains**: Renamed `CoursierError` to `rustier::Error`; added `RepositoryError` (used by `Repository`, `ArtifactFetch`, `FetchResult`, and `VersionsResult`) and `FetchedVersions`; added `ChecksumAlgorithm`; added `#[source]` / `Error::source()` chains on `ArtifactError::Io(Arc<io::Error>)`, `MirrorError::Io(Arc<io::Error>)`, `ResolutionError::UnsatisfiedRule`, and `UnsatisfiableRule`; redacted secrets in `fmt::Debug` for `Authentication`, `DirectCredentials`, and `MavenSettingsServer`.
+- **Idiomatic naming, traits & builders**: Removed unit-struct namespaces `VersionParse`, `Tokenizer`, `Repositories`, `LocalRepositories`, and `Print` in favor of `Version::parse`/`tokenize`, `VersionInterval::parse`, `VersionConstraint::parse`, `rustier::repositories::*`, and `rustier::print::*`; replaced `with_version_constraint_conserve` -> `with_version_constraint(mut self, vc)`, `with_default_scope` -> `with_default_configuration`, `as_extension`/`as_type`/`as_bom_dependency` -> `to_*` + `From`, `with_root_certificates_*` -> `add_root_certificates_*`, moved `with_no_proxy` to `ProxyConfig`; added `#[non_exhaustive]` on extensible public enums and standard traits (`FromStr`, `Display`, `Default`, `AsRef<str>`, `Borrow<str>`, `Copy`/`Hash`, `Debug`); accepted `IntoIterator`, `AsRef<Path>`, and closures directly in builders.
+- **Leaner async/blocking features**: Narrowed `rustier-cache` `tokio` features and moved synchronous `*_blocking` wrappers in `rustier` behind a default-enabled `blocking` feature.
+
 ## [0.2.0] - 2026-12-11
 
 Initial public release of the `rustier` workspace (`rustier-versions`, `rustier-core`, `rustier-cache`, and `rustier`), ported from Coursier `v2.1.27` and `coursier/versions` `v0.7.0`.
@@ -14,5 +21,5 @@ Initial public release of the `rustier` workspace (`rustier-versions`, `rustier-
 ### Added
 - **`rustier-versions`**: Pure, zero-I/O version parsing, ordering, intervals, constraints, `latest.*` selectors, compatibility/reconciliation strategies, and module matchers.
 - **`rustier-core`**: Sans-IO Maven dependency model, lenient XML / `pom.xml` / `maven-metadata.xml` parsers, property interpolation, profile activations, BOM/dependencyManagement, relocations, and deterministic `ResolutionProcess` state machine.
-- **`rustier-cache`**: Async Coursier `v1`-compatible disk cache, cross-process file locking, checksum verification (`SHA-1`, `MD5`, `SHA-256`), TTLs, `CachePolicy`, credentials, HTTP/HTTPS/SOCKS proxy configuration, and custom TLS trust roots.
+- **`rustier-cache`**: Async Coursier `v1`-compatible disk cache, cross-process file locking, checksum verification (`SHA-1`, `MD5`, `SHA-256`), TTLs, `CachePolicy`, credentials, HTTP/HTTPS proxy configuration, and custom TLS trust roots.
 - **`rustier`**: High-level async & blocking `Versions`, `Resolve`, `Fetch`, and `Artifacts` builders, Maven/Coursier mirror parsing, resolution rules (`SameVersion`, `Strict`, `AlwaysFail`, `DontBumpRootDependencies`), deterministic `with_cache` constructors alongside `from_env()` / `CoursierEnv`, and structured `thiserror` error types.

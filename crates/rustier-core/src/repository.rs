@@ -1,3 +1,4 @@
+#[cfg(any(test, feature = "test-util"))]
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
@@ -10,7 +11,8 @@ use rustier_versions::{Latest, Version, VersionConstraint};
 
 use crate::definitions::{Artifact, Classifier, Module, Project, Publication};
 use crate::dependency::Dependency;
-use crate::versions::Versions;
+use crate::error::RepositoryError;
+use crate::versions::{FetchedVersions, Versions};
 
 /// Boxed future used by sans-IO [`Repository`] and [`ArtifactFetch`] traits.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -20,7 +22,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// # Panics
 /// Panics if `future` yields [`Poll::Pending`], since sans-IO synchronous
 /// drivers must use [`SyncArtifactFetch`] or a real async executor.
-pub fn block_on_ready<F: Future>(future: F) -> F::Output {
+pub(crate) fn block_on_ready<F: Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let waker = Waker::noop();
     let mut cx = Context::from_waker(waker);
@@ -86,7 +88,7 @@ impl From<Arc<dyn ArtifactSource>> for ArtifactSourceRef {
 /// Abstract text fetcher used by [`Repository`] and [`ResolutionProcess`](crate::ResolutionProcess).
 pub trait ArtifactFetch: Send + Sync {
     /// Fetches textual metadata (POM, `maven-metadata.xml`, directory listing) for `artifact`.
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>>;
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>>;
 
     /// Returns the number of sequential fetch passes (such as cache policy tiers) to try
     /// across repositories before failing.
@@ -101,7 +103,7 @@ pub trait ArtifactFetch: Send + Sync {
         &'a self,
         pass: usize,
         artifact: Artifact,
-    ) -> BoxFuture<'a, Result<String, String>> {
+    ) -> BoxFuture<'a, Result<String, RepositoryError>> {
         let _ = pass;
         self.fetch(artifact)
     }
@@ -110,11 +112,25 @@ pub trait ArtifactFetch: Send + Sync {
 /// Synchronous [`ArtifactFetch`] adapter wrapping a closure.
 pub struct SyncArtifactFetch<F>(pub F);
 
+impl<F: Clone> Clone for SyncArtifactFetch<F> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<F> fmt::Debug for SyncArtifactFetch<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SyncArtifactFetch")
+            .field(&"<closure>")
+            .finish()
+    }
+}
+
 impl<F> ArtifactFetch for SyncArtifactFetch<F>
 where
-    F: Fn(Artifact) -> Result<String, String> + Send + Sync,
+    F: Fn(Artifact) -> Result<String, RepositoryError> + Send + Sync,
 {
-    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, String>> {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         Box::pin(std::future::ready((self.0)(artifact)))
     }
 }
@@ -132,15 +148,18 @@ pub trait Repository: ArtifactSource {
         module: &'a Module,
         version: &'a Version,
         fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), String>>;
+    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), RepositoryError>>;
 
     /// Lists available versions for `module`.
     fn fetch_versions<'a>(
         &'a self,
         _module: &'a Module,
         _fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(Versions, String), String>> {
-        Box::pin(std::future::ready(Ok((Versions::empty(), String::new()))))
+    ) -> BoxFuture<'a, Result<FetchedVersions, RepositoryError>> {
+        Box::pin(std::future::ready(Ok(FetchedVersions {
+            versions: Versions::empty(),
+            url: String::new(),
+        })))
     }
 
     /// Resolves a [`VersionConstraint`] (preferred version, `latest.*`, or version interval).
@@ -149,7 +168,7 @@ pub trait Repository: ArtifactSource {
         module: &'a Module,
         constraint: &'a VersionConstraint,
         fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), String>> {
+    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), RepositoryError>> {
         Box::pin(async move {
             if let Some(latest) = constraint.latest() {
                 return from_latest(self, module, constraint, latest, fetch).await;
@@ -168,18 +187,19 @@ async fn from_latest<R: Repository + ?Sized>(
     constraint: &VersionConstraint,
     latest: Latest,
     fetch: &dyn ArtifactFetch,
-) -> Result<(ArtifactSourceRef, Project), String> {
-    let (versions, _) = repo.fetch_versions(module, fetch).await?;
-    let candidate = versions
+) -> Result<(ArtifactSourceRef, Project), RepositoryError> {
+    let fetched = repo.fetch_versions(module, fetch).await?;
+    let candidate = fetched
+        .versions
         .latest_for(latest)
         .filter(|v| constraint.interval().contains(v));
     match candidate {
         Some(ver) => repo.find(module, &ver, fetch).await,
-        None => Err(format!(
+        None => Err(RepositoryError::NotFound(format!(
             "No version for {} available in {}",
             latest.as_str(),
             constraint.interval().repr()
-        )),
+        ))),
     }
 }
 
@@ -188,27 +208,40 @@ async fn from_interval<R: Repository + ?Sized>(
     module: &Module,
     constraint: &VersionConstraint,
     fetch: &dyn ArtifactFetch,
-) -> Result<(ArtifactSourceRef, Project), String> {
-    let (versions, _) = repo.fetch_versions(module, fetch).await?;
-    let candidates = versions.candidates_in_interval(constraint.interval());
+) -> Result<(ArtifactSourceRef, Project), RepositoryError> {
+    let fetched = repo.fetch_versions(module, fetch).await?;
+    let candidates = fetched
+        .versions
+        .candidates_in_interval(constraint.interval());
     if candidates.is_empty() {
-        return Err(format!(
+        return Err(RepositoryError::NotFound(format!(
             "No version available in {}",
             constraint.interval().repr()
-        ));
+        )));
     }
 
-    let mut errors = Vec::new();
+    let mut last_err = None;
+    let mut messages = Vec::with_capacity(candidates.len());
     for version in candidates {
         match repo.find(module, &version, fetch).await {
             Ok(found) => return Ok(found),
-            Err(err) => errors.push(err),
+            Err(err) => {
+                messages.push(err.to_string());
+                last_err = Some(err);
+            }
         }
     }
-    Err(errors.join("\n"))
+    if messages.len() == 1
+        && let Some(err) = last_err
+    {
+        Err(err)
+    } else {
+        Err(RepositoryError::Other(messages.join("\n")))
+    }
 }
 
 /// In-memory repository mapping `(Module, VersionConstraint)` to [`Project`]s for unit tests.
+#[cfg(any(test, feature = "test-util"))]
 #[derive(Clone, Debug)]
 pub struct TestRepository {
     projects: Arc<HashMap<(Module, VersionConstraint), Project>>,
@@ -216,6 +249,7 @@ pub struct TestRepository {
     name: String,
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl TestRepository {
     /// Creates a [`TestRepository`] from a map of `(Module, VersionConstraint) -> Project`.
     #[must_use]
@@ -252,6 +286,7 @@ impl TestRepository {
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl ArtifactSource for TestRepository {
     fn repr(&self) -> String {
         self.name.clone()
@@ -267,13 +302,14 @@ impl ArtifactSource for TestRepository {
     }
 }
 
+#[cfg(any(test, feature = "test-util"))]
 impl Repository for TestRepository {
     fn find<'a>(
         &'a self,
         module: &'a Module,
         version: &'a Version,
         _fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), String>> {
+    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), RepositoryError>> {
         let key = (
             module.clone(),
             VersionConstraint::from_version(version.clone()),
@@ -283,7 +319,7 @@ impl Repository for TestRepository {
             .get(&key)
             .cloned()
             .map(|proj| (ArtifactSourceRef::new(self.clone()), proj))
-            .ok_or_else(|| "Not found".to_owned());
+            .ok_or_else(|| RepositoryError::NotFound("Not found".to_owned()));
         Box::pin(std::future::ready(res))
     }
 
@@ -291,7 +327,7 @@ impl Repository for TestRepository {
         &'a self,
         module: &'a Module,
         _fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(Versions, String), String>> {
+    ) -> BoxFuture<'a, Result<FetchedVersions, RepositoryError>> {
         let res = match self.versions_by_module.get(module) {
             Some(available) if !available.is_empty() => {
                 let latest = available.last().expect("non-empty").clone();
@@ -301,9 +337,15 @@ impl Repository for TestRepository {
                     available: available.clone(),
                     last_updated: None,
                 };
-                Ok((versions, format!("test:{}", module.repr())))
+                Ok(FetchedVersions {
+                    versions,
+                    url: format!("test:{}", module.repr()),
+                })
             }
-            _ => Err(format!("{} not found", module.repr())),
+            _ => Err(RepositoryError::NotFound(format!(
+                "{} not found",
+                module.repr()
+            ))),
         };
         Box::pin(std::future::ready(res))
     }

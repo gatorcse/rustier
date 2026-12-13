@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt;
 use std::fs;
 use std::path::PathBuf;
 
@@ -9,7 +10,7 @@ use crate::error::{ArtifactError, CacheParseError};
 use crate::paths::default_config_dirs;
 
 /// Direct username/password credentials scoped by host, optional scheme/port, and optional realm.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct DirectCredentials {
     pub host: String,
     pub username: Option<String>,
@@ -19,6 +20,21 @@ pub struct DirectCredentials {
     pub match_host: bool,
     pub https_only: bool,
     pub pass_on_redirect: bool,
+}
+
+impl fmt::Debug for DirectCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DirectCredentials")
+            .field("host", &self.host)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("realm", &self.realm)
+            .field("optional", &self.optional)
+            .field("match_host", &self.match_host)
+            .field("https_only", &self.https_only)
+            .field("pass_on_redirect", &self.pass_on_redirect)
+            .finish()
+    }
 }
 
 impl Default for DirectCredentials {
@@ -118,7 +134,7 @@ impl DirectCredentials {
 
     /// Checks whether `parsed` satisfies this credential's `[scheme://]host[:port]` constraint.
     #[must_use]
-    pub fn url_matches(&self, parsed: &Url) -> bool {
+    pub(crate) fn url_matches(&self, parsed: &Url) -> bool {
         let (host_scheme_opt, host_name, host_port_opt) = parse_host(&self.host);
         let scheme = parsed.scheme().to_ascii_lowercase();
 
@@ -164,7 +180,7 @@ impl DirectCredentials {
 
 /// Splits `[scheme://]host[:port][/]` into `(scheme_lower, host, port)`.
 #[must_use]
-pub fn parse_host(raw: &str) -> (Option<String>, String, Option<u16>) {
+pub(crate) fn parse_host(raw: &str) -> (Option<String>, String, Option<u16>) {
     let trimmed = raw.strip_suffix('/').unwrap_or(raw);
     let (scheme_opt, rest) = if let Some((scheme, after)) = trimmed.split_once("://") {
         if !scheme.is_empty()
@@ -220,7 +236,7 @@ fn default_port_for_scheme(scheme: &str) -> Option<u16> {
 }
 
 /// Credentials backed by a `.properties` file.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FileCredentials {
     pub path: PathBuf,
     pub optional: bool,
@@ -308,6 +324,7 @@ impl FileCredentials {
 }
 
 /// Unified credential source (inline [`DirectCredentials`] or `.properties` [`FileCredentials`]).
+#[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Credentials {
     Direct(DirectCredentials),
@@ -644,4 +661,18 @@ fn unescape_java_property(raw: &str, origin: &str) -> Result<String, ArtifactErr
     }
 
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DirectCredentials;
+
+    #[test]
+    fn direct_credentials_debug_redacts_password() {
+        let creds = DirectCredentials::new("repo.example.com", "alice", "s3cr3t-pw");
+        let rendered = format!("{creds:?}");
+        assert!(!rendered.contains("s3cr3t-pw"));
+        assert!(rendered.contains("alice"));
+        assert!(rendered.contains("<redacted>"));
+    }
 }

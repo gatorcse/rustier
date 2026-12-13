@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use rustier_core::{ActivationOs, Configuration, Module, ModuleName, Organization};
 use rustier_versions::{ConstraintReconciliation, ModuleMatchers, Version, VersionConstraint};
@@ -24,6 +25,9 @@ pub enum ScalaVersionPolicy {
 #[derive(Clone)]
 pub struct ResolutionParams {
     keep_optional_dependencies: bool,
+    /// Maximum solver iterations (defaults to `200`, matching Coursier's `ResolutionParams`;
+    /// the lower-level [`ResolutionProcess`](rustier_core::ResolutionProcess) uses
+    /// [`DEFAULT_MAX_ITERATIONS`](rustier_core::DEFAULT_MAX_ITERATIONS) = `100` directly).
     max_iterations: usize,
     force_versions: HashMap<Module, VersionConstraint>,
     forced_properties: BTreeMap<String, String>,
@@ -102,7 +106,8 @@ impl Default for ResolutionParams {
 
 impl ResolutionParams {
     /// Creates deterministic [`ResolutionParams`] with ambient system OS and JDK activation
-    /// disabled (`use_system_os_info = false`, `use_system_jdk_version = false`).
+    /// disabled (`use_system_os_info = false`, `use_system_jdk_version = false`,
+    /// `max_iterations = 200`).
     ///
     /// Use [`Self::from_env`] when ambient host OS and `COURSIER_JDK_VERSION` / `JAVA_VERSION`
     /// profile activation is desired.
@@ -441,7 +446,16 @@ impl ResolutionParams {
     }
 
     #[must_use]
-    pub fn with_render_module_version(mut self, f: RenderModuleVersionFn) -> Self {
+    pub fn with_render_module_version<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&Module, &str) -> String + Send + Sync + 'static,
+    {
+        self.render_module_version = Some(Arc::new(f));
+        self
+    }
+
+    #[must_use]
+    pub fn with_shared_render_module_version(mut self, f: RenderModuleVersionFn) -> Self {
         self.render_module_version = Some(f);
         self
     }
@@ -503,7 +517,7 @@ impl ResolutionParams {
                         .with_sem_ver(true);
                     out.push((Rule::Strict(rule), RuleResolution::Fail));
                 }
-                ConstraintReconciliation::Default | ConstraintReconciliation::Relaxed => {}
+                ConstraintReconciliation::Default | ConstraintReconciliation::Relaxed | _ => {}
             }
         }
         out

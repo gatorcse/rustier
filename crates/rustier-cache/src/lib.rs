@@ -4,14 +4,13 @@
 //! cross-process file locks, in-flight request coalescing, [`CachePolicy`] evaluation,
 //! credentials, proxy configuration, and custom TLS trust roots.
 //!
-//! Use [`FileCache::with_location`] for deterministic, environment-isolated cache
-//! construction, or [`FileCache::from_env`] to load standard Coursier and proxy
-//! environment settings.
+//! Use [`FileCache::new`] or [`FileCache::with_location`] for deterministic,
+//! environment-isolated cache construction, or [`FileCache::from_env`] to load
+//! standard Coursier and proxy environment settings.
 //!
 //! # Examples
 //!
 //! ```
-//! use std::path::PathBuf;
 //! use std::time::Duration;
 //! use rustier_cache::{CachePolicy, FileCache, Ttl, escape_path, parse_cache_policy, parse_duration};
 //!
@@ -26,46 +25,73 @@
 //!     "https/repo1.maven.org/maven2/foo%2Bbar.jar"
 //! );
 //!
-//! let cache = FileCache::with_location(PathBuf::from("/tmp/rustier-cache"))
+//! let cache = FileCache::with_location("/tmp/rustier-cache")
 //!     .with_cache_policies(vec![policy])
 //!     .with_ttl(Some(ttl));
 //! assert_eq!(cache.cache_policies(), &[CachePolicy::UpdateChanging]);
 //! ```
 
-pub mod checksum;
-pub mod clock;
-pub mod credentials;
-pub mod error;
-pub mod file_cache;
-pub mod http;
-pub mod locks;
-pub mod logger;
-pub mod paths;
-pub mod policy;
-pub mod throttle;
-pub mod transport;
+mod checksum;
+mod clock;
+mod credentials;
+mod error;
+mod file_cache;
+mod http;
+mod locks;
+mod logger;
+mod paths;
+mod policy;
+mod throttle;
+mod transport;
 
 pub use checksum::{
-    ExpectedChecksum, compute_digest, default_checksums, digest_hex, parse_checksum,
-    parse_checksums_env, parse_raw_checksum, persisted_digest,
+    ChecksumAlgorithm, ExpectedChecksum, compute_digest, default_checksums, digest_hex,
+    parse_checksum, parse_checksums_env, parse_raw_checksum, persisted_digest,
 };
-pub use clock::{Clock, FixedClock, SystemClock, Ttl, parse_duration};
+#[cfg(any(test, feature = "test-util"))]
+pub use clock::FixedClock;
+pub use clock::{Clock, SystemClock, Ttl, parse_duration};
 pub use credentials::{
     Credentials, DirectCredentials, FileCredentials, default_credentials, parse_credentials,
-    parse_credentials_seq, parse_host,
+    parse_credentials_seq,
 };
 pub use error::{ArtifactError, CacheParseError};
-pub use file_cache::{FileCache, parse_max_wait_env_value, parse_timeout_env_value};
-pub use http::{
-    default_user_agent, is_retryable_status, parse_http_date, parse_retry_after,
-    parse_www_authenticate_realm,
-};
+pub use file_cache::FileCache;
+pub use http::default_user_agent;
 pub use logger::{CacheLogger, NopLogger};
-pub use paths::{
-    auxiliary_file, clear_auxiliary_files, default_cache_dir, default_config_dirs, error_file,
-    escape_path, length_file, local_file, lock_file, structure_lock_file, temporary_file, ttl_file,
-    write_no_follow,
-};
+pub use paths::{default_cache_dir, default_config_dirs, escape_path, local_file};
 pub use policy::{CachePolicy, parse_cache_policies, parse_cache_policy};
-pub use throttle::{HoldOff, HostThrottle};
 pub use transport::{CertificateInput, ProxyConfig, ProxyResolverFn, TlsConfig};
+
+/// Test-only utilities gated behind the `test-util` feature.
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util {
+    use std::path::{Path, PathBuf};
+
+    use crate::error::ArtifactError;
+
+    pub use crate::locks::{FileLockGuard, with_structure_lock_async};
+    pub use crate::throttle::{HoldOff, HostThrottle};
+
+    #[must_use]
+    pub fn temporary_file(file: &Path) -> PathBuf {
+        crate::paths::temporary_file(file)
+    }
+
+    #[must_use]
+    pub fn auxiliary_file(file: &Path, key: &str) -> PathBuf {
+        crate::paths::auxiliary_file(file, key)
+    }
+
+    #[must_use]
+    pub fn ttl_file(file: &Path) -> PathBuf {
+        crate::paths::ttl_file(file)
+    }
+
+    pub fn try_acquire_file_lock(
+        cache_dir: &Path,
+        target_file: &Path,
+    ) -> Result<Option<FileLockGuard>, ArtifactError> {
+        crate::locks::try_acquire_file_lock(cache_dir, target_file)
+    }
+}

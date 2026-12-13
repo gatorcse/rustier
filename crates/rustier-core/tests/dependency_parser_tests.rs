@@ -363,15 +363,21 @@ fn illegal_inputs_and_slash_validation() {
         Configuration::empty(),
     )
     .unwrap_err();
-    assert!(err1.contains("Invalid empty classifier attribute"));
+    assert!(
+        err1.to_string()
+            .contains("Invalid empty classifier attribute")
+    );
 
     let err2 = parse_dependency_params("a:b:c,batman=robin", "2.11.11", Configuration::empty())
         .unwrap_err();
-    assert!(err2.contains("The only attributes allowed are:"));
+    assert!(
+        err2.to_string()
+            .contains("The only attributes allowed are:")
+    );
 
     let err3 = parse_dependency_params("a:b:c,exclude=aaa", "2.11.11", Configuration::empty())
         .unwrap_err();
-    assert!(err3.contains("Unrecognized excluded module"));
+    assert!(err3.to_string().contains("Unrecognized excluded module"));
 
     let bad_org = parse_dependency_params(
         "org/apache/avro:avro:1.7.4",
@@ -379,7 +385,7 @@ fn illegal_inputs_and_slash_validation() {
         Configuration::empty(),
     )
     .unwrap_err();
-    assert!(bad_org.contains("org/apache/avro"));
+    assert!(bad_org.to_string().contains("org/apache/avro"));
 
     let bad_name = parse_dependency_params(
         "org-apache-avro:avro\\avro:1.7.4",
@@ -387,7 +393,7 @@ fn illegal_inputs_and_slash_validation() {
         Configuration::empty(),
     )
     .unwrap_err();
-    assert!(bad_name.contains("avro\\avro"));
+    assert!(bad_name.to_string().contains("avro\\avro"));
 
     let bad_ver = parse_dependency_params(
         "org-apache-avro:avro:1.7.4/SNAPSHOT",
@@ -395,7 +401,7 @@ fn illegal_inputs_and_slash_validation() {
         Configuration::empty(),
     )
     .unwrap_err();
-    assert!(bad_ver.contains("1.7.4/SNAPSHOT"));
+    assert!(bad_ver.to_string().contains("1.7.4/SNAPSHOT"));
 
     assert!(parse_dependency_params("org:name::1.0", "2.13.15", Configuration::empty()).is_err());
     assert!(parse_dependency_params("org::name:::1.0", "2.13.15", Configuration::empty()).is_err());
@@ -471,4 +477,49 @@ fn maven_2_meta_versions_in_dependency_parser() {
         .map(|v| v.version_constraint.latest())
         .collect();
     assert_eq!(ovr_latests, vec![Some(Latest::Integration)]);
+}
+
+#[test]
+fn dependency_from_str_and_parse_error_trait() {
+    fn assert_std_error<E: std::error::Error>(_: &E) {}
+
+    let dep: Dependency = "com.google.guava:guava:33.3.1-jre".parse().unwrap();
+    assert_eq!(dep.module, mod_("com.google.guava", "guava"));
+    assert_eq!(dep.version_constraint.as_str(), "33.3.1-jre");
+
+    let with_params: Dependency =
+        "org.apache.avro:avro:1.7.4:runtime,classifier=tests,exclude=org.slf4j%slf4j-simple"
+            .parse()
+            .unwrap();
+    assert_eq!(with_params.configuration, Configuration::runtime());
+    assert_eq!(with_params.publication.classifier, Classifier::tests());
+    assert!(!with_params.minimized_exclusions.allows(
+        &Organization::new("org.slf4j"),
+        &ModuleName::new("slf4j-simple")
+    ));
+
+    let url_err = "com.example:lib:1.0.0,url=https://example.com/lib.jar"
+        .parse::<Dependency>()
+        .unwrap_err();
+    assert_std_error(&url_err);
+    assert!(url_err.to_string().contains("Unexpected parameter"));
+
+    let scala_err = "org.typelevel::cats-core:2.12.0"
+        .parse::<Dependency>()
+        .unwrap_err();
+    assert_std_error(&scala_err);
+    assert!(scala_err.to_string().contains("parse_dependency"));
+
+    let scala_full_err = "org.scalameta:::semanticdb-scalac:4.9.9"
+        .parse::<Dependency>()
+        .unwrap_err();
+    assert!(scala_full_err.to_string().contains("parse_dependency"));
+
+    let scala_excl_err = "com.example:lib:1.0.0,exclude=org.typelevel%%cats-core"
+        .parse::<Dependency>()
+        .unwrap_err();
+    assert!(scala_excl_err.to_string().contains("parse_dependency"));
+
+    let malformed_err = "not-a-coord".parse::<Dependency>().unwrap_err();
+    assert_std_error(&malformed_err);
 }
