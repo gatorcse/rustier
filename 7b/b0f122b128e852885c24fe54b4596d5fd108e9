@@ -1,0 +1,29 @@
+crates/rustier/src/resolver.rs
+  s_9b6a4db0fcb5c4::t_8e55887f75656c 84-101
+crates/rustier/tests/resolver_tests.rs
+  s_6e7d09311c1fc5::t_ee82f92d2c7e60 180-200
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7bb0f122b128e852885c24fe54b4596d5fd108e9",
+  "prompts": {},
+  "sessions": {
+    "s_6e7d09311c1fc5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27611-12b6-76f3-979b-68cb0b2435fb",
+        "model": "unknown"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    },
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
