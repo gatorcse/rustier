@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use rustier_core::maven::{XmlNode, parse_xml};
-use rustier_core::{Authentication, Repository};
+use rustier_core::{ArtifactSourceRef, Authentication, Repository};
 use url::Url;
 
 use crate::error::MirrorError;
@@ -404,8 +404,8 @@ impl Mirror {
         }
     }
 
-    /// Rewrites `repositories` using `mirrors` (first matching mirror wins) and deduplicates
-    /// preserving order.
+    /// Applies the first matching mirror to each repository, then keeps the first
+    /// occurrence of each [`ArtifactSourceRef`] identity in input order.
     #[must_use]
     pub fn replace(
         repositories: &[Arc<dyn Repository>],
@@ -418,7 +418,7 @@ impl Mirror {
                 .iter()
                 .find_map(|m| m.matches(&**repo))
                 .unwrap_or_else(|| Arc::clone(repo));
-            if seen.insert(replaced.repr()) {
+            if seen.insert(ArtifactSourceRef(replaced.clone())) {
                 out.push(replaced);
             }
         }
