@@ -18,10 +18,9 @@ use crate::cache_ext::{MetadataCache, with_logger};
 use crate::defaults::{
     default_mirror_conf_files, default_repositories, system_jdk_version, system_os_info,
 };
-use crate::error::{MirrorError, ResolutionError};
-use crate::mirror::{Mirror, MirrorConfFile};
+use crate::error::ResolutionError;
 use crate::params::ResolutionParams;
-use crate::repositories;
+use crate::repositories::RepositoryConfig;
 use crate::rule::{Rule, RuleOutcome, RuleResolution, UnsatisfiedRule};
 
 /// Async batch fetcher hook used by [`Resolve::with_transform_fetcher`].
@@ -36,9 +35,7 @@ pub type BatchFetcher = Arc<
 pub struct Resolve<C = FileCache> {
     cache: C,
     dependencies: Vec<Dependency>,
-    repositories: Vec<Arc<dyn Repository>>,
-    mirror_conf_files: Vec<MirrorConfFile>,
-    mirrors: Vec<Mirror>,
+    pub(crate) sources: RepositoryConfig,
     resolution_params: ResolutionParams,
     map_dependencies: Option<DependencyMapFn>,
     boms: Vec<BomDependency>,
@@ -47,13 +44,10 @@ pub struct Resolve<C = FileCache> {
 
 impl<C: fmt::Debug> fmt::Debug for Resolve<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let repos: Vec<String> = self.repositories.iter().map(|r| r.repr()).collect();
         f.debug_struct("Resolve")
             .field("cache", &self.cache)
             .field("dependencies", &self.dependencies)
-            .field("repositories", &repos)
-            .field("mirror_conf_files", &self.mirror_conf_files)
-            .field("mirrors", &self.mirrors)
+            .field("sources", &self.sources)
             .field("boms", &self.boms)
             .finish_non_exhaustive()
     }
@@ -90,12 +84,14 @@ impl<C: MetadataCache + 'static> Resolve<C> {
     /// `use_system_os_info = false` and `use_system_jdk_version = false`).
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
+        Self::with_sources(cache, RepositoryConfig::default())
+    }
+
+    pub(crate) fn with_sources(cache: C, sources: RepositoryConfig) -> Self {
         Self {
             cache,
             dependencies: Vec::new(),
-            repositories: repositories::hard_coded_default_repositories(),
-            mirror_conf_files: Vec::new(),
-            mirrors: Vec::new(),
+            sources,
             resolution_params: ResolutionParams::new(),
             map_dependencies: None,
             boms: Vec::new(),
@@ -122,20 +118,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         &self.dependencies
     }
 
-    #[must_use]
-    pub fn repositories(&self) -> &[Arc<dyn Repository>] {
-        &self.repositories
-    }
-
-    #[must_use]
-    pub fn mirrors(&self) -> &[Mirror] {
-        &self.mirrors
-    }
-
-    #[must_use]
-    pub fn mirror_conf_files(&self) -> &[MirrorConfFile] {
-        &self.mirror_conf_files
-    }
+    crate::repositories::repository_methods!(sources);
 
     #[must_use]
     pub fn resolution_params(&self) -> &ResolutionParams {
@@ -152,9 +135,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         Resolve {
             cache,
             dependencies: self.dependencies,
-            repositories: self.repositories,
-            mirror_conf_files: self.mirror_conf_files,
-            mirrors: self.mirrors,
+            sources: self.sources,
             resolution_params: self.resolution_params,
             map_dependencies: self.map_dependencies,
             boms: self.boms,
@@ -210,80 +191,6 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         I: IntoIterator<Item = BomDependency>,
     {
         self.boms.extend(boms);
-        self
-    }
-
-    #[must_use]
-    pub fn with_repositories<I>(mut self, repositories: I) -> Self
-    where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
-    {
-        self.repositories = repositories.into_iter().collect();
-        self
-    }
-
-    #[must_use]
-    pub fn add_repository(mut self, repository: impl Repository + 'static) -> Self {
-        self.repositories.push(Arc::new(repository));
-        self
-    }
-
-    #[must_use]
-    pub fn add_repositories<I>(mut self, repositories: I) -> Self
-    where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
-    {
-        self.repositories.extend(repositories);
-        self
-    }
-
-    #[must_use]
-    pub fn no_mirrors(mut self) -> Self {
-        self.mirrors.clear();
-        self.mirror_conf_files.clear();
-        self
-    }
-
-    #[must_use]
-    pub fn with_mirrors<I>(mut self, mirrors: I) -> Self
-    where
-        I: IntoIterator<Item = Mirror>,
-    {
-        self.mirrors = mirrors.into_iter().collect();
-        self.mirror_conf_files.clear();
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirror(mut self, mirror: Mirror) -> Self {
-        self.mirrors.push(mirror);
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirrors<I>(mut self, mirrors: I) -> Self
-    where
-        I: IntoIterator<Item = Mirror>,
-    {
-        self.mirrors.extend(mirrors);
-        self
-    }
-
-    #[must_use]
-    pub fn with_mirror_conf_files<I>(mut self, files: I) -> Self
-    where
-        I: IntoIterator<Item = MirrorConfFile>,
-    {
-        self.mirror_conf_files = files.into_iter().collect();
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirror_conf_files<I>(mut self, files: I) -> Self
-    where
-        I: IntoIterator<Item = MirrorConfFile>,
-    {
-        self.mirror_conf_files.extend(files);
         self
     }
 
@@ -359,21 +266,6 @@ impl<C: MetadataCache + 'static> Resolve<C> {
                 d
             })
             .collect()
-    }
-
-    /// Loads all configured mirrors (direct mirrors followed by [`Self::mirror_conf_files`]).
-    pub fn all_mirrors(&self) -> Result<Vec<Mirror>, MirrorError> {
-        let mut all = self.mirrors.clone();
-        for file in &self.mirror_conf_files {
-            all.extend(file.mirrors()?);
-        }
-        Ok(all)
-    }
-
-    /// Returns repositories with mirrors applied.
-    pub fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, MirrorError> {
-        let mirrors = self.all_mirrors()?;
-        Ok(Mirror::replace(&self.repositories, &mirrors))
     }
 
     /// Constructs the initial [`Resolution`] configured from [`Self::resolution_params`].

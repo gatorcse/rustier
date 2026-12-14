@@ -511,7 +511,7 @@ async fn singular_builder_helpers_on_resolve_artifacts_and_fetch() {
 
     let resolve = Resolve::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(Vec::new())
+        .no_repositories()
         .add_repository(repo.clone())
         .add_mirror(mirror.clone())
         .add_dependency(dep.clone());
@@ -534,7 +534,7 @@ async fn singular_builder_helpers_on_resolve_artifacts_and_fetch() {
 
     let fetch = Fetch::with_cache(MockCache::new())
         .no_mirrors()
-        .with_repositories(Vec::new())
+        .no_repositories()
         .add_repository(repo)
         .add_mirror(mirror)
         .add_dependency(dep)

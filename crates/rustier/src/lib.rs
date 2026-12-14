@@ -3,6 +3,8 @@
 //! High-level async Maven dependency resolution and artifact fetching library
 //! ported from Coursier (`Versions`, `Resolve`, `Fetch`, `Artifacts`).
 //!
+//! Start with [`Resolver`] to share caches and repository settings across independent requests.
+//!
 //! # Deterministic vs. Process Environment Builders
 //!
 //! - Use [`Resolve::new`], [`Fetch::new`], [`Versions::new`], [`Artifacts::new`],
@@ -85,6 +87,7 @@ pub mod parse;
 pub mod print;
 pub mod repositories;
 mod resolve;
+mod resolver;
 pub mod rule;
 mod tree;
 mod versions_query;
@@ -116,6 +119,7 @@ pub use parse::{
 };
 pub use print::{Colors, RenderModuleVersionFn, TreeOptions, compatible_versions};
 pub use resolve::{BatchFetcher, Resolve};
+pub use resolver::Resolver;
 pub use rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleOutcome, RuleResolution, SameVersion, Strict,
     UnsatisfiableRule, UnsatisfiedRule,

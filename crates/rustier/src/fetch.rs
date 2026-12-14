@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use rustier_cache::FileCache;
 use rustier_core::{
-    Artifact, BomDependency, Classifier, Dependency, Module, Publication, Repository, Resolution,
-    Type,
+    Artifact, BomDependency, Classifier, Dependency, Module, Publication, Resolution, Type,
 };
 use rustier_versions::VersionConstraint;
 
@@ -17,7 +16,6 @@ use crate::artifacts::{
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, MetadataCache};
 use crate::error::Error;
-use crate::mirror::{Mirror, MirrorConfFile};
 use crate::params::ResolutionParams;
 use crate::resolve::{BatchFetcher, Resolve};
 
@@ -85,6 +83,24 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         Self { resolve, artifacts }
     }
 
+    /// Configures the resolution step while preserving the artifact builder.
+    #[must_use]
+    pub fn map_resolve<MC: MetadataCache + Clone + 'static>(
+        self,
+        configure: impl FnOnce(Resolve<RC>) -> Resolve<MC>,
+    ) -> Fetch<MC, AC> {
+        Fetch::from_parts(configure(self.resolve), self.artifacts)
+    }
+
+    /// Configures publication selection and downloads while preserving the resolver.
+    #[must_use]
+    pub fn map_artifacts<C: Cache>(
+        self,
+        configure: impl FnOnce(Artifacts<AC>) -> Artifacts<C>,
+    ) -> Fetch<RC, C> {
+        Fetch::from_parts(self.resolve, configure(self.artifacts))
+    }
+
     #[must_use]
     pub fn resolve_builder(&self) -> &Resolve<RC> {
         &self.resolve
@@ -100,20 +116,7 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         self.resolve.dependencies()
     }
 
-    #[must_use]
-    pub fn repositories(&self) -> &[Arc<dyn Repository>] {
-        self.resolve.repositories()
-    }
-
-    #[must_use]
-    pub fn mirrors(&self) -> &[Mirror] {
-        self.resolve.mirrors()
-    }
-
-    #[must_use]
-    pub fn mirror_conf_files(&self) -> &[MirrorConfFile] {
-        self.resolve.mirror_conf_files()
-    }
+    crate::repositories::repository_methods!(resolve.sources);
 
     #[must_use]
     pub fn resolution_params(&self) -> &ResolutionParams {
@@ -171,78 +174,6 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         I: IntoIterator<Item = BomDependency>,
     {
         self.resolve = self.resolve.add_boms(boms);
-        self
-    }
-
-    #[must_use]
-    pub fn with_repositories<I>(mut self, repositories: I) -> Self
-    where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
-    {
-        self.resolve = self.resolve.with_repositories(repositories);
-        self
-    }
-
-    #[must_use]
-    pub fn add_repository(mut self, repository: impl Repository + 'static) -> Self {
-        self.resolve = self.resolve.add_repository(repository);
-        self
-    }
-
-    #[must_use]
-    pub fn add_repositories<I>(mut self, repositories: I) -> Self
-    where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
-    {
-        self.resolve = self.resolve.add_repositories(repositories);
-        self
-    }
-
-    #[must_use]
-    pub fn no_mirrors(mut self) -> Self {
-        self.resolve = self.resolve.no_mirrors();
-        self
-    }
-
-    #[must_use]
-    pub fn with_mirrors<I>(mut self, mirrors: I) -> Self
-    where
-        I: IntoIterator<Item = Mirror>,
-    {
-        self.resolve = self.resolve.with_mirrors(mirrors);
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirror(mut self, mirror: Mirror) -> Self {
-        self.resolve = self.resolve.add_mirror(mirror);
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirrors<I>(mut self, mirrors: I) -> Self
-    where
-        I: IntoIterator<Item = Mirror>,
-    {
-        self.resolve = self.resolve.add_mirrors(mirrors);
-        self
-    }
-
-    #[must_use]
-    pub fn with_mirror_conf_files<I>(mut self, files: I) -> Self
-    where
-        I: IntoIterator<Item = MirrorConfFile>,
-    {
-        self.resolve = self.resolve.with_mirror_conf_files(files);
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirror_conf_files<I>(mut self, files: I) -> Self
-    where
-        I: IntoIterator<Item = MirrorConfFile>,
-    {
-        self.resolve = self.resolve.add_mirror_conf_files(files);
         self
     }
 

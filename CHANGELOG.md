@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed (Breaking)
+- **Repository inputs** — `Resolve`, `Versions` and `Fetch` accept Maven repositories or shared handles in `with_repositories` and `add_repositories`. Replace `.with_repositories(Vec::new())` with `.no_repositories()`. Omit explicit method type arguments and use `Vec<Arc<dyn Repository>>` for mixed implementations or an empty iterator with a known item type.
 - **crate roots & visibility**: Made internal implementation submodules private across `rustier-versions`, `rustier-cache`, `rustier-core` (keeping curated `maven` and `parse` modules public), and `rustier` (keeping curated `error`, `mirror`, `parse`, `print`, `repositories`, and `rule` modules public). Gated test utilities (`TestRepository`, `FixedClock`, `HostThrottle::with_defaults`/`nop`, `rustier_cache::test_util`) behind `feature = "test-util"`. Encapsulated `Resolution` internal caches and `Tree` fields behind getters.
 - **Deterministic constructors**: `FileCache::new()`, `Resolve::new()`, `Fetch::new()`, `Versions::new()`, `Artifacts::new()`, and their `Default` implementations are now deterministic and ignore ambient `COURSIER_*`/proxy env vars; use `::from_env()` for environment-initialized defaults.
 - **Repository identity (#29)** — Mirror deduplication and `ArtifactSourceRef` equality now compare Maven configuration, including authentication and changing policy. Custom sources use shared `Arc` identity by default. If `find` creates a new handle from a clone, identical resolutions may compare unequal. For interchangeable sources implementing `Eq + Hash`, return `Some(ArtifactSourceKey::new(self))` from `ArtifactSource::source_key` to preserve value equality. Keep `repr()` for diagnostics only.
@@ -18,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Leaner async/blocking features**: Narrowed `rustier-cache` `tokio` features and moved synchronous `*_blocking` wrappers in `rustier` behind a default-enabled `blocking` feature.
 
 ### Added
+- **Reusable resolver** — `rustier::Resolver` starts independent resolve, fetch, versions and artifact requests using shared providers. Use `Resolver::with_caches` for separate metadata and binary providers, and `Fetch::map_resolve` or `Fetch::map_artifacts` to customize an individual step.
 - **Shared host backoff** — `rustier_cache::HostThrottle` and `FileCache::with_host_throttle` are available without `test-util`. Share an `Arc<HostThrottle>` across independently configured caches using `HostThrottle::default()` or an explicit policy via `HostThrottle::new(...)`.
 
 ## [0.2.0] - 2026-12-11
