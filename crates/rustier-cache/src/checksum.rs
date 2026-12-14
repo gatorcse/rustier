@@ -135,7 +135,7 @@ impl ExpectedChecksum {
 
 /// Canonical checksum name matching `Artifact::checksum_urls` keys.
 #[must_use]
-pub fn normalize_checksum_name(sum_type: &str) -> String {
+fn normalize_checksum_name(sum_type: &str) -> String {
     ChecksumAlgorithm::normalize(sum_type).as_str().to_owned()
 }
 
@@ -192,7 +192,7 @@ fn find_hex_checksum(candidates: impl Iterator<Item = String>) -> Option<Vec<u8>
 
 /// Decodes an even-length lowercase/uppercase hex string into raw digest bytes.
 #[must_use]
-pub fn decode_hex(hex_str: &str) -> Option<Vec<u8>> {
+fn decode_hex(hex_str: &str) -> Option<Vec<u8>> {
     hex::decode(hex_str).ok()
 }
 

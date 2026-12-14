@@ -12,12 +12,12 @@ pub type PartitionedExclusions = (
 );
 
 /// Wildcard organization matching any organization (`*`).
-pub fn all_organizations() -> Organization {
+fn all_organizations() -> Organization {
     Organization("*".to_owned())
 }
 
 /// Wildcard module name matching any module name (`*`).
-pub fn all_names() -> ModuleName {
+fn all_names() -> ModuleName {
     ModuleName("*".to_owned())
 }
 

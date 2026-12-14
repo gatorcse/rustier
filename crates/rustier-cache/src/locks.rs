@@ -119,7 +119,7 @@ fn unlock_file(file: &File) -> io::Result<()> {
 
 /// Acquires both the intra-process cache mutex and the cross-process `.structure.lock`
 /// file lock around directory creation and lock-file setup.
-pub fn with_structure_lock<T>(
+pub(crate) fn with_structure_lock<T>(
     cache_dir: &Path,
     f: impl FnOnce() -> Result<T, ArtifactError>,
 ) -> Result<T, ArtifactError> {
@@ -132,7 +132,7 @@ pub fn with_structure_lock<T>(
     res
 }
 
-/// Async wrapper around [`with_structure_lock`] that runs the blocking lock acquisition and
+/// Async wrapper around `with_structure_lock` that runs the blocking lock acquisition and
 /// closure on Tokio's blocking thread pool.
 pub async fn with_structure_lock_async<T, F>(cache_dir: PathBuf, f: F) -> Result<T, ArtifactError>
 where
@@ -316,7 +316,7 @@ impl Drop for IntraProcessLockReservation {
 /// Attempts a non-blocking cross-process lock for `target_file` under `cache_dir`.
 ///
 /// Returns `Ok(None)` when another process/handle already holds `<target>.lock`.
-pub fn try_acquire_file_lock(
+pub(crate) fn try_acquire_file_lock(
     cache_dir: &Path,
     target_file: &Path,
 ) -> Result<Option<FileLockGuard>, ArtifactError> {
@@ -363,7 +363,7 @@ pub fn try_acquire_file_lock(
 }
 
 /// Async variant of [`try_acquire_file_lock`] executed on Tokio's blocking thread pool.
-pub async fn try_acquire_file_lock_async(
+pub(crate) async fn try_acquire_file_lock_async(
     cache_dir: PathBuf,
     target_file: PathBuf,
 ) -> Result<Option<FileLockGuard>, ArtifactError> {
@@ -378,14 +378,14 @@ pub async fn try_acquire_file_lock_async(
 
 /// Terminal outcome of an active in-process download shared with waiters.
 #[derive(Clone, Debug)]
-pub enum InFlightOutcome {
+pub(crate) enum InFlightOutcome {
     Succeeded,
     Failed(Option<ArtifactError>),
 }
 
 /// Notification and completion state shared with tasks waiting on an active in-process download.
 #[derive(Debug, Default)]
-pub struct InFlightWaiter {
+pub(crate) struct InFlightWaiter {
     notify: Notify,
     state: Mutex<Option<InFlightOutcome>>,
 }
@@ -393,12 +393,12 @@ pub struct InFlightWaiter {
 impl InFlightWaiter {
     /// Returns `Some(outcome)` if the owner finished, or `None` if still running.
     #[must_use]
-    pub fn outcome(&self) -> Option<InFlightOutcome> {
+    pub(crate) fn outcome(&self) -> Option<InFlightOutcome> {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Waits until the in-flight owner finishes and returns its [`InFlightOutcome`].
-    pub async fn wait_for_outcome(&self) -> InFlightOutcome {
+    pub(crate) async fn wait_for_outcome(&self) -> InFlightOutcome {
         loop {
             let notified = self.notify.notified();
             if let Some(outcome) = self.outcome() {
@@ -411,27 +411,30 @@ impl InFlightWaiter {
 
 /// Coordinates concurrent in-process async downloads of the same URL.
 #[derive(Debug, Default)]
-pub struct InFlightRegistry {
+pub(crate) struct InFlightRegistry {
     active: Mutex<HashMap<String, Arc<InFlightWaiter>>>,
 }
 
 impl InFlightRegistry {
     #[must_use]
-    pub fn new() -> Self {
+    fn new() -> Self {
         Self::default()
     }
 
     /// Returns the process-wide shared registry for `cache_dir` so separate `FileCache` instances
     /// targeting the same directory coalesce in-flight downloads.
     #[must_use]
-    pub fn for_cache(cache_dir: &Path) -> Arc<Self> {
+    pub(crate) fn for_cache(cache_dir: &Path) -> Arc<Self> {
         let key = canonicalize_best_effort(cache_dir);
         let mut guard = SHARED_IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
         Arc::clone(guard.entry(key).or_insert_with(|| Arc::new(Self::new())))
     }
 
     /// Registers `url` as in-flight if idle, or returns the active [`InFlightWaiter`] to await.
-    pub fn acquire(self: &Arc<Self>, url: &str) -> Result<InFlightGuard, Arc<InFlightWaiter>> {
+    pub(crate) fn acquire(
+        self: &Arc<Self>,
+        url: &str,
+    ) -> Result<InFlightGuard, Arc<InFlightWaiter>> {
         let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = guard.get(url) {
             return Err(Arc::clone(existing));
@@ -449,7 +452,7 @@ impl InFlightRegistry {
 
 /// RAII guard removing the URL from [`InFlightRegistry`] and waking all waiters on drop.
 #[derive(Debug)]
-pub struct InFlightGuard {
+pub(crate) struct InFlightGuard {
     registry: Arc<InFlightRegistry>,
     url: String,
     waiter: Arc<InFlightWaiter>,
@@ -458,12 +461,12 @@ pub struct InFlightGuard {
 
 impl InFlightGuard {
     /// Marks this in-flight download as completed successfully before dropping the guard.
-    pub fn mark_succeeded(&mut self) {
+    pub(crate) fn mark_succeeded(&mut self) {
         self.outcome = Some(InFlightOutcome::Succeeded);
     }
 
     /// Records a non-retryable terminal error to propagate to concurrent in-process waiters.
-    pub fn mark_failed(&mut self, err: ArtifactError) {
+    pub(crate) fn mark_failed(&mut self, err: ArtifactError) {
         self.outcome = Some(InFlightOutcome::Failed(Some(err)));
     }
 }

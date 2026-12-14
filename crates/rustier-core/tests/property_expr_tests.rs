@@ -1,6 +1,27 @@
 use std::collections::BTreeMap;
 
-use rustier_core::{MAX_DEPTH, MAX_EXPANDED_LENGTH, PropertyExpr};
+use rustier_core::{MAX_DEPTH, MAX_EXPANDED_LENGTH, PropertyExpr, SimplePart};
+
+#[test]
+fn composite_parts_are_matchable_from_outside_the_crate() {
+    let value = "release-${revision}.jar";
+    let PropertyExpr::Composite { parts, raw } = PropertyExpr::parse(value) else {
+        panic!("expected a composite property");
+    };
+    assert_eq!(raw, value);
+    let [
+        SimplePart::Literal(prefix),
+        SimplePart::Reference { name, raw },
+        SimplePart::Literal(suffix),
+    ] = parts.as_slice()
+    else {
+        panic!("unexpected property parts: {parts:?}");
+    };
+    assert_eq!(prefix, "release-");
+    assert_eq!(name, "revision");
+    assert_eq!(raw, "${revision}");
+    assert_eq!(suffix, ".jar");
+}
 
 fn substitute(value: &str, properties: &BTreeMap<String, String>, trim: bool) -> String {
     PropertyExpr::parse(value).substitute(properties, trim)

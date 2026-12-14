@@ -1,3 +1,5 @@
+#![deny(unnameable_types)]
+
 //! Pure, sans-IO port of `coursier-core` (Maven-only).
 //!
 //! Contains the core dependency model, lenient XML / POM / `maven-metadata.xml`
@@ -94,7 +96,7 @@ pub use orders::{
 };
 pub use property::{
     LayeredProperties, MAX_DEPTH, MAX_EXPANDED_LENGTH, PropertyExpr, PropertyValueLookup,
-    apply_substitution,
+    SimplePart, apply_substitution,
 };
 #[cfg(any(test, feature = "test-util"))]
 pub use repository::TestRepository;
