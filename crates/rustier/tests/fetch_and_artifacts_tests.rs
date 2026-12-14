@@ -1,13 +1,12 @@
 mod common;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use common::{MockCache, TestHttpServer, dep_, handmade_metadata_base, sha1_hex, unique_urls};
+use common::{MockCache, dep_, handmade_metadata_base, unique_urls};
 use rustier::core::{Classifier, Configuration, MavenRepository, Type};
 use rustier::{
-    Artifacts, Cache, Error, Fetch, FetchError, FileCache, MainArtifacts, Repository, Resolve,
-    repositories,
+    Artifacts, Cache, Error, Fetch, FetchError, MainArtifacts, Repository, Resolve, repositories,
 };
 
 fn base_fetch() -> Fetch<MockCache> {
@@ -372,8 +371,13 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
     assert!(grouped[0].iter().any(|a| a.url == databind.url));
 }
 
+#[cfg(feature = "blocking")]
 #[test]
 fn live_http_file_cache_fetch_other_caches_and_blocking() {
+    use common::{TestHttpServer, sha1_hex};
+    use rustier::FileCache;
+    use std::collections::HashMap;
+
     let pom = br#"<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
   <modelVersion>4.0.0</modelVersion>

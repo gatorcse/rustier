@@ -84,3 +84,11 @@ jobs:
 
       - name: Test
         run: cargo nextest run --workspace
+
+      - name: Check and test async-only rustier
+        if: runner.os == 'Linux'
+        run: |
+          cargo check --locked -p rustier --lib --no-default-features
+          cargo check --locked -p rustier --all-targets --no-default-features
+          cargo test --locked -p rustier --tests --no-default-features
+          cargo test --locked -p rustier --doc --no-default-features

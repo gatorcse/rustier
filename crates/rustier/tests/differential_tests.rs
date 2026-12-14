@@ -1,3 +1,5 @@
+#![cfg(feature = "blocking")]
+
 mod common;
 
 use std::collections::HashMap;

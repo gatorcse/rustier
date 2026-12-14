@@ -31,11 +31,14 @@ async fn resolve_simple_and_blocking() {
         .unwrap();
     assert_resolution_clean(&res, &ResolutionParams::new());
 
-    let blocking_res = base_resolve()
-        .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
-        .run_blocking()
-        .unwrap();
-    assert_eq!(blocking_res.retained_versions(), res.retained_versions());
+    #[cfg(feature = "blocking")]
+    {
+        let blocking_res = base_resolve()
+            .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
+            .run_blocking()
+            .unwrap();
+        assert_eq!(blocking_res.retained_versions(), res.retained_versions());
+    }
 }
 
 #[tokio::test]

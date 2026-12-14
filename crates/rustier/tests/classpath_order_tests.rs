@@ -648,8 +648,8 @@ async fn offline_handmade_metadata_ordered_classpath() {
     );
 }
 
-#[test]
-fn offline_http_bfs_exclusions_relocations_and_boms_order() {
+#[tokio::test]
+async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     let server = TestHttpServer::start(build_synthetic_routes());
     let repo: Arc<dyn Repository> =
         Arc::new(MavenRepository::new(format!("{}/maven", server.base_url)));
@@ -663,7 +663,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     let bfs_ab = fetch
         .clone()
         .add_dependencies([dep_("com.ex:root-a:1.0.0"), dep_("com.ex:root-b:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(bfs_ab),
@@ -681,7 +682,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     let bfs_ba = fetch
         .clone()
         .add_dependencies([dep_("com.ex:root-b:1.0.0"), dep_("com.ex:root-a:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(bfs_ba),
@@ -700,7 +702,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     let excl_kept = fetch
         .clone()
         .add_dependencies([dep_("com.ex:excl-root:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(excl_kept),
@@ -719,7 +722,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         .map_resolution_params(|p| {
             p.add_exclusions([(Organization::new("com.ex"), ModuleName::new("leaf-a"))])
         })
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(excl_removed),
@@ -735,7 +739,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     let reloc = fetch
         .clone()
         .add_dependencies([dep_("com.ex:reloc-app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(reloc),
@@ -751,7 +756,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     let bom = fetch
         .clone()
         .add_dependencies([dep_("com.ex:bom-app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(bom),
@@ -766,7 +772,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     // Transitive dependencyManagement override: dm-app overrides mid-2 -> shared:1.1.0 to 1.0.0
     let dm = fetch
         .add_dependencies([dep_("com.ex:dm-app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(dm),
@@ -774,8 +781,8 @@ fn offline_http_bfs_exclusions_relocations_and_boms_order() {
     );
 }
 
-#[test]
-fn offline_http_os_jdk_profiles_and_classifiers_order() {
+#[tokio::test]
+async fn offline_http_os_jdk_profiles_and_classifiers_order() {
     let server = TestHttpServer::start(build_synthetic_routes());
     let repo: Arc<dyn Repository> =
         Arc::new(MavenRepository::new(format!("{}/maven", server.base_url)));
@@ -792,7 +799,8 @@ fn offline_http_os_jdk_profiles_and_classifiers_order() {
             p.with_os_info(os_info_for("macos", "aarch64"))
                 .with_jdk_version(Version::new("21.0.2"))
         })
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(mac_jdk21),
@@ -811,7 +819,8 @@ fn offline_http_os_jdk_profiles_and_classifiers_order() {
             p.with_os_info(os_info_for("linux", "x86_64"))
                 .with_jdk_version(Version::new("1.8.0_392"))
         })
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(linux_jdk8),
@@ -830,7 +839,8 @@ fn offline_http_os_jdk_profiles_and_classifiers_order() {
             p.with_os_info(os_info_for("windows", "x86_64"))
                 .with_jdk_version(Version::new("21.0.2"))
         })
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(win_jdk21),
@@ -851,7 +861,8 @@ fn offline_http_os_jdk_profiles_and_classifiers_order() {
             p.with_os_info(os_info_for("macos", "aarch64"))
                 .with_jdk_version(Version::new("21.0.2"))
         })
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(
         filenames(main_and_sources),

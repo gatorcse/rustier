@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use common::{MockCache, TestHttpServer, mod_};
-use rustier::{FileCache, MavenRepository, Version, Versions, repositories};
+use rustier::{FileCache, Version, Versions, repositories};
 
 #[tokio::test]
 async fn versions_simple_shapeless() {
@@ -27,8 +27,11 @@ async fn versions_simple_shapeless() {
     assert_eq!(v.available, expected);
 }
 
+#[cfg(feature = "blocking")]
 #[test]
 fn versions_multi_repo_merge_and_blocking() {
+    use rustier::MavenRepository;
+
     let meta1 = br#"<?xml version="1.0" encoding="UTF-8"?>
 <metadata>
   <groupId>com.example</groupId>
