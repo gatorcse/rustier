@@ -15,7 +15,7 @@ use crate::artifacts::{
 };
 #[cfg(feature = "blocking")]
 use crate::blocking::block_on;
-use crate::cache_ext::Cache;
+use crate::cache_ext::{Cache, MetadataCache};
 use crate::error::Error;
 use crate::mirror::{Mirror, MirrorConfFile};
 use crate::params::ResolutionParams;
@@ -77,7 +77,9 @@ impl<C: Cache + Clone + 'static> Fetch<C, C> {
     }
 }
 
-impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
+impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
+    /// Combines a resolver using any [`MetadataCache`] with a downloader using a
+    /// full [`Cache`]. The two providers can have different types.
     #[must_use]
     pub fn from_parts(resolve: Resolve<RC>, artifacts: Artifacts<AC>) -> Self {
         Self { resolve, artifacts }
@@ -273,7 +275,10 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     #[must_use]
-    pub fn with_resolve_cache<C2: Cache + Clone + 'static>(self, cache: C2) -> Fetch<C2, AC> {
+    pub fn with_resolve_cache<C2: MetadataCache + Clone + 'static>(
+        self,
+        cache: C2,
+    ) -> Fetch<C2, AC> {
         Fetch {
             resolve: self.resolve.with_new_cache(cache),
             artifacts: self.artifacts,

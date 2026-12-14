@@ -4,7 +4,7 @@ use rustier_cache::FileCache;
 use rustier_core::{ActivationOs, Repository};
 use rustier_versions::Version;
 
-use crate::cache_ext::Cache;
+use crate::cache_ext::{Cache, MetadataCache};
 use crate::defaults::{
     default_mirror_conf_files, load_default_repositories_with_warnings, system_jdk_version,
     system_os_info,
@@ -107,7 +107,7 @@ impl CoursierEnv {
 
     /// Applies this environment snapshot to an existing [`Resolve`] builder.
     #[must_use]
-    pub fn apply_to_resolve<C: Cache + 'static>(&self, resolve: Resolve<C>) -> Resolve<C> {
+    pub fn apply_to_resolve<C: MetadataCache + 'static>(&self, resolve: Resolve<C>) -> Resolve<C> {
         resolve
             .with_repositories(self.repositories.clone())
             .with_mirror_conf_files(self.mirror_conf_files.clone())
@@ -116,7 +116,7 @@ impl CoursierEnv {
 
     /// Applies this environment snapshot to an existing [`Versions`] builder.
     #[must_use]
-    pub fn apply_to_versions<C: Cache>(&self, versions: Versions<C>) -> Versions<C> {
+    pub fn apply_to_versions<C: MetadataCache>(&self, versions: Versions<C>) -> Versions<C> {
         versions
             .with_repositories(self.repositories.clone())
             .with_mirror_conf_files(self.mirror_conf_files.clone())
@@ -124,7 +124,7 @@ impl CoursierEnv {
 
     /// Applies this environment snapshot to an existing [`Fetch`] builder.
     #[must_use]
-    pub fn apply_to_fetch<RC: Cache + Clone + 'static, AC: Cache>(
+    pub fn apply_to_fetch<RC: MetadataCache + Clone + 'static, AC: Cache>(
         &self,
         fetch: Fetch<RC, AC>,
     ) -> Fetch<RC, AC> {

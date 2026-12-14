@@ -14,7 +14,7 @@ use rustier_versions::{ConstraintReconciliation, VersionConstraint};
 
 #[cfg(feature = "blocking")]
 use crate::blocking::block_on;
-use crate::cache_ext::{Cache, with_logger};
+use crate::cache_ext::{MetadataCache, with_logger};
 use crate::defaults::{
     default_mirror_conf_files, default_repositories, system_jdk_version, system_os_info,
 };
@@ -84,7 +84,7 @@ impl Resolve<FileCache> {
     }
 }
 
-impl<C: Cache + 'static> Resolve<C> {
+impl<C: MetadataCache + 'static> Resolve<C> {
     /// Creates a [`Resolve`] builder backed by `cache` with deterministic zero-env defaults
     /// (Maven Central only, no ambient mirror config files, and [`ResolutionParams::new()`] with
     /// `use_system_os_info = false` and `use_system_jdk_version = false`).
@@ -148,7 +148,7 @@ impl<C: Cache + 'static> Resolve<C> {
     }
 
     #[must_use]
-    pub fn with_new_cache<C2: Cache + 'static>(self, cache: C2) -> Resolve<C2> {
+    pub fn with_new_cache<C2: MetadataCache + 'static>(self, cache: C2) -> Resolve<C2> {
         Resolve {
             cache,
             dependencies: self.dependencies,
@@ -312,7 +312,7 @@ impl<C: Cache + 'static> Resolve<C> {
     /// The seed is ignored. A completed resolution contains processed
     /// projects, edges and failures tied to its repositories and settings. A new
     /// request recomputes them, including when the same roots are supplied.
-    /// Reuse the configured [`Cache`] to share metadata I/O across requests.
+    /// Reuse the configured [`MetadataCache`] to share metadata I/O across requests.
     #[deprecated(
         note = "reuse the configured Cache for metadata I/O because prior results are ignored"
     )]
@@ -699,7 +699,7 @@ impl<C: Cache + 'static> Resolve<C> {
 
     async fn run_process(&self, res: Resolution, fetcher: &BatchFetcher) -> Resolution {
         let max_iterations = self.resolution_params.max_iterations();
-        let logger = self.cache.logger();
+        let logger = self.cache.metadata_logger();
         with_logger(logger, None, async {
             ResolutionProcess::new(res)
                 .run_async(|batch| fetcher(batch), max_iterations)
