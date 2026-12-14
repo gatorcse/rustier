@@ -99,7 +99,8 @@ pub use property::{
 #[cfg(any(test, feature = "test-util"))]
 pub use repository::TestRepository;
 pub use repository::{
-    ArtifactFetch, ArtifactSource, ArtifactSourceRef, BoxFuture, Repository, SyncArtifactFetch,
+    ArtifactFetch, ArtifactSource, ArtifactSourceKey, ArtifactSourceRef, BoxFuture, Repository,
+    SyncArtifactFetch,
 };
 pub use resolution::{
     DependencyFilterFn, DependencyMapFn, ModuleVersionConstraint, ReconciliationFn, Resolution,

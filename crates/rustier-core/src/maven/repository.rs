@@ -16,7 +16,9 @@ use crate::maven::pom::{
     to_base_version,
 };
 use crate::maven::xml::parse_xml;
-use crate::repository::{ArtifactFetch, ArtifactSource, ArtifactSourceRef, BoxFuture, Repository};
+use crate::repository::{
+    ArtifactFetch, ArtifactSource, ArtifactSourceKey, ArtifactSourceRef, BoxFuture, Repository,
+};
 use crate::validation::validate_coordinate;
 use crate::versions::{FetchedVersions, Versions};
 
@@ -277,6 +279,10 @@ impl MavenRepository {
 }
 
 impl ArtifactSource for MavenRepository {
+    fn source_key(&self) -> Option<ArtifactSourceKey<'_>> {
+        Some(ArtifactSourceKey::new(self))
+    }
+
     fn repr(&self) -> String {
         format!("MavenRepository({})", self.root)
     }

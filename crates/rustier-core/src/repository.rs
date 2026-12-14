@@ -1,7 +1,9 @@
+use std::any::Any;
 #[cfg(any(test, feature = "test-util"))]
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
+use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -34,8 +36,17 @@ pub(crate) fn block_on_ready<F: Future>(future: F) -> F::Output {
 
 /// Source capable of deriving downloadable [`Artifact`]s for resolved projects.
 pub trait ArtifactSource: fmt::Debug + Send + Sync {
-    /// Human-readable representation used for equality and diagnostics.
+    /// Human-readable representation for diagnostics. It need not be unique.
     fn repr(&self) -> String;
+
+    /// Returns a stable identity for interchangeable sources. By default, only
+    /// handles sharing the same allocation compare equal.
+    ///
+    /// Sources that clone themselves during lookup can return
+    /// `Some(ArtifactSourceKey::new(self))` if they implement value equality and hashing.
+    fn source_key(&self) -> Option<ArtifactSourceKey<'_>> {
+        None
+    }
 
     /// Returns publications and artifacts for `dependency` / `project`.
     fn artifacts(
@@ -46,7 +57,42 @@ pub trait ArtifactSource: fmt::Debug + Send + Sync {
     ) -> Vec<(Publication, Artifact)>;
 }
 
-/// Shared handle to an [`ArtifactSource`] supporting value equality via `repr()`.
+/// Borrowed, type-sensitive identity for [`ArtifactSource`] implementations.
+///
+/// Use a key that includes all settings affecting lookups and artifact selection.
+/// Keys of distinct Rust types are always different. A domain-specific newtype
+/// avoids accidental collisions between unrelated implementations.
+pub struct ArtifactSourceKey<'a>(&'a dyn ErasedKey);
+
+impl<'a> ArtifactSourceKey<'a> {
+    #[must_use]
+    pub fn new<T: Eq + Hash + 'static>(key: &'a T) -> Self {
+        Self(key)
+    }
+}
+
+// Erase the concrete key type while keeping ArtifactSource dyn-compatible.
+trait ErasedKey: Any {
+    fn equals(&self, other: &dyn Any) -> bool;
+    fn hash_into(&self, state: &mut dyn Hasher);
+}
+
+impl<T: Eq + Hash + 'static> ErasedKey for T {
+    fn equals(&self, other: &dyn Any) -> bool {
+        other.downcast_ref::<T>() == Some(self)
+    }
+
+    fn hash_into(&self, mut state: &mut dyn Hasher) {
+        self.type_id().hash(&mut state);
+        self.hash(&mut state);
+    }
+}
+
+/// Shared handle to an [`ArtifactSource`].
+///
+/// Maven repositories compare by configuration, including authentication and changing
+/// policy. Other sources compare by shared allocation unless they provide a stable
+/// [`ArtifactSource::source_key`].
 #[derive(Clone, Debug)]
 pub struct ArtifactSourceRef(pub Arc<dyn ArtifactSource>);
 
@@ -67,15 +113,23 @@ impl Deref for ArtifactSourceRef {
 
 impl PartialEq for ArtifactSourceRef {
     fn eq(&self, other: &Self) -> bool {
-        self.0.repr() == other.0.repr()
+        match (self.source_key(), other.source_key()) {
+            (Some(a), Some(b)) => a.0.equals(b.0),
+            (None, None) => Arc::ptr_eq(&self.0, &other.0),
+            _ => false,
+        }
     }
 }
 
 impl Eq for ArtifactSourceRef {}
 
-impl std::hash::Hash for ArtifactSourceRef {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.repr().hash(state);
+impl Hash for ArtifactSourceRef {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self.source_key() {
+            Some(key) => key.0.hash_into(state),
+            // Ignore trait object metadata, just like Arc::ptr_eq.
+            None => Arc::as_ptr(&self.0).cast::<()>().hash(state),
+        }
     }
 }
 
@@ -137,7 +191,8 @@ where
 
 /// Abstract dependency metadata repository.
 pub trait Repository: ArtifactSource {
-    /// Returns `Some(self)` if this repository is a [`MavenRepository`](crate::maven::MavenRepository).
+    /// Returns the Maven configuration used for mirror matching, if supported.
+    /// This is independent of [`ArtifactSource::source_key`].
     fn as_maven(&self) -> Option<&crate::maven::MavenRepository> {
         None
     }
@@ -242,7 +297,7 @@ async fn from_interval<R: Repository + ?Sized>(
 
 /// In-memory repository mapping `(Module, VersionConstraint)` to [`Project`]s for unit tests.
 #[cfg(any(test, feature = "test-util"))]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TestRepository {
     projects: Arc<HashMap<(Module, VersionConstraint), Project>>,
     versions_by_module: Arc<HashMap<Module, Vec<Version>>>,
@@ -287,7 +342,20 @@ impl TestRepository {
 }
 
 #[cfg(any(test, feature = "test-util"))]
+impl Hash for TestRepository {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Equality compares the full map. Hash a cheap, order-independent subset.
+        self.name.hash(state);
+        self.projects.len().hash(state);
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
 impl ArtifactSource for TestRepository {
+    fn source_key(&self) -> Option<ArtifactSourceKey<'_>> {
+        Some(ArtifactSourceKey::new(self))
+    }
+
     fn repr(&self) -> String {
         self.name.clone()
     }

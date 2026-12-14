@@ -288,3 +288,139 @@ fn mirror_error_variants() {
         MirrorError::InvalidMavenSettings { .. }
     ));
 }
+
+#[test]
+fn mirror_identity_preserves_distinct_maven_settings() {
+    use rustier::core::{ArtifactSourceRef, Authentication};
+    use rustier::{MavenRepository, Repository};
+
+    let base = MavenRepository::new("file:///repo");
+    let authenticated = |password| {
+        base.clone()
+            .with_authentication(Some(Authentication::from_user_pass("user", password)))
+    };
+    let repos: Vec<Arc<dyn Repository>> = vec![
+        Arc::new(base.clone().with_changing(Some(true))),
+        Arc::new(base.clone().with_changing(Some(false))),
+        Arc::new(base.clone().with_changing(Some(true))),
+        Arc::new(authenticated("first")),
+        Arc::new(authenticated("second")),
+        Arc::new(authenticated("first")),
+    ];
+    assert!(
+        repos
+            .iter()
+            .all(|r| r.repr() == "MavenRepository(file:///repo)")
+    );
+    let resolved = Resolve::with_cache(MockCache::new())
+        .with_repositories(repos.clone())
+        .final_repositories()
+        .unwrap();
+    let listed = Versions::with_cache(MockCache::new())
+        .with_repositories(repos.clone())
+        .final_repositories()
+        .unwrap();
+    for actual in [resolved, listed] {
+        assert_eq!(actual.len(), 4);
+        for (found, index) in actual.iter().zip([0, 1, 3, 4]) {
+            assert!(Arc::ptr_eq(found, &repos[index]));
+        }
+    }
+    let source = |i: usize| ArtifactSourceRef(repos[i].clone());
+    assert_eq!(source(0), source(2));
+    assert_ne!(source(0), source(1));
+    assert_eq!(source(3), source(5));
+    assert_ne!(source(3), source(4));
+}
+
+#[test]
+fn mirror_deduplicates_equivalent_rewrites_after_first_match() {
+    use rustier::{MavenRepository, Repository};
+
+    let repos: Vec<Arc<dyn Repository>> = vec![
+        Arc::new(MavenRepository::new("file:///a")),
+        Arc::new(MavenRepository::new("file:///b")),
+        Arc::new(MavenRepository::new("file:///b").with_changing(Some(true))),
+    ];
+    let mirrors = [
+        Mirror::Maven(MavenMirror::new("file:///target", ["file:///a"])),
+        Mirror::Maven(MavenMirror::new("file:///ignored", ["file:///a"])),
+        Mirror::Maven(MavenMirror::new("file:///target", ["file:///b"])),
+    ];
+    let replaced = Mirror::replace(&repos, &mirrors);
+    let target = MavenRepository::new("file:///target");
+    assert_eq!(replaced.len(), 2);
+    assert_eq!(replaced[0].as_maven(), Some(&target));
+    assert_eq!(
+        replaced[1].as_maven(),
+        Some(&target.with_changing(Some(true)))
+    );
+}
+
+#[tokio::test]
+async fn equally_named_custom_repositories_remain_independent() {
+    use rustier::core::{ArtifactSourceRef, Project, TestRepository};
+    use rustier::{Repository, Version};
+
+    let dep = dep_("demo:example:1");
+    let version = Version::new("1");
+    let project = Project::new(dep.module.clone(), version.clone());
+    let missing: Arc<dyn Repository> = Arc::new(TestRepository::new(Default::default()));
+    let serving: Arc<dyn Repository> = Arc::new(TestRepository::new(
+        [(dep.module_version_constraint(), project)].into(),
+    ));
+    assert_eq!(missing.repr(), serving.repr());
+    assert_ne!(
+        ArtifactSourceRef(missing.clone()),
+        ArtifactSourceRef(serving.clone())
+    );
+    let repos = [missing.clone(), missing, serving];
+    let resolution = Resolve::with_cache(MockCache::new())
+        .with_repositories(repos.clone())
+        .add_dependency(dep.clone())
+        .run()
+        .await
+        .unwrap();
+    assert_eq!(resolution.retained_versions()[&dep.module], version);
+
+    let versions = Versions::with_cache(MockCache::new())
+        .with_repositories(repos)
+        .with_module(dep.module)
+        .run_result()
+        .await
+        .unwrap();
+    assert_eq!(versions.results.len(), 2);
+    assert!(versions.results[0].1.is_err());
+    assert!(versions.results[1].1.is_ok());
+}
+
+#[test]
+fn opaque_source_identity_follows_the_shared_handle() {
+    use rustier::core::{
+        Artifact, ArtifactSource, ArtifactSourceRef, Classifier, Dependency, Project, Publication,
+    };
+    use std::collections::HashSet;
+
+    #[derive(Debug)]
+    struct Opaque;
+    impl ArtifactSource for Opaque {
+        fn repr(&self) -> String {
+            "same display".to_owned()
+        }
+
+        fn artifacts(
+            &self,
+            _: &Dependency,
+            _: &Project,
+            _: Option<&[Classifier]>,
+        ) -> Vec<(Publication, Artifact)> {
+            Vec::new()
+        }
+    }
+
+    let source = ArtifactSourceRef::new(Opaque);
+    let mut sources = HashSet::new();
+    assert!(sources.insert(source.clone()));
+    assert!(!sources.insert(source));
+    assert!(sources.insert(ArtifactSourceRef::new(Opaque)));
+}
