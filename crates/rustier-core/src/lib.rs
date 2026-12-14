@@ -105,9 +105,10 @@ pub use repository::{
     SyncArtifactFetch,
 };
 pub use resolution::{
-    DependencyFilterFn, DependencyMapFn, ModuleVersionConstraint, ReconciliationFn, Resolution,
-    ResolutionInputs, default_filter, default_types, override_full_suffix, override_scala_module,
-    project_properties, resolve_properties_map,
+    DependencyEdge, DependencyFilterFn, DependencyMapFn, DependencyNode, ModuleVersionConstraint,
+    NodeId, ReconciliationFn, Requester, Resolution, ResolutionGraph, ResolutionInputs,
+    Satisfaction, SelectedModule, SelectionSource, default_filter, default_types,
+    override_full_suffix, override_scala_module, project_properties, resolve_properties_map,
 };
 pub use resolution_process::{DEFAULT_MAX_ITERATIONS, FetchResult, ResolutionProcess};
 pub use versions::{DateTime, FetchedVersions, Versions};

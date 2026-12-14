@@ -1,7 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+mod graph;
 mod inputs;
+pub use graph::{
+    DependencyEdge, DependencyNode, NodeId, Requester, ResolutionGraph, Satisfaction,
+    SelectedModule, SelectionSource,
+};
 pub use inputs::ResolutionInputs;
 
 use rustier_versions::{ConstraintReconciliation, Version, VersionConstraint};
@@ -393,6 +398,30 @@ pub fn override_full_suffix(sv: String) -> impl Fn(Dependency) -> Dependency + S
     }
 }
 
+// Match exactly the same force (including wildcard precedence) for the
+// solver and graph provenance queries.
+fn forced_version<'a>(
+    forces: &'a HashMap<Module, VersionConstraint>,
+    module: &Module,
+) -> Option<&'a VersionConstraint> {
+    forces
+        .get(module)
+        .or_else(|| {
+            forces.get(&Module {
+                organization: Organization::new("*"),
+                name: module.name.clone(),
+                attributes: module.attributes.clone(),
+            })
+        })
+        .or_else(|| {
+            forces.get(&Module {
+                organization: module.organization.clone(),
+                name: ModuleName::new("*"),
+                attributes: module.attributes.clone(),
+            })
+        })
+}
+
 /// Merges dependencies by module, resolving version conflicts using `force_versions`
 /// and `reconciliation`.
 ///
@@ -400,7 +429,7 @@ pub fn override_full_suffix(sv: String) -> impl Fn(Dependency) -> Dependency + S
 #[must_use]
 fn merge(
     dependencies: &[Dependency],
-    force_versions: &HashMap<Module, VersionConstraint>,
+    state: &AttemptState,
     reconciliation: Option<&ReconciliationFn>,
     preserve_order: bool,
 ) -> (
@@ -440,31 +469,16 @@ fn merge(
     let mut merged = Vec::with_capacity(dependencies.len());
     let mut retained = HashMap::with_capacity(grouped.len());
 
-    let star_org = Organization::new("*");
-    let star_name = ModuleName::new("*");
-
     for module in module_order {
         let deps = &grouped[&module];
-        let forced_version_opt = force_versions
-            .get(&module)
-            .or_else(|| {
-                let wild_org = Module {
-                    organization: star_org.clone(),
-                    name: module.name.clone(),
-                    attributes: module.attributes.clone(),
-                };
-                force_versions.get(&wild_org)
-            })
-            .or_else(|| {
-                let wild_name = Module {
-                    organization: module.organization.clone(),
-                    name: star_name.clone(),
-                    attributes: module.attributes.clone(),
-                };
-                force_versions.get(&wild_name)
-            });
-
+        let forced_version_opt = forced_version(&state.force_versions, &module)
+            .or_else(|| state.alignment_versions.get(&module));
         match forced_version_opt {
+            // An aligned view can retain only one side of an unresolved
+            // conflict. Never synthesize a winner that the parent did not select.
+            None if state.alignment_conflicts.contains(&module) => {
+                conflicts.extend(deps.iter().copied().cloned());
+            }
             Some(forced_ver) => {
                 for dep in deps {
                     merged.push((*dep).clone().with_version_constraint(forced_ver.clone()));
@@ -791,6 +805,11 @@ pub struct Resolution {
 #[derive(Default)]
 struct AttemptState {
     aligned_roots: Option<Vec<Dependency>>,
+    alignment_versions: HashMap<Module, VersionConstraint>,
+    alignment_conflicts: HashSet<Module>,
+    // Processed POMs no longer contain the import declarations. Preserve their
+    // effective coordinates to attribute metadata failures to reachable projects.
+    imported_boms: HashMap<ModuleVersionConstraint, Vec<ModuleVersionConstraint>>,
     dependency_set: DependencySet,
     force_versions: HashMap<Module, VersionConstraint>,
     conflicts: HashSet<Dependency>,
@@ -804,6 +823,9 @@ impl Clone for AttemptState {
     fn clone(&self) -> Self {
         Self {
             aligned_roots: self.aligned_roots.clone(),
+            alignment_versions: self.alignment_versions.clone(),
+            alignment_conflicts: self.alignment_conflicts.clone(),
+            imported_boms: self.imported_boms.clone(),
             dependency_set: self.dependency_set.clone(),
             force_versions: self.force_versions.clone(),
             conflicts: self.conflicts.clone(),
@@ -825,6 +847,7 @@ impl std::fmt::Debug for Resolution {
         f.debug_struct("Resolution")
             .field("inputs", &self.inputs)
             .field("aligned_roots", &self.state.aligned_roots)
+            .field("alignment_versions", &self.state.alignment_versions)
             .field("dependency_set", &self.state.dependency_set)
             .field("force_versions", &self.state.force_versions)
             .field("conflicts", &self.state.conflicts)
@@ -838,6 +861,9 @@ impl PartialEq for Resolution {
     fn eq(&self, other: &Self) -> bool {
         self.inputs.root_dependencies == other.inputs.root_dependencies
             && self.state.aligned_roots == other.state.aligned_roots
+            && self.state.alignment_versions == other.state.alignment_versions
+            && self.state.alignment_conflicts == other.state.alignment_conflicts
+            && self.state.imported_boms == other.state.imported_boms
             && self.state.dependency_set == other.state.dependency_set
             && self.inputs.force_versions == other.inputs.force_versions
             && self.state.force_versions == other.state.force_versions
@@ -884,6 +910,8 @@ impl Resolution {
             inputs: self.inputs.clone(),
             state: AttemptState {
                 aligned_roots: self.state.aligned_roots.clone(),
+                alignment_versions: self.state.alignment_versions.clone(),
+                alignment_conflicts: self.state.alignment_conflicts.clone(),
                 force_versions,
                 ..AttemptState::default()
             },
@@ -906,7 +934,14 @@ impl Resolution {
             .unwrap_or_else(|| self.inputs.root_dependencies())
     }
 
-    /// Effective forces, including rule retries and any subset alignment.
+    /// Selections inherited from a parent graph by [`Self::subset`].
+    /// These do not grant an exemption from explicit-force checks.
+    #[must_use]
+    pub fn alignment_versions(&self) -> &HashMap<Module, VersionConstraint> {
+        &self.state.alignment_versions
+    }
+
+    /// Configured and rule forces. Subset alignment is kept separate.
     /// For the original settings see [`ResolutionInputs::force_versions`].
     #[must_use]
     pub fn force_versions(&self) -> &HashMap<Module, VersionConstraint> {
@@ -1009,7 +1044,10 @@ impl Resolution {
             );
             proj.properties = merged_props;
 
-            let processed = self.with_dependency_management(&proj);
+            let (processed, imports) = self.process_project(&proj);
+            if !imports.is_empty() {
+                self.state.imported_boms.insert(mod_ver.clone(), imports);
+            }
             processed_entries.push((mod_ver, (source, processed)));
         }
 
@@ -1137,6 +1175,10 @@ impl Resolution {
     /// to `project` using what is currently in `project_cache`.
     #[must_use]
     pub fn with_dependency_management(&self, project: &Project) -> Project {
+        self.process_project(project).0
+    }
+
+    fn process_project(&self, project: &Project) -> (Project, Vec<ModuleVersionConstraint>) {
         let (parents0, _) = parents_and_cycle(project, &self.state.project_cache);
         let mut parent_properties = Vec::new();
         for p in &parents0 {
@@ -1216,6 +1258,10 @@ impl Resolution {
             .into_iter()
             .collect();
 
+        let imports = all_import_deps
+            .iter()
+            .map(|(m, v, _)| (m.clone(), v.clone()))
+            .collect();
         let retained_import_projects: Vec<(&Project, bool)> = all_import_deps
             .into_iter()
             .filter_map(|(m, v, endorse)| {
@@ -1327,7 +1373,7 @@ impl Resolution {
         updated.dependency_management = Vec::new();
         updated.overrides = dep_mgmt;
         updated.properties = final_properties;
-        updated
+        (updated, imports)
     }
 
     fn final_dependencies0(&self, dep: &Dependency) -> Result<Vec<Dependency>, DependencyError> {
@@ -1525,7 +1571,7 @@ impl Resolution {
         all_deps.extend(self.transitive_dependencies_and_errors().1);
         merge(
             &all_deps,
-            &self.state.force_versions,
+            &self.state,
             self.inputs.reconciliation.as_ref(),
             false,
         )
@@ -1939,7 +1985,7 @@ impl Resolution {
         let proc_roots = self.processed_root_dependencies();
         let (_, updated_roots, _) = merge(
             &proc_roots,
-            &self.state.force_versions,
+            &self.state,
             self.inputs.reconciliation.as_ref(),
             true,
         );
@@ -2114,56 +2160,76 @@ impl Resolution {
             .collect()
     }
 
-    /// Extracts a consistent subset of this resolution rooted at `dependencies`.
-    /// This view preserves the original solve's [`Self::inputs`]. Its aligned
-    /// [`Self::root_dependencies`] and [`Self::force_versions`] apply only to
-    /// the view and any subsequent rule retries.
+    /// Extracts an explicitly aligned view, preserving the given root requests
+    /// in occurrence order. Use [`Self::alignment_versions`] for inherited
+    /// selections and [`Self::force_versions`] for actual force decisions.
+    /// [`Self::inputs`] continues to describe the original independent solve.
     pub fn subset(&self, dependencies: &[Dependency]) -> Result<Self, DependencyError> {
-        let retained = HashMap::new();
         let reconciled = self.reconciled_versions();
-
-        let deps0: Vec<Dependency> = dependencies
-            .iter()
-            .map(|d| with_default_config(d, &self.inputs.default_configuration))
-            .map(|d| with_normalized_optional(&d))
-            .map(|d| self.updated(&d, false, true, false, &retained, &reconciled))
-            .collect();
-
-        let mut current: HashSet<Dependency> = deps0.iter().cloned().collect();
-        loop {
-            let mut next_deps = current.clone();
-            for dep in &current {
-                for extra in self.final_dependencies0(dep)? {
-                    next_deps.insert(self.updated(
-                        &extra,
-                        false,
-                        true,
-                        false,
-                        &retained,
-                        &reconciled,
-                    ));
-                }
-            }
-            if next_deps.len() == current.len() {
-                break;
-            }
-            current = next_deps;
+        let mut sub = self.clone();
+        sub.state.aligned_roots = Some(dependencies.to_vec());
+        let graph = ResolutionGraph::build(self, sub.processed_root_dependencies(), &reconciled);
+        if let Some(error) = graph.nodes().find_map(|node| node.error.as_ref()) {
+            return Err(error.clone());
         }
+        let current: HashSet<_> = graph.nodes().map(|n| n.dependency.clone()).collect();
+        sub.state.alignment_versions = current
+            .iter()
+            .filter_map(|dep| {
+                let constraint = reconciled.get(&dep.module)?;
+                forced_version(&self.state.force_versions, &dep.module)
+                    .is_none()
+                    .then(|| (dep.module.clone(), constraint.clone()))
+            })
+            .collect();
+        sub.state.conflicts.retain(|dep| current.contains(dep));
+        sub.state.alignment_conflicts = sub
+            .state
+            .conflicts
+            .iter()
+            .map(|dep| dep.module.clone())
+            .collect();
+        sub.state.dependency_set = self.state.dependency_set.set_values(current);
+        sub.retain_reachable_errors(&graph);
+        Ok(sub)
+    }
 
-        let mut new_force_versions: HashMap<Module, VersionConstraint> = current
+    fn retain_reachable_errors(&mut self, graph: &ResolutionGraph) {
+        if self.state.error_cache.is_empty() {
+            return;
+        }
+        // A requested POM may have failed before a later iteration evicted it.
+        // Include both ends of reconciliation in the diagnostic closure.
+        let mut pending: Vec<_> = self
+            .dependencies()
             .iter()
             .map(Dependency::module_version_constraint)
+            .chain(
+                graph
+                    .edges()
+                    .map(|edge| edge.requested.module_version_constraint()),
+            )
+            .chain(
+                self.all_bom_module_versions()
+                    .into_iter()
+                    .map(|b| (b.module, b.version_constraint)),
+            )
             .collect();
-        for (k, v) in &self.state.force_versions {
-            new_force_versions.insert(k.clone(), v.clone());
+        let mut seen = HashSet::new();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key.clone()) {
+                continue;
+            }
+            if let Some((_, project)) = self.state.project_cache.get(&key)
+                && let Some(parent) = &project.parent
+            {
+                pending.push(parent.clone());
+            }
+            if let Some(imports) = self.state.imported_boms.get(&key) {
+                pending.extend(imports.iter().cloned());
+            }
         }
-
-        let mut sub = self.clone();
-        sub.flush_final_dependencies_cache();
-        sub.state.dependency_set = self.state.dependency_set.set_values(current);
-        sub.state.aligned_roots = Some(deps0);
-        sub.state.force_versions = new_force_versions;
-        Ok(sub)
+        self.state.error_cache.retain(|key, _| seen.contains(key));
     }
 }
 
@@ -2184,6 +2250,7 @@ impl Resolution {
     #[must_use]
     pub fn clear_caches(mut self) -> Self {
         self.state.project_cache.clear();
+        self.state.imported_boms.clear();
         self.state.error_cache.clear();
         self.state.final_dependencies_cache.clear();
         self.state.final_dependencies_cache0 = Mutex::default();
