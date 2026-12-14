@@ -198,30 +198,49 @@ pub enum FetchError {
         partial: Box<crate::ArtifactsResult>,
     },
 
-    #[error("the selected repository cannot derive {} publication {publication:?}", module.repr())]
-    UnsupportedPublication {
-        module: Box<Module>,
-        publication: Box<rustier_core::Publication>,
-    },
-
-    #[error("error fetching {} artifact request(s)", .partial.records().iter().filter(|r| r.is_failure()).count())]
+    #[error("{}", format_downloading_artifacts(.partial))]
     DownloadingArtifacts {
         partial: Box<crate::ArtifactsResult>,
     },
 }
 
 impl FetchError {
-    /// All outcomes from a completed transfer batch. An invalid publication
-    /// specification can fail during selection, before any batch exists.
+    /// All outcomes, including successful files and omitted requests.
     #[must_use]
-    pub fn partial(&self) -> Option<&crate::ArtifactsResult> {
+    pub fn partial(&self) -> &crate::ArtifactsResult {
         match self {
             Self::NoEligibleSource { partial, .. } | Self::DownloadingArtifacts { partial } => {
-                Some(partial)
+                partial
             }
-            Self::UnsupportedPublication { .. } => None,
         }
     }
+}
+
+fn format_downloading_artifacts(partial: &crate::ArtifactsResult) -> String {
+    use std::fmt::Write;
+    let mut message = String::from("Error fetching artifacts");
+    for record in partial.records().iter().filter(|r| r.is_failure()) {
+        if let Some(selection) = &record.selection {
+            let _ = write!(
+                message,
+                "\n{}:{} ({:?})",
+                selection.dependency.module.repr(),
+                selection.version,
+                selection.publication
+            );
+        } else if let Some(artifact) = &record.artifact {
+            let location = url::Url::parse(&artifact.url)
+                .map(|url| url.path().to_owned())
+                .unwrap_or_else(|_| format!("{:?}", record.request));
+            let _ = write!(message, "\n{location}");
+        }
+        if let Some(err) = record.outcome.error() {
+            let _ = write!(message, ": {err}");
+        } else {
+            let _ = write!(message, ": {:?}", record.outcome);
+        }
+    }
+    message
 }
 
 fn format_optional_path(path: Option<&Path>) -> String {

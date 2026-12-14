@@ -113,6 +113,11 @@ fn outcomes(result: &rustier::ArtifactsResult) -> Vec<(Artifact, Option<PathBuf>
     result
         .records()
         .iter()
-        .map(|r| (r.artifact.clone(), r.outcome.path().map(PathBuf::from)))
+        .map(|r| {
+            (
+                r.artifact.clone().unwrap(),
+                r.outcome.path().map(PathBuf::from),
+            )
+        })
         .collect()
 }

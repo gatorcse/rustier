@@ -109,7 +109,9 @@ async fn ide_sources_remember_only_a_real_absence_and_keep_successes() {
         .run()
         .await
         .unwrap_err();
-    let partial = error.partial().unwrap();
+    assert!(error.to_string().contains("org:b:1"));
+    assert!(error.to_string().contains("408"));
+    let partial = error.partial();
     let records = partial.records();
     assert_eq!(records.len(), 3);
     let identities: Vec<_> = records
@@ -154,7 +156,7 @@ async fn native_siblings_are_explicit_ordered_and_preserve_partial_failures() {
     let Error::Fetch(err) = error else {
         panic!("expected a transfer failure")
     };
-    let partial = err.partial().unwrap();
+    let partial = err.partial();
     let [main, denied, missing, skip, auth, working] = partial.records() else {
         panic!("missing record")
     };
@@ -244,8 +246,147 @@ async fn snapshot_sibling_uses_its_own_timestamp_extension_and_route() {
     assert_eq!(info.file_version.as_str(), "1-20261102.123456-2");
     assert_eq!(info.publication.ty.as_str(), "native");
     assert_eq!(
-        native.artifact.url,
+        native.artifact.as_ref().unwrap().url,
         "https://native/org/snap/1-SNAPSHOT/snap-1-20261102.123456-2-linux.zip"
     );
     assert_eq!(provider.files.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn normalized_sibling_and_policy_omission_keep_publication_order() {
+    let resolver = resolver(Provider::default());
+    let result = resolver
+        .fetch(["org:a:1".parse().unwrap()])
+        .add_classifiers(["aaa", "skip", "zzz"].map(Classifier::new))
+        .all_artifact_types()
+        .add_transform_artifacts(|mut items| {
+            assert_eq!(items.len(), 2);
+            items.remove(0);
+            items
+        })
+        .add_siblings(|_| {
+            vec![Sibling::new(
+                Classifier::empty(),
+                Type::test_jar(),
+                Extension::empty(),
+            )]
+        })
+        .run()
+        .await
+        .unwrap();
+    let [omitted, parent, child] = result.artifacts().records() else {
+        panic!("missing request")
+    };
+    assert!(matches!(
+        omitted.outcome,
+        FileOutcome::Omitted(Omission::NoEligibleSource)
+    ));
+    assert_eq!(child.parent, Some(parent.request));
+    assert_eq!(
+        child.selection.as_ref().unwrap().publication.classifier,
+        Classifier::tests()
+    );
+    assert!(child.artifact.as_ref().unwrap().url.ends_with("-tests.jar"));
+}
+
+#[tokio::test]
+async fn unsupported_sibling_has_no_fabricated_artifact_or_cache_attempt() {
+    use rustier::core::{ArtifactSource, ArtifactSourceRef, Dependency, Project, Publication};
+    #[derive(Debug)]
+    struct MainOnly;
+    impl ArtifactSource for MainOnly {
+        fn repr(&self) -> String {
+            "main-only".into()
+        }
+        fn artifacts(
+            &self,
+            d: &Dependency,
+            _: &Project,
+            _: Option<&[Classifier]>,
+        ) -> Vec<(Publication, Artifact)> {
+            if !d.publication.classifier.is_empty() {
+                return Vec::new();
+            }
+            vec![(
+                Publication::new("a", Type::jar(), Extension::jar(), Classifier::empty()),
+                Artifact::new("https://main/a.jar"),
+            )]
+        }
+    }
+    let provider = Provider::default();
+    let resolver = resolver(provider.clone());
+    let mut graph = resolver
+        .resolve(["org:a:1".parse().unwrap()])
+        .run()
+        .await
+        .unwrap()
+        .into_resolution();
+    for (source, _) in graph.project_cache_mut().values_mut() {
+        *source = ArtifactSourceRef::new(MainOnly);
+    }
+    let result = resolver
+        .artifacts(graph.clone())
+        .add_siblings(|_| vec![jar("linux").optional()])
+        .run()
+        .await
+        .unwrap();
+    let [parent, child] = result.records() else {
+        panic!("missing request")
+    };
+    assert_eq!(child.parent, Some(parent.request));
+    assert!(child.artifact.is_none());
+    assert!(child.selection.as_ref().unwrap().source.is_none());
+    assert!(child.attempts.is_empty());
+    assert!(matches!(
+        child.outcome,
+        FileOutcome::Omitted(Omission::UnsupportedPublication)
+    ));
+    assert_eq!(provider.files.lock().unwrap().len(), 1);
+    let required = resolver
+        .artifacts(graph)
+        .add_siblings(|_| vec![jar("linux")])
+        .run()
+        .await
+        .unwrap_err();
+    assert_eq!(required.partial().file_paths().count(), 1);
+    assert!(required.partial().records()[1].is_failure());
+}
+
+#[tokio::test]
+async fn select_a_sibling_of_only_one_resolved_version() {
+    let provider = Provider::default();
+    let resolver = resolver(provider.clone());
+    let mut graphs = Vec::new();
+    for root in ["org:a:1", "org:a:2"] {
+        graphs.push(
+            resolver
+                .resolve([root.parse().unwrap()])
+                .run()
+                .await
+                .unwrap()
+                .into_resolution(),
+        );
+    }
+    let result = Artifacts::with_cache(provider.clone())
+        .with_resolutions(graphs)
+        .add_siblings(|p| {
+            if p.info.version.as_str() == "2" {
+                vec![jar("linux")]
+            } else {
+                Vec::new()
+            }
+        })
+        .run()
+        .await
+        .unwrap();
+    let [first, second, native] = result.records() else {
+        panic!("expected three publication requests")
+    };
+    assert_eq!(native.parent, Some(second.request));
+    assert_ne!(native.parent, Some(first.request));
+    assert_eq!(
+        native.artifact.as_ref().unwrap().url,
+        "https://native/org/a/2/a-2-linux.jar"
+    );
+    assert_eq!(provider.metadata.lock().unwrap().len(), 2);
 }

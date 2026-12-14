@@ -24,9 +24,9 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .unwrap();
     let default_arts = default_res.artifacts().downloaded().collect::<Vec<_>>();
     assert!(!default_arts.is_empty());
-    assert!(default_arts.iter().all(|r| r.artifact.url.ends_with(".jar")
-        && !r.artifact.url.ends_with("-sources.jar")
-        && !r.artifact.url.ends_with("-javadoc.jar")));
+    assert!(default_arts.iter().all(|r| r.url.ends_with(".jar")
+        && !r.url.ends_with("-sources.jar")
+        && !r.url.ends_with("-javadoc.jar")));
 
     let sources_res = base_fetch()
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
@@ -36,11 +36,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .unwrap();
     let sources_arts = sources_res.artifacts().downloaded().collect::<Vec<_>>();
     assert!(!sources_arts.is_empty());
-    assert!(
-        sources_arts
-            .iter()
-            .all(|r| r.artifact.url.ends_with("-sources.jar"))
-    );
+    assert!(sources_arts.iter().all(|r| r.url.ends_with("-sources.jar")));
 
     let main_and_sources_res = base_fetch()
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
@@ -68,7 +64,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         javadoc_res
             .artifacts()
             .downloaded()
-            .all(|r| r.artifact.url.ends_with("-javadoc.jar"))
+            .all(|r| r.url.ends_with("-javadoc.jar"))
     );
 
     let main_and_javadoc_res = base_fetch()
@@ -204,16 +200,12 @@ async fn fetch_missing_jar_optional_vs_required() {
             .artifacts()
             .records()
             .iter()
-            .filter(|r| r.artifact.url == expected_url)
+            .filter(|r| r.artifact.as_ref().is_some_and(|a| a.url == expected_url))
             .collect();
         assert!(!found.is_empty());
-        assert!(found[0].artifact.optional);
+        assert!(found[0].optional);
         assert!(found[0].outcome.path().is_none());
-        assert!(
-            !res.artifacts()
-                .downloaded()
-                .any(|r| r.artifact.url == expected_url)
-        );
+        assert!(!res.artifacts().downloaded().any(|r| r.url == expected_url));
     }
 }
 
@@ -259,10 +251,7 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .run()
         .await
         .unwrap();
-    let urls_dedup: Vec<String> = arts_dedup
-        .downloaded()
-        .map(|r| r.artifact.url.clone())
-        .collect();
+    let urls_dedup: Vec<String> = arts_dedup.downloaded().map(|r| r.url.clone()).collect();
     assert_eq!(urls_dedup.len(), 3);
 
     let arts_extra = Artifacts::with_cache(cache.clone())
@@ -334,10 +323,7 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .run()
         .await
         .unwrap();
-    let ordered_urls: Vec<String> = ordered_arts
-        .downloaded()
-        .map(|r| r.artifact.url.clone())
-        .collect();
+    let ordered_urls: Vec<String> = ordered_arts.downloaded().map(|r| r.url.clone()).collect();
     assert_eq!(
         ordered_urls,
         vec![

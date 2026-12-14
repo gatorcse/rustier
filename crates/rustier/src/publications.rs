@@ -95,7 +95,8 @@ pub struct Sibling {
 }
 
 impl Sibling {
-    /// Creates a required sibling.
+    /// Creates a required sibling. An empty classifier or extension takes
+    /// the Maven default for this type, including `tests` for `test-jar`.
     #[must_use]
     pub fn new(classifier: Classifier, ty: Type, extension: Extension) -> Self {
         Self {
@@ -121,6 +122,8 @@ impl Sibling {
 pub enum Omission {
     /// The selection policy allowed no source for this publication.
     NoEligibleSource,
+    /// The selected project source cannot derive the requested publication.
+    UnsupportedPublication,
     /// The optional artifact was forbidden by the repository.
     Forbidden(ArtifactError),
 }
@@ -171,7 +174,9 @@ pub struct ArtifactRecord {
     pub parent: Option<RequestId>,
     /// Absent for extras and direct transfers.
     pub selection: Option<PublicationInfo>,
-    pub artifact: Artifact,
+    /// Absent when a provider cannot derive the requested sibling.
+    pub artifact: Option<Artifact>,
+    pub optional: bool,
     pub outcome: FileOutcome,
     pub attempts: Arc<[TransferAttempt]>,
 }
@@ -183,7 +188,7 @@ impl ArtifactRecord {
         match self.outcome {
             FileOutcome::Found(_) => false,
             FileOutcome::Failed(_) => true,
-            FileOutcome::Absent(_) | FileOutcome::Omitted(_) => !self.artifact.optional,
+            FileOutcome::Absent(_) | FileOutcome::Omitted(_) => !self.optional,
         }
     }
 }
@@ -206,11 +211,13 @@ impl ArtifactsResult {
     }
 
     /// Each distinct downloaded artifact once, at its first successful occurrence.
-    pub fn downloaded(&self) -> impl Iterator<Item = &ArtifactRecord> {
+    pub fn downloaded(&self) -> impl Iterator<Item = &Artifact> {
         let mut seen = HashSet::new();
         self.records
             .iter()
-            .filter(move |r| r.outcome.path().is_some() && seen.insert(&r.artifact))
+            .filter(|r| r.outcome.path().is_some())
+            .filter_map(|r| r.artifact.as_ref())
+            .filter(move |artifact| seen.insert(*artifact))
     }
 
     /// Unique borrowed classpath entries in first occurrence order.

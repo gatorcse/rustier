@@ -51,15 +51,16 @@ the same publication policy as automatic artifacts.
 ## Inspecting partial results
 
 A required miss, failed authentication, or transport error fails `run`.
-Successful requests remain available on the error. An unsupported sibling
-can fail selection before any transfers, in which case there is no batch.
+Successful requests remain available on the error. A provider that cannot
+derive a sibling yields `Omission::UnsupportedPublication` with no artifact.
+An optional request accepts that omission, while a required one fails.
 
 ```rust
 use rustier::{FetchError, FileOutcome, Omission};
 use rustier::cache::ArtifactError;
 
 fn inspect(error: &FetchError) {
-    let Some(batch) = error.partial() else { return };
+    let batch = error.partial();
     for record in batch.records() {
         match &record.outcome {
             FileOutcome::Found(path) => { /* use this file */ }

@@ -482,9 +482,12 @@ impl<C: Cache> Artifacts<C> {
             }
         }
         let mut seen = HashSet::new();
+        let mut copies = HashMap::new();
         for item in &mut items {
             if !seen.insert(item.request) {
-                item.request = allocate();
+                let copy = allocate();
+                copies.insert(copy, item.request);
+                item.request = copy;
             }
         }
         let extras: Vec<_> = self
@@ -492,23 +495,33 @@ impl<C: Cache> Artifacts<C> {
             .iter()
             .flat_map(|f| f(&items))
             .collect();
+        // Keep policy omissions at their original logical slots without
+        // disturbing the transform's chosen order for eligible publications.
         if !denied.is_empty() {
-            items.extend(denied);
-            if self.transform_artifacts.is_empty() {
-                items.sort_by_key(|item| item.request.0);
+            let mut merged = Vec::with_capacity(items.len() + denied.len());
+            let mut omissions = denied.into_iter().peekable();
+            for item in items {
+                let original = copies.get(&item.request).unwrap_or(&item.request);
+                while let Some(skipped) = omissions.next_if(|d| d.request.0 < original.0) {
+                    merged.push(skipped);
+                }
+                merged.push(item);
             }
+            merged.extend(omissions);
+            items = merged;
         }
 
         let mut requests = Vec::new();
         for item in items {
-            let parent = item.request;
             let mut children = Vec::new();
             if !item.denied {
                 for select in &self.siblings {
                     for sibling in select(&item) {
-                        let child =
-                            item.sibling(&resolutions[item.resolution], allocate(), sibling)?;
-                        children.push(Pending::publication(child, Some(parent)));
+                        children.push(item.sibling(
+                            resolutions.get(item.resolution),
+                            allocate(),
+                            sibling,
+                        ));
                     }
                 }
             }
@@ -576,10 +589,16 @@ impl PublicationInfo {
 impl SelectedPublication {
     fn sibling(
         &self,
-        resolution: &Resolution,
+        resolution: Option<&Resolution>,
         request: RequestId,
-        sibling: Sibling,
-    ) -> Result<Self, FetchError> {
+        mut sibling: Sibling,
+    ) -> Pending {
+        if sibling.extension.is_empty() {
+            sibling.extension = rustier_core::maven::type_extension(&sibling.ty);
+        }
+        if sibling.classifier.is_empty() {
+            sibling.classifier = rustier_core::maven::type_default_classifier(&sibling.ty);
+        }
         let mut dependency = self.info.dependency.clone();
         let publication = Publication::new(
             &self.info.publication.name,
@@ -588,21 +607,37 @@ impl SelectedPublication {
             sibling.classifier,
         );
         dependency.publication = publication.clone();
-        let unsupported = || FetchError::UnsupportedPublication {
-            module: Box::new(dependency.module.clone()),
-            publication: Box::new(publication.clone()),
+        let project = resolution.and_then(|r| {
+            r.project_cache()
+                .get(&dependency.module_version_constraint())
+                .map(|p| (r, p))
+        });
+        // Ask the selected project source for this exact publication. A missing
+        // derivation has no transfer URL and is distinct from a remote 404.
+        let derived = project.and_then(|(resolution, (provider, project))| {
+            provider
+                .artifacts(&dependency, project, None)
+                .into_iter()
+                .find(|(candidate, _)| candidate == &publication)
+                .map(|(_, artifact)| (resolution, project, artifact))
+        });
+        let Some((resolution, project, mut artifact)) = derived else {
+            return Pending {
+                request,
+                parent: Some(self.request),
+                optional: sibling.optional,
+                artifact: None,
+                denied: false,
+                observer: None,
+                selection: Some(PublicationInfo {
+                    version: self.info.version.clone(),
+                    file_version: self.info.version.clone(),
+                    source: None,
+                    dependency,
+                    publication,
+                }),
+            };
         };
-        let (provider, project) = resolution
-            .project_cache()
-            .get(&dependency.module_version_constraint())
-            .ok_or_else(unsupported)?;
-        // Ask the winning project source for this exact publication. Do not
-        // derive a URL from the parent, whose timestamp and extension may differ.
-        let (_, mut artifact) = provider
-            .artifacts(&dependency, project, None)
-            .into_iter()
-            .find(|(candidate, _)| candidate == &publication)
-            .ok_or_else(unsupported)?;
         artifact.optional = sibling.optional;
         let mut item = Self {
             info: PublicationInfo::new(project, dependency, publication),
@@ -613,7 +648,7 @@ impl SelectedPublication {
             observer: None,
         };
         route_publication(resolution, &mut item);
-        Ok(item)
+        Pending::publication(item, Some(self.request))
     }
 }
 
@@ -637,7 +672,8 @@ struct Pending {
     request: RequestId,
     parent: Option<RequestId>,
     selection: Option<PublicationInfo>,
-    artifact: Artifact,
+    artifact: Option<Artifact>,
+    optional: bool,
     denied: bool,
     observer: Option<Arc<Observer>>,
 }
@@ -648,7 +684,8 @@ impl Pending {
             request: item.request,
             parent,
             selection: Some(item.info),
-            artifact: item.artifact,
+            optional: item.artifact.optional,
+            artifact: Some(item.artifact),
             denied: item.denied,
             observer: item.observer,
         }
@@ -659,7 +696,8 @@ impl Pending {
             request,
             parent: item.parent,
             selection: None,
-            artifact: item.artifact,
+            optional: item.artifact.optional,
+            artifact: Some(item.artifact),
             denied: false,
             observer: None,
         }
@@ -706,17 +744,17 @@ async fn download(
     let mut links = Vec::with_capacity(requests.len());
     let mut routes = PublicationRoutes::default();
     for item in &requests {
-        if item.denied {
+        let Some(artifact) = item.artifact.as_ref().filter(|_| !item.denied) else {
             links.push(None);
             continue;
-        }
+        };
         let index = if share {
-            *by_artifact.entry(&item.artifact).or_insert_with(|| {
-                artifacts.push(item.artifact.clone());
+            *by_artifact.entry(artifact).or_insert_with(|| {
+                artifacts.push(artifact.clone());
                 artifacts.len() - 1
             })
         } else {
-            artifacts.push(item.artifact.clone());
+            artifacts.push(artifact.clone());
             artifacts.len() - 1
         };
         links.push(Some(index));
@@ -737,7 +775,11 @@ async fn download(
             let (outcome, attempts) = match index {
                 Some(i) => results[i].clone(),
                 None => (
-                    FileOutcome::Omitted(Omission::NoEligibleSource),
+                    FileOutcome::Omitted(if item.denied {
+                        Omission::NoEligibleSource
+                    } else {
+                        Omission::UnsupportedPublication
+                    }),
                     Arc::from([]),
                 ),
             };
@@ -745,6 +787,7 @@ async fn download(
                 request: item.request,
                 parent: item.parent,
                 selection: item.selection,
+                optional: item.optional,
                 artifact: item.artifact,
                 outcome,
                 attempts,
