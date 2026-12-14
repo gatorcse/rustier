@@ -1,0 +1,21 @@
+CHANGELOG.md
+  s_9b6a4db0fcb5c4::t_b723aeab6d0760 11,25
+crates/rustier/tests/facade_tests.rs
+  s_9b6a4db0fcb5c4::t_b723aeab6d0760 8-9,87-97,101-111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d394af029ee3e0cef17cec652a829d9c710d77a2",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
