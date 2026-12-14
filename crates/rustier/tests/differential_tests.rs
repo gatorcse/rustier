@@ -107,11 +107,11 @@ fn cache_relative_path(cache_root: &Path, path: &Path) -> String {
 
 fn cache_relative_paths(
     cache_root: &Path,
-    paths: impl IntoIterator<Item = PathBuf>,
+    paths: impl IntoIterator<Item = impl AsRef<Path>>,
 ) -> Vec<String> {
     paths
         .into_iter()
-        .map(|p| cache_relative_path(cache_root, &p))
+        .map(|p| cache_relative_path(cache_root, p.as_ref()))
         .collect()
 }
 
@@ -121,7 +121,7 @@ fn cs_classpath_relative_paths(cache_root: &Path, raw_classpath: &str) -> Vec<St
         return Vec::new();
     }
     std::env::split_paths(trimmed)
-        .map(|p| cache_relative_path(cache_root, &p))
+        .map(|p| cache_relative_path(cache_root, p.as_ref()))
         .collect()
 }
 
@@ -552,7 +552,8 @@ fn diff_cs_resolve_and_trees() {
                 .with_jdk_version(Version::new("21.0.2"))
         })
         .run_blocking()
-        .unwrap();
+        .unwrap()
+        .into_resolution();
 
     assert_resolve_parity(
         &[
@@ -580,7 +581,8 @@ fn diff_cs_resolve_and_trees() {
                 .with_jdk_version(Version::new("21.0.2"))
         })
         .run_blocking()
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolve_parity(
         &[
             "resolve",
@@ -612,7 +614,8 @@ fn diff_cs_resolve_and_trees() {
                 .with_jdk_version(Version::new("21.0.2"))
         })
         .run_blocking()
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolve_parity(
         &[
             "resolve",
@@ -678,10 +681,10 @@ fn diff_cs_fetch_and_shared_v1_cache() {
             p.with_os_info(system_os_info())
                 .with_jdk_version(Version::new("21.0.2"))
         })
-        .run_result_blocking()
+        .run_blocking()
         .unwrap();
     let rustier_offline_rel =
-        cache_relative_paths(shared_cs_first.path(), rustier_offline_res.files());
+        cache_relative_paths(shared_cs_first.path(), rustier_offline_res.file_paths());
     assert_eq!(rustier_offline_rel, cs_rel);
 
     let shared_rustier_first = tempfile::TempDir::new().unwrap();
@@ -696,9 +699,9 @@ fn diff_cs_fetch_and_shared_v1_cache() {
             p.with_os_info(system_os_info())
                 .with_jdk_version(Version::new("21.0.2"))
         })
-        .run_result_blocking()
+        .run_blocking()
         .unwrap();
-    let rustier_rel = cache_relative_paths(shared_rustier_first.path(), rustier_res.files());
+    let rustier_rel = cache_relative_paths(shared_rustier_first.path(), rustier_res.file_paths());
     assert!(
         rustier_rel
             .iter()
@@ -769,6 +772,8 @@ fn diff_cs_versions() {
         .with_repositories(vec![repo])
         .with_module(mod_("com.example:shared"))
         .run_blocking()
+        .unwrap()
+        .versions()
         .unwrap();
     let rustier_avail: Vec<String> = rustier_versions
         .available
@@ -817,9 +822,10 @@ fn diff_cs_scala_2_and_scala_3_ecosystems() {
             p.with_os_info(system_os_info())
                 .with_jdk_version(Version::new(jdk))
         })
-        .run_result_blocking()
+        .run_blocking()
         .unwrap();
-    let rustier_scala2_rel = cache_relative_paths(rustier_cache.path(), rustier_scala2_res.files());
+    let rustier_scala2_rel =
+        cache_relative_paths(rustier_cache.path(), rustier_scala2_res.file_paths());
     assert!(!cs_scala2_rel.is_empty());
     assert_eq!(rustier_scala2_rel, cs_scala2_rel);
     assert_resolve_parity(
@@ -834,7 +840,7 @@ fn diff_cs_scala_2_and_scala_3_ecosystems() {
             jdk,
         ],
         &scala2_deps,
-        &rustier_scala2_res.resolution,
+        rustier_scala2_res.resolution(),
         true,
     );
 
@@ -852,7 +858,8 @@ fn diff_cs_scala_2_and_scala_3_ecosystems() {
                 .with_jdk_version(Version::new(jdk))
         })
         .run_blocking()
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolve_parity(
         &[
             "resolve",
@@ -903,9 +910,10 @@ fn diff_cs_os_jdk_profiles_and_native_classifiers() {
                 p.with_os_info(system_os_info())
                     .with_jdk_version(Version::new(jdk))
             })
-            .run_result_blocking()
+            .run_blocking()
             .unwrap();
-        let rustier_rel = cache_relative_paths(rustier_local_cache.path(), rustier_res.files());
+        let rustier_rel =
+            cache_relative_paths(rustier_local_cache.path(), rustier_res.file_paths());
         assert_eq!(rustier_rel, cs_rel, "profile-app mismatch for jdk {jdk}");
     }
 
@@ -942,9 +950,10 @@ fn diff_cs_os_jdk_profiles_and_native_classifiers() {
             p.with_os_info(system_os_info())
                 .with_jdk_version(Version::new("21.0.2"))
         })
-        .run_result_blocking()
+        .run_blocking()
         .unwrap();
-    let rustier_native_rel = cache_relative_paths(rustier_cache.path(), rustier_native_res.files());
+    let rustier_native_rel =
+        cache_relative_paths(rustier_cache.path(), rustier_native_res.file_paths());
     assert!(!cs_native_rel.is_empty());
     assert_eq!(rustier_native_rel, cs_native_rel);
 
@@ -958,7 +967,8 @@ fn diff_cs_os_jdk_profiles_and_native_classifiers() {
                 .with_jdk_version(Version::new("21.0.2"))
         })
         .run_blocking()
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolve_parity(
         &[
             "resolve",
@@ -1022,10 +1032,10 @@ fn diff_cs_large_bom_dep_mgmt_exclusions_relocations() {
             p.with_os_info(system_os_info())
                 .with_jdk_version(Version::new(jdk))
         })
-        .run_result_blocking()
+        .run_blocking()
         .unwrap();
     let rustier_jackson_rel =
-        cache_relative_paths(rustier_cache.path(), rustier_jackson_res.files());
+        cache_relative_paths(rustier_cache.path(), rustier_jackson_res.file_paths());
     assert!(!cs_jackson_rel.is_empty());
     assert_eq!(rustier_jackson_rel, cs_jackson_rel);
 
@@ -1062,10 +1072,10 @@ fn diff_cs_large_bom_dep_mgmt_exclusions_relocations() {
             .with_os_info(system_os_info())
             .with_jdk_version(Version::new(jdk))
         })
-        .run_result_blocking()
+        .run_blocking()
         .unwrap();
     let rustier_guava_reloc_rel =
-        cache_relative_paths(rustier_cache.path(), rustier_guava_reloc_res.files());
+        cache_relative_paths(rustier_cache.path(), rustier_guava_reloc_res.file_paths());
     assert!(!cs_guava_reloc_rel.is_empty());
     assert_eq!(rustier_guava_reloc_rel, cs_guava_reloc_rel);
 
@@ -1079,7 +1089,8 @@ fn diff_cs_large_bom_dep_mgmt_exclusions_relocations() {
                 .with_jdk_version(Version::new(jdk))
         })
         .run_blocking()
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolve_parity(
         &[
             "resolve",

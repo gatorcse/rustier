@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed (Breaking)
+- **Builder results (#32)** — Use `run()` or `run_blocking()` for a detailed result from each operation. Fetch keeps rule warnings. Version queries require a module and retain per-source failures even when every lookup fails. See the [migration table](docs/execution.md).
 - **Repository inputs** — `Resolve`, `Versions` and `Fetch` accept Maven repositories or shared handles in `with_repositories` and `add_repositories`. Replace `.with_repositories(Vec::new())` with `.no_repositories()`. Omit explicit method type arguments and use `Vec<Arc<dyn Repository>>` for mixed implementations or an empty iterator with a known item type.
 - **crate roots & visibility**: Made internal implementation submodules private across `rustier-versions`, `rustier-cache`, `rustier-core` (keeping curated `maven` and `parse` modules public), and `rustier` (keeping curated `error`, `mirror`, `parse`, `print`, `repositories`, and `rule` modules public). Gated test utilities (`TestRepository`, `FixedClock`, `HostThrottle::with_defaults`/`nop`, `rustier_cache::test_util`) behind `feature = "test-util"`. Encapsulated `Resolution` internal caches and `Tree` fields behind getters.
 - **Deterministic constructors**: `FileCache::new()`, `Resolve::new()`, `Fetch::new()`, `Versions::new()`, `Artifacts::new()`, and their `Default` implementations are now deterministic and ignore ambient `COURSIER_*`/proxy env vars; use `::from_env()` for environment-initialized defaults.

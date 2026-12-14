@@ -248,7 +248,8 @@ async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_u
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .expect("Resolve::with_cache + ResolutionParams::new() must stay env-isolated");
+        .expect("Resolve::with_cache + ResolutionParams::new() must stay env-isolated")
+        .into_resolution();
     let replaced_mods: Vec<String> = replaced_res
         .dependencies()
         .iter()
@@ -316,7 +317,8 @@ async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_u
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .expect("Resolve::with_cache should succeed under hostile env");
+        .expect("Resolve::with_cache should succeed under hostile env")
+        .into_resolution();
     let mods: Vec<String> = res.dependencies().iter().map(|d| d.module.repr()).collect();
     assert_eq!(mods, vec!["com.example:app"]);
 
@@ -325,7 +327,9 @@ async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_u
         .with_module(mod_("com.example:app"))
         .run()
         .await
-        .expect("Versions::with_cache should succeed under hostile env");
+        .expect("Versions::with_cache should succeed under hostile env")
+        .versions()
+        .unwrap();
     assert_eq!(
         vers.available
             .iter()
@@ -339,7 +343,8 @@ async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_u
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .expect("Fetch::with_cache should succeed under hostile env");
+        .expect("Fetch::with_cache should succeed under hostile env")
+        .into_files();
     assert_eq!(files.len(), 1);
     assert!(files[0].starts_with(&isolated_cache_dir));
     assert!(!hostile_cache_dir.exists());
@@ -392,7 +397,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .expect("Resolve::from_env() should use env mirror and system OS/JDK");
+        .expect("Resolve::from_env() should use env mirror and system OS/JDK")
+        .into_resolution();
     let mut mods: Vec<String> = res.dependencies().iter().map(|d| d.module.repr()).collect();
     mods.sort();
     assert_eq!(
@@ -412,7 +418,9 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .with_module(mod_("com.example:app"))
         .run()
         .await
-        .expect("Versions::from_env() should use env mirror");
+        .expect("Versions::from_env() should use env mirror")
+        .versions()
+        .unwrap();
     assert_eq!(
         vers.available
             .iter()
@@ -453,7 +461,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .expect("Fetch::from_env() should resolve and download via env defaults");
+        .expect("Fetch::from_env() should resolve and download via env defaults")
+        .into_files();
     assert_eq!(files.len(), 3);
     assert!(files.iter().all(|p| p.starts_with(&fresh_cache_dir)));
 
@@ -473,13 +482,16 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(env_res.dependencies().len(), 3);
     let env_vers = env_adapter
         .versions()
         .with_module(mod_("com.example:app"))
         .run()
         .await
+        .unwrap()
+        .versions()
         .unwrap();
     assert_eq!(env_vers.available.len(), 2);
     let env_files = env_adapter
@@ -487,7 +499,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(env_files.len(), 3);
 
     let custom_cache = FileCache::with_location(tmp.path().join("custom-applied-cache"));
@@ -496,7 +509,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .add_dependencies([dep_("com.example:app:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(applied_files.len(), 3);
     assert!(
         applied_files
@@ -508,6 +522,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .with_module(mod_("com.example:app"))
         .run()
         .await
+        .unwrap()
+        .versions()
         .unwrap();
     assert_eq!(applied_vers.available.len(), 2);
 
@@ -617,7 +633,8 @@ async fn subprocess_env_isolation_child() {
             .add_dependencies([dep_("com.example:app:1.0.0")])
             .run()
             .await
-            .unwrap();
+            .unwrap()
+            .into_resolution();
         assert_eq!(res.dependencies().len(), 1);
 
         let vers = Versions::with_cache(cache.clone())
@@ -625,6 +642,8 @@ async fn subprocess_env_isolation_child() {
             .with_module(mod_("com.example:app"))
             .run()
             .await
+            .unwrap()
+            .versions()
             .unwrap();
         assert_eq!(vers.available.len(), 2);
 
@@ -633,7 +652,8 @@ async fn subprocess_env_isolation_child() {
             .add_dependencies([dep_("com.example:app:1.0.0")])
             .run()
             .await
-            .unwrap();
+            .unwrap()
+            .into_files();
         assert_eq!(files.len(), 1);
     } else if mode == "coursier_env_silent" {
         let env = CoursierEnv::from_env();

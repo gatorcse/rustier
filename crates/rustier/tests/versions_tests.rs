@@ -12,8 +12,10 @@ async fn versions_simple_shapeless() {
         .no_mirrors()
         .with_repositories([Arc::new(repositories::central()) as Arc<dyn rustier::Repository>])
         .with_module(mod_("com.chuusai:shapeless_2.12"))
-        .versions()
+        .run()
         .await
+        .unwrap()
+        .versions()
         .unwrap();
 
     let expected: Vec<Version> = [
@@ -86,6 +88,8 @@ fn versions_multi_repo_merge_and_blocking() {
         .with_repositories(vec![repo1, repo2])
         .with_module(mod_("com.example:demo"))
         .run_blocking()
+        .unwrap()
+        .versions()
         .unwrap();
 
     assert_eq!(res.latest, Version::new("1.2.0-M1"));
@@ -103,7 +107,7 @@ fn versions_multi_repo_merge_and_blocking() {
 
 #[tokio::test]
 async fn versions_run_errors_partial_merge_and_singular_builders() {
-    use rustier::{Error, Mirror, Module, ModuleVersions, TreeMirror, parse_repository};
+    use rustier::{Error, Mirror, Module, TreeMirror, parse_repository};
 
     let missing_err = Versions::with_cache(MockCache::new())
         .no_mirrors()
@@ -112,13 +116,6 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .unwrap_err();
     assert!(matches!(missing_err, Error::MissingModule));
     assert!(missing_err.to_string().contains("no module specified"));
-
-    let missing_via_alias = Versions::with_cache(MockCache::new())
-        .no_mirrors()
-        .versions()
-        .await
-        .unwrap_err();
-    assert!(matches!(missing_via_alias, Error::MissingModule));
 
     let meta_ok = br#"<?xml version="1.0" encoding="UTF-8"?>
 <metadata>
@@ -148,29 +145,20 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
     let cache = FileCache::with_location(cache_dir.path());
     let module: Module = "com.example:demo".parse().unwrap();
 
-    // All repositories fail -> run() returns Error::VersionsLookup, while run_result() returns per-repo errors.
+    // Even total failure preserves every repository outcome.
     let all_fail_builder = Versions::with_cache(cache.clone())
         .no_mirrors()
         .no_repositories()
         .add_repository(parse_repository(&bad_url).unwrap())
         .with_module(module.clone());
-    let lookup_err = all_fail_builder.run().await.unwrap_err();
-    match &lookup_err {
-        Error::VersionsLookup {
-            module: err_mod,
-            per_repository_errors,
-        } => {
-            assert_eq!(**err_mod, module);
-            assert_eq!(per_repository_errors.len(), 1);
-        }
-        other => panic!("expected VersionsLookup, got {other:?}"),
-    }
-    let raw_res = all_fail_builder.run_result().await.unwrap();
-    assert_eq!(raw_res.results.len(), 1);
-    assert!(raw_res.results[0].1.is_err());
+    let raw_res = all_fail_builder.run().await.unwrap();
+    assert!(raw_res.all_failed());
+    assert!(raw_res.versions().is_none());
+    assert_eq!(raw_res.results().len(), 1);
+    assert!(raw_res.results()[0].1.is_err());
 
     // One repo fails + one succeeds -> run() merges successful results into ModuleVersions.
-    let partial: ModuleVersions = Versions::with_cache(cache.clone())
+    let partial = Versions::with_cache(cache.clone())
         .no_mirrors()
         .no_repositories()
         .add_repository(parse_repository(&bad_url).unwrap())
@@ -179,10 +167,16 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .run()
         .await
         .unwrap();
-    assert_eq!(partial.available, vec![Version::new("2.0.0")]);
+    assert!(!partial.all_failed());
+    assert!(partial.results()[0].1.is_err());
+    assert!(partial.results()[1].1.is_ok());
+    assert_eq!(
+        partial.versions().unwrap().available,
+        vec![Version::new("2.0.0")]
+    );
 
     // Singular add_mirror rewrites repository root on Versions.
-    let mirrored_err = Versions::with_cache(cache)
+    let mirrored = Versions::with_cache(cache)
         .no_mirrors()
         .no_repositories()
         .add_repository(parse_repository(&good_url).unwrap())
@@ -190,6 +184,6 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .with_module(module)
         .run()
         .await
-        .unwrap_err();
-    assert!(matches!(mirrored_err, Error::VersionsLookup { .. }));
+        .unwrap();
+    assert!(mirrored.all_failed());
 }

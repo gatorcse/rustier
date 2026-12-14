@@ -87,7 +87,8 @@ async fn metadata_passes_visit_each_repository_before_retrying() {
         .add_dependency("demo:root:1".parse().unwrap())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(
         resolution.retained_versions()[&"demo:root".parse().unwrap()],
         Version::new("1")
@@ -143,7 +144,7 @@ async fn versions_can_borrow_metadata_without_a_binary_cache() {
     let versions = Versions::with_cache(memory)
         .with_repositories([repo("https://example.org")])
         .with_module("demo:root".parse().unwrap());
-    let result = versions.run().await.unwrap();
+    let result = versions.run().await.unwrap().versions().unwrap();
     assert_eq!(result.available, [Version::new("1"), Version::new("2")]);
     assert_eq!(
         *versions.cache().events.lock().unwrap(),
@@ -166,12 +167,17 @@ async fn fetch_uses_memory_for_resolution_and_file_cache_for_the_jar() {
     let memory = Memory::default();
     let metadata: &dyn MetadataCache = &memory;
     assert_eq!(metadata.fetch_passes(), 2);
-    let resolve = Resolve::with_cache(memory)
+    let resolve = Resolve::with_cache(memory.clone())
         .with_repositories([repo(Url::from_directory_path(root).unwrap().as_str())])
         .add_dependency("demo:root:1".parse().unwrap());
     let files = FileCache::with_location(tmp.path().join("cache")).with_checksums([]);
     let fetch = Fetch::from_parts(resolve, Artifacts::with_cache(files));
-    assert_eq!(fetch.run().await.unwrap(), [jar]);
+    let result = fetch.run().await.unwrap();
+    assert_eq!(result.resolution().root_dependencies().len(), 1);
+    assert_eq!(result.into_files(), [jar]);
+    let events = memory.events.lock().unwrap();
+    assert_eq!(events.iter().filter(|e| *e == "init").count(), 1);
+    assert_eq!(events.iter().filter(|e| *e == "stop").count(), 1);
 }
 
 #[test]
@@ -182,4 +188,22 @@ fn a_full_cache_forwards_its_logger_through_dynamic_dispatch() {
     cache.metadata_logger().unwrap().init(None);
     cache.logger().unwrap().stop();
     assert_eq!(*log.events.lock().unwrap(), ["init", "stop"]);
+}
+
+#[tokio::test]
+async fn successful_empty_listing_is_distinct_from_a_failed_lookup() {
+    let memory = Memory {
+        listing: "<metadata><groupId>demo</groupId><artifactId>root</artifactId><versioning><versions></versions></versioning></metadata>",
+        ..Default::default()
+    };
+    let result = Versions::with_cache(memory)
+        .with_repositories([repo("https://example.org")])
+        .with_module("demo:root".parse().unwrap())
+        .run()
+        .await
+        .unwrap();
+    assert!(!result.all_failed());
+    assert_eq!(result.results().len(), 1);
+    assert!(result.results()[0].1.as_ref().unwrap().available.is_empty());
+    assert!(result.versions().unwrap().available.is_empty());
 }

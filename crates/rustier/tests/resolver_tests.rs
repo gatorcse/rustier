@@ -68,18 +68,26 @@ async fn requests_share_providers_but_isolate_roots_mirrors_and_failures() {
     assert!(!test.resolution_params().keep_optional_dependencies());
     let (compile_graph, test_graph, failed, listing) =
         tokio::join!(compile.run(), test.run(), missing.run(), versions.run());
-    let graph = compile_graph.unwrap();
+    let graph = compile_graph.unwrap().into_resolution();
     assert_eq!(graph.retained_versions()[&module], Version::new("1"));
     assert_eq!(
-        test_graph.unwrap().retained_versions()[&module],
+        test_graph.unwrap().into_resolution().retained_versions()[&module],
         Version::new("2")
     );
     assert!(failed.is_err());
     assert_eq!(
-        listing.unwrap().available,
+        listing.unwrap().versions().unwrap().available,
         [Version::new("1"), Version::new("2")]
     );
-    assert_eq!(resolver.resolve([v1.clone()]).run().await.unwrap(), graph);
+    assert_eq!(
+        resolver
+            .resolve([v1.clone()])
+            .run()
+            .await
+            .unwrap()
+            .into_resolution(),
+        graph
+    );
 
     // Install only the two JARs. An accidental POM lookup through the binary
     // provider would fail, as would trying to download through Metadata.
@@ -89,7 +97,7 @@ async fn requests_share_providers_but_isolate_roots_mirrors_and_failures() {
         std::fs::write(path.join(name), b"jar").unwrap();
     }
     let before = metadata.0.load(Ordering::Relaxed);
-    let records = resolver.artifacts(graph).run().await.unwrap();
+    let records = resolver.artifacts(graph).run().await.unwrap().artifacts();
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].1, path.join("lib-1.jar"));
     assert_eq!(metadata.0.load(Ordering::Relaxed), before);
@@ -97,9 +105,12 @@ async fn requests_share_providers_but_isolate_roots_mirrors_and_failures() {
         .fetch([])
         .map_resolve(|r| r.add_dependency(v1.clone()))
         .map_artifacts(|a| a.add_classifier(Classifier::sources()));
-    assert_eq!(fetch.run().await.unwrap(), [path.join("lib-1-sources.jar")]);
     assert_eq!(
-        resolver.fetch([v1]).run().await.unwrap(),
+        fetch.run().await.unwrap().into_files(),
+        [path.join("lib-1-sources.jar")]
+    );
+    assert_eq!(
+        resolver.fetch([v1]).run().await.unwrap().into_files(),
         [path.join("lib-1.jar")]
     );
 }

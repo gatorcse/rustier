@@ -40,7 +40,7 @@ HTTP transport uses `rustls` with platform root verification (no OpenSSL system 
 
 ### Resolve & Fetch Dependencies (Deterministic / Zero-Env)
 
-Use `FileCache::with_location` together with `Fetch::with_cache` (or `Resolve::with_cache`) for reproducible, environment-isolated resolution against Maven Central. Java coordinates implement `FromStr` (`"org:name:version".parse()?`), while Scala cross-version coordinates (`::` / `:::`) use `parse_dependency`. Calling `run_result()` resolves the dependency graph and downloads artifacts in a single pass:
+Use `FileCache::with_location` together with `Fetch::with_cache` (or `Resolve::with_cache`) for reproducible, environment-isolated resolution against Maven Central. Java coordinates implement `FromStr` (`"org:name:version".parse()?`), while Scala cross-version coordinates (`::` / `:::`) use `parse_dependency`. Calling `run()` resolves the dependency graph and downloads artifacts in a single pass:
 
 ```rust no_run
 use rustier::{DEFAULT_SCALA_VERSION, Fetch, FileCache, parse_dependency};
@@ -52,13 +52,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let result = Fetch::with_cache(cache)
         .add_dependency(dep)
-        .run_result()
+        .run()
         .await?;
 
-    for (module, version) in result.resolution.retained_versions() {
+    for (module, version) in result.resolution().retained_versions() {
         println!("{module}:{version}");
     }
-    println!("Fetched {} files", result.files().len());
+    println!("Fetched {} files", result.file_paths().count());
     Ok(())
 }
 ```
@@ -77,7 +77,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .add_repository(parse_repository("google")?)
         .add_dependency(dep)
         .run()
-        .await?;
+        .await?.into_files();
 
     println!("Fetched {} files", files.len());
     Ok(())
@@ -86,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Synchronous / Blocking Usage
 
-The default `blocking` feature provides synchronous wrappers without requiring a direct Tokio dependency. For example, call `let files = fetch.run_blocking()?;` to fetch artifacts. See [`Fetch::run_blocking`](https://docs.rs/rustier/latest/rustier/struct.Fetch.html#method.run_blocking) for a complete example.
+The default `blocking` feature provides synchronous wrappers without requiring a direct Tokio dependency. For example, call `let files = fetch.run_blocking()?.into_files();` to fetch artifacts. See [`Fetch::run_blocking`](https://docs.rs/rustier/latest/rustier/struct.Fetch.html#method.run_blocking) for a complete example.
 
 For async-only applications, use `rustier = { version = "0.2", default-features = false }` to disable these wrappers.
 
@@ -102,7 +102,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let env = CoursierEnv::from_env();
     let dep: Dependency = "com.google.guava:guava:33.3.1-jre".parse()?;
 
-    let files = env.fetch().add_dependency(dep).run().await?;
+    let files = env.fetch().add_dependency(dep).run().await?.into_files();
     println!("Fetched {} artifacts", files.len());
     Ok(())
 }
@@ -116,7 +116,8 @@ use rustier::{Module, Versions};
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let module: Module = "org.slf4j:slf4j-api".parse()?;
-    let versions = Versions::from_env().with_module(module).run().await?;
+    let result = Versions::from_env().with_module(module).run().await?;
+    let versions = result.versions().ok_or("every version lookup failed")?;
     println!("Latest: {}, total: {}", versions.latest, versions.available.len());
     Ok(())
 }

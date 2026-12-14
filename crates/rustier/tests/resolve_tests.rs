@@ -28,7 +28,8 @@ async fn resolve_simple_and_blocking() {
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &ResolutionParams::new());
 
     #[cfg(feature = "blocking")]
@@ -36,7 +37,8 @@ async fn resolve_simple_and_blocking() {
         let blocking_res = base_resolve()
             .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
             .run_blocking()
-            .unwrap();
+            .unwrap()
+            .into_resolution();
         assert_eq!(blocking_res.retained_versions(), res.retained_versions());
     }
 }
@@ -49,7 +51,8 @@ async fn resolve_simple_sttp_with_forced_scala_3() {
         .with_resolution_params(params.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &params);
     assert_eq!(
         version_of(&res, &mod_("org.scala-lang:scala3-library_3.0.0-RC1")),
@@ -66,7 +69,8 @@ async fn resolve_force_scala_version() {
         .with_resolution_params(params.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &params);
     assert_eq!(
         version_of(&res, &mod_("org.scala-lang:scala-library")),
@@ -84,7 +88,8 @@ async fn resolve_typelevel_scala() {
         .with_resolution_params(params.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &params);
     assert_eq!(
         version_of(&res, &mod_("org.typelevel:scala-library")),
@@ -111,7 +116,8 @@ async fn resolve_add_force_version() {
         .with_resolution_params(params.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &params);
     assert_eq!(
         version_of(&res, &mod_("com.lihaoyi:upickle_2.12")),
@@ -141,7 +147,8 @@ async fn resolve_latest_variants_and_interval_errors() {
             .add_dependencies([dep_(coord)])
             .run()
             .await
-            .unwrap();
+            .unwrap()
+            .into_resolution();
         assert_resolution_clean(&res, &ResolutionParams::new());
     }
 
@@ -150,7 +157,8 @@ async fn resolve_latest_variants_and_interval_errors() {
         .add_dependencies([dep_("com.chuusai:shapeless_2.12:LATEST")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(
         res_latest
             .root_dependencies()
@@ -165,7 +173,8 @@ async fn resolve_latest_variants_and_interval_errors() {
         .add_dependencies([dep_("com.chuusai:shapeless_2.12:RELEASE")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(
         res_release
             .root_dependencies()
@@ -180,7 +189,8 @@ async fn resolve_latest_variants_and_interval_errors() {
         .add_dependencies([dep_("com.lihaoyi:ammonite_2.12.8:latest.stable")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     let amm_ver = version_of(&res_stable, &mod_("com.lihaoyi:ammonite_2.12.8")).unwrap();
     assert_eq!(amm_ver.split('.').count(), 3);
     assert!(!amm_ver.contains('-'));
@@ -194,7 +204,8 @@ async fn resolve_latest_variants_and_interval_errors() {
         ])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res_in, &ResolutionParams::new());
 
     let err = resolve_latest
@@ -231,7 +242,8 @@ async fn resolve_exclusions_boms_and_iteration_limit() {
         .with_resolution_params(params.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &params);
     assert!(version_of(&res, &mod_("org.scala-lang:scala-reflect")).is_none());
 
@@ -246,7 +258,8 @@ async fn resolve_exclusions_boms_and_iteration_limit() {
         .add_dependencies([dep_("org.apache.logging.log4j:log4j-api")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res_bom, &ResolutionParams::new());
     assert_eq!(
         version_of(&res_bom, &mod_("org.apache.logging.log4j:log4j-api")),
@@ -457,7 +470,8 @@ async fn multipass_cached_pom_under_repo2_makes_zero_requests_to_repo1() {
         .add_dependencies([dep_("com.example:multi:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res1, &ResolutionParams::new());
     assert!(!server1.requests().is_empty());
     assert!(!server2.requests().is_empty());
@@ -482,7 +496,8 @@ async fn multipass_cached_pom_under_repo2_makes_zero_requests_to_repo1() {
         .add_dependencies([dep_("com.example:multi:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res2, &ResolutionParams::new());
     assert!(
         server1.requests().is_empty(),
@@ -527,7 +542,8 @@ async fn multipass_offline_local_only_multirepo_behavior() {
         .add_dependencies([dep_("com.example:offline-hit:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&seeded, &ResolutionParams::new());
 
     server1.reset();
@@ -544,7 +560,8 @@ async fn multipass_offline_local_only_multirepo_behavior() {
         .add_dependencies([dep_("com.example:offline-hit:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res_ok, &ResolutionParams::new());
     assert!(server1.requests().is_empty());
     assert!(server2.requests().is_empty());
@@ -631,7 +648,8 @@ async fn multipass_update_changing_refreshes_expired_metadata_and_snapshot_pom()
         .add_dependencies([dep_("com.example:snap:latest.integration")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res1, &ResolutionParams::new());
     assert_eq!(
         version_of(&res1, &mod_("com.example:dep-a")),
@@ -688,7 +706,8 @@ async fn multipass_update_changing_refreshes_expired_metadata_and_snapshot_pom()
         .add_dependencies([dep_("com.example:snap:1.0-SNAPSHOT")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res_snap, &ResolutionParams::new());
     assert_eq!(
         version_of(&res_snap, &mod_("com.example:dep-b")),
@@ -715,7 +734,8 @@ async fn multipass_update_changing_refreshes_expired_metadata_and_snapshot_pom()
         .add_dependencies([dep_("com.example:snap:latest.integration")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res_latest, &ResolutionParams::new());
     assert_eq!(
         version_of(&res_latest, &mod_("com.example:snap")),

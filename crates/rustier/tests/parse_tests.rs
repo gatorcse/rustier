@@ -179,7 +179,8 @@ async fn parse_local_directory_repository_becomes_file_url() {
         .add_dependencies([parse_dependency("com.example:local-lib:1.0.0", "2.13.16").unwrap()])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert!(res.errors().is_empty());
     assert_eq!(res.project_cache().len(), 1);
 }

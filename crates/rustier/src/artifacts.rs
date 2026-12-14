@@ -1,6 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures_util::future::join_all;
@@ -395,12 +395,12 @@ impl<C: Cache> Artifacts<C> {
     }
 
     /// Computes and downloads all artifacts from [`Self::resolutions`].
-    pub async fn run_result(&self) -> Result<ArtifactsResult, FetchError> {
-        self.run_result_for(&self.resolutions).await
+    pub async fn run(&self) -> Result<ArtifactsResult, FetchError> {
+        self.run_for(&self.resolutions).await
     }
 
     /// Computes and downloads all artifacts for an explicit slice of `resolutions`.
-    pub async fn run_result_for(
+    pub(crate) async fn run_for(
         &self,
         resolutions: &[Resolution],
     ) -> Result<ArtifactsResult, FetchError> {
@@ -477,20 +477,9 @@ impl<C: Cache> Artifacts<C> {
         })
     }
 
-    /// Downloads artifacts and returns `(Artifact, PathBuf)` pairs.
-    pub async fn run(&self) -> Result<Vec<(Artifact, PathBuf)>, FetchError> {
-        Ok(self.run_result().await?.artifacts())
-    }
-
-    /// Blocking wrapper around [`Self::run_result`].
-    #[cfg(feature = "blocking")]
-    pub fn run_result_blocking(&self) -> Result<ArtifactsResult, FetchError> {
-        block_on(self.run_result())
-    }
-
     /// Blocking wrapper around [`Self::run`].
     #[cfg(feature = "blocking")]
-    pub fn run_blocking(&self) -> Result<Vec<(Artifact, PathBuf)>, FetchError> {
+    pub fn run_blocking(&self) -> Result<ArtifactsResult, FetchError> {
         block_on(self.run())
     }
 }
@@ -589,14 +578,29 @@ async fn fetch_with_routes(
     Ok(artifacts.iter().cloned().zip(paths).collect())
 }
 
-/// Detailed result returned by [`Artifacts::run_result`].
-#[derive(Clone, Debug, Default)]
+/// Detailed result returned by [`Artifacts::run`].
+#[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ArtifactsResult {
-    pub full_detailed_artifacts: Vec<(Dependency, Publication, Artifact, Option<PathBuf>)>,
-    pub full_extra_artifacts: Vec<(Artifact, Option<PathBuf>)>,
+    full_detailed_artifacts: Vec<(Dependency, Publication, Artifact, Option<PathBuf>)>,
+    full_extra_artifacts: Vec<(Artifact, Option<PathBuf>)>,
 }
 
 impl ArtifactsResult {
+    /// Selected publications, including those with no file.
+    #[must_use]
+    pub fn full_detailed_artifacts(
+        &self,
+    ) -> &[(Dependency, Publication, Artifact, Option<PathBuf>)] {
+        &self.full_detailed_artifacts
+    }
+
+    /// Extra artifacts, including those with no file.
+    #[must_use]
+    pub fn full_extra_artifacts(&self) -> &[(Artifact, Option<PathBuf>)] {
+        &self.full_extra_artifacts
+    }
+
     #[must_use]
     pub fn full_artifacts(&self) -> Vec<(Artifact, Option<PathBuf>)> {
         let mut seen = HashSet::new();
@@ -653,17 +657,33 @@ impl ArtifactsResult {
         out
     }
 
-    #[must_use]
-    pub fn files(&self) -> Vec<PathBuf> {
+    /// Borrow each downloaded path once, in order of first appearance.
+    pub fn file_paths(&self) -> impl Iterator<Item = &Path> {
         let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for (_, path_opt) in self.full_artifacts() {
-            if let Some(path) = path_opt
-                && seen.insert(path.clone())
-            {
-                out.push(path);
-            }
-        }
-        out
+        self.full_detailed_artifacts
+            .iter()
+            .filter_map(|item| item.3.as_deref())
+            .chain(
+                self.full_extra_artifacts
+                    .iter()
+                    .filter_map(|item| item.1.as_deref()),
+            )
+            .filter(move |path| seen.insert(*path))
+    }
+
+    /// Take each downloaded path once, in order of first appearance.
+    #[must_use]
+    pub fn into_files(self) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        self.full_detailed_artifacts
+            .into_iter()
+            .filter_map(|item| item.3)
+            .chain(
+                self.full_extra_artifacts
+                    .into_iter()
+                    .filter_map(|item| item.1),
+            )
+            .filter(|path| seen.insert(path.clone()))
+            .collect()
     }
 }
