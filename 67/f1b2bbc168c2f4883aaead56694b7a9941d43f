@@ -1,0 +1,38 @@
+crates/rustier-core/src/lib.rs
+  s_9b6a4db0fcb5c4::t_33a57fbce2eaf7 108-111
+crates/rustier-core/src/resolution.rs
+  s_9b6a4db0fcb5c4::t_33a57fbce2eaf7 4,6-9,401-422,808,810-812,826,828,850,864,866,913,937-944,1047-1050,1178-1181,1261-1264,1376,2163-2166,2169-2170,2175-2185,2192,2194-2195,2198-2199,2203-2204,2212-2216,2218-2230,2232,2253
+  s_9b6a4db0fcb5c4::t_bcdd9475791b62 432,474-475,477-481,809,827,865,914,1574,1988,2186-2188,2190,2193,2197,2201-2202,2207-2211
+  s_9b6a4db0fcb5c4::t_bb330f54389bd2 423-424,2171-2174
+crates/rustier-core/tests/graph_queries_tests.rs
+  s_9b6a4db0fcb5c4::t_bcdd9475791b62 15,19,29,45,59,66,68,73,85,94,115,118,120,122,159,161,163,167-168,182,185,195-196,199,209,212,214,216,222,226,230,237,240,245,247,254,261-265,267-285,287,291,295,309,311
+  s_9b6a4db0fcb5c4::t_f06f2a571d897a 1-14,16-18,20-28,30-44,46-58,60-65,67,69-72,74-84,86-93,95-114,116-117,119,121,123-158,160,162,164-166,169-181,183-184,186-194,197-198,200-208,210-211,213,215,217-221,223-225,227-229,231-236,238-239,241-244,246,248-253,255-260,266,286,288-290,292-294,296-308,310
+crates/rustier-core/src/resolution/graph.rs
+  s_9b6a4db0fcb5c4::t_33a57fbce2eaf7 1-4,6-31,34-91,93-119,121-178,182-183,185,187-197,199-208,211-267,269-271,273-307,309-318
+  s_9b6a4db0fcb5c4::t_6f1431369669c6 5,32-33,92,120,179-181,184,186,198,209-210,268,272,308
+docs/graph-queries.md
+  s_9b6a4db0fcb5c4::t_bcdd9475791b62 69-71
+  s_9b6a4db0fcb5c4::t_060fbbb5537af6 1-68,72-74
+crates/rustier/src/rule.rs
+  s_9b6a4db0fcb5c4::t_e60a83dccc9e55 395,507
+crates/rustier/tests/seeded_resolution_tests.rs
+  s_9b6a4db0fcb5c4::t_d50d19ccce5168 223-245
+docs/resolution-inputs.md
+  s_9b6a4db0fcb5c4::t_9d3997b2539b1e 18-22,54-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "67f1b2bbc168c2f4883aaead56694b7a9941d43f",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
