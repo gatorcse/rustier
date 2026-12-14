@@ -84,7 +84,7 @@ impl<C: MetadataCache> Versions<C> {
         self.module.as_ref()
     }
 
-    crate::repositories::repository_methods!();
+    crate::repositories::repository_methods!(sources);
 
     #[must_use]
     pub fn with_new_cache<C2: MetadataCache>(self, cache: C2) -> Versions<C2> {

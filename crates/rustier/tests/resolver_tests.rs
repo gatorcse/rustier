@@ -162,7 +162,7 @@ fn repository_inputs_and_mirror_precedence_are_consistent() {
             .versions("demo:lib".parse().unwrap())
             .final_repositories()
             .unwrap(),
-        fetch.resolve_builder().final_repositories().unwrap(),
+        fetch.final_repositories().unwrap(),
     ] {
         assert_eq!(
             repos[0].as_maven().unwrap().root_url(),

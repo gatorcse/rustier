@@ -35,7 +35,7 @@ pub type BatchFetcher = Arc<
 pub struct Resolve<C = FileCache> {
     cache: C,
     dependencies: Vec<Dependency>,
-    sources: RepositoryConfig,
+    pub(crate) sources: RepositoryConfig,
     resolution_params: ResolutionParams,
     map_dependencies: Option<DependencyMapFn>,
     boms: Vec<BomDependency>,
@@ -118,7 +118,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         &self.dependencies
     }
 
-    crate::repositories::repository_methods!();
+    crate::repositories::repository_methods!(sources);
 
     #[must_use]
     pub fn resolution_params(&self) -> &ResolutionParams {

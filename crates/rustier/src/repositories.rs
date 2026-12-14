@@ -221,11 +221,19 @@ impl RepositoryConfig {
 
 // Keep the fluent API inherent on each builder. Callers need no extension trait.
 macro_rules! repository_methods {
-    () => {
+    ($($field:ident).+) => {
+        fn sources(&self) -> &$crate::repositories::RepositoryConfig {
+            &self.$($field).+
+        }
+
+        fn sources_mut(&mut self) -> &mut $crate::repositories::RepositoryConfig {
+            &mut self.$($field).+
+        }
+
         /// The configured repositories before mirror replacement.
         #[must_use]
         pub fn repositories(&self) -> &[std::sync::Arc<dyn $crate::Repository>] {
-            &self.sources.repositories
+            &self.sources().repositories
         }
 
         /// Replaces the repository list in declaration order.
@@ -236,21 +244,21 @@ macro_rules! repository_methods {
             mut self,
             repos: impl IntoIterator<Item = impl $crate::repositories::IntoRepository>,
         ) -> Self {
-            self.sources.repositories.clear();
+            self.sources_mut().repositories.clear();
             self.add_repositories(repos)
         }
 
         /// Clears the repository list without changing any mirrors.
         #[must_use]
         pub fn no_repositories(mut self) -> Self {
-            self.sources.repositories.clear();
+            self.sources_mut().repositories.clear();
             self
         }
 
         /// Appends one concrete repository.
         #[must_use]
         pub fn add_repository(mut self, repo: impl $crate::Repository + 'static) -> Self {
-            self.sources.repositories.push(std::sync::Arc::new(repo));
+            self.sources_mut().repositories.push(std::sync::Arc::new(repo));
             self
         }
 
@@ -260,7 +268,7 @@ macro_rules! repository_methods {
             mut self,
             repos: impl IntoIterator<Item = impl $crate::repositories::IntoRepository>,
         ) -> Self {
-            self.sources.repositories.extend(
+            self.sources_mut().repositories.extend(
                 repos
                     .into_iter()
                     .map($crate::repositories::IntoRepository::into_repository),
@@ -271,7 +279,7 @@ macro_rules! repository_methods {
         /// Direct mirrors, before loading any configuration files.
         #[must_use]
         pub fn mirrors(&self) -> &[$crate::Mirror] {
-            &self.sources.mirrors
+            &self.sources().mirrors
         }
 
         /// Clears both direct mirrors and mirror files.
@@ -283,8 +291,8 @@ macro_rules! repository_methods {
         /// Replaces direct mirrors and clears mirror files.
         #[must_use]
         pub fn with_mirrors(mut self, mirrors: impl IntoIterator<Item = $crate::Mirror>) -> Self {
-            self.sources.mirrors = mirrors.into_iter().collect();
-            self.sources.mirror_conf_files.clear();
+            self.sources_mut().mirrors = mirrors.into_iter().collect();
+            self.sources_mut().mirror_conf_files.clear();
             self
         }
 
@@ -297,14 +305,14 @@ macro_rules! repository_methods {
         /// Appends direct mirrors in declaration order.
         #[must_use]
         pub fn add_mirrors(mut self, mirrors: impl IntoIterator<Item = $crate::Mirror>) -> Self {
-            self.sources.mirrors.extend(mirrors);
+            self.sources_mut().mirrors.extend(mirrors);
             self
         }
 
         /// Mirror files loaded after direct mirrors.
         #[must_use]
         pub fn mirror_conf_files(&self) -> &[$crate::MirrorConfFile] {
-            &self.sources.mirror_conf_files
+            &self.sources().mirror_conf_files
         }
 
         /// Replaces mirror files, retaining direct mirrors.
@@ -313,7 +321,7 @@ macro_rules! repository_methods {
             mut self,
             files: impl IntoIterator<Item = $crate::MirrorConfFile>,
         ) -> Self {
-            self.sources.mirror_conf_files = files.into_iter().collect();
+            self.sources_mut().mirror_conf_files = files.into_iter().collect();
             self
         }
 
@@ -323,20 +331,20 @@ macro_rules! repository_methods {
             mut self,
             files: impl IntoIterator<Item = $crate::MirrorConfFile>,
         ) -> Self {
-            self.sources.mirror_conf_files.extend(files);
+            self.sources_mut().mirror_conf_files.extend(files);
             self
         }
 
         /// Loads direct mirrors followed by the configured files.
         pub fn all_mirrors(&self) -> Result<Vec<$crate::Mirror>, $crate::MirrorError> {
-            self.sources.all_mirrors()
+            self.sources().all_mirrors()
         }
 
         /// Applies the first matching mirror and preserves source order.
         pub fn final_repositories(
             &self,
         ) -> Result<Vec<std::sync::Arc<dyn $crate::Repository>>, $crate::MirrorError> {
-            self.sources.final_repositories()
+            self.sources().final_repositories()
         }
     };
 }

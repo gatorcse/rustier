@@ -79,7 +79,7 @@ impl<MC: MetadataCache, AC: Cache> Resolver<MC, AC> {
         }
     }
 
-    crate::repositories::repository_methods!();
+    crate::repositories::repository_methods!(sources);
 
     /// Returns the defaults inherited by new resolution and fetch requests.
     #[must_use]
