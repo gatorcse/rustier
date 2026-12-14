@@ -21,6 +21,7 @@ use crate::defaults::{
 use crate::error::ResolutionError;
 use crate::params::ResolutionParams;
 use crate::repositories::RepositoryConfig;
+use crate::routing::{Lookup, Prepared};
 use crate::rule::{Rule, RuleOutcome, RuleResolution, UnsatisfiedRule};
 
 /// Async batch fetcher hook used by [`Resolve::with_transform_fetcher`].
@@ -561,7 +562,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         }
     }
 
-    fn build_fetcher(&self, repos: Vec<Arc<dyn Repository>>) -> BatchFetcher
+    fn build_fetcher(&self, repos: Prepared) -> BatchFetcher
     where
         C: Clone,
     {
@@ -571,12 +572,17 @@ impl<C: MetadataCache + 'static> Resolve<C> {
             let cache = cache.clone();
             Box::pin(async move {
                 let futs = batch.into_iter().map(|(module, constraint)| {
-                    let repos = repos.clone();
+                    let repos: Result<Vec<Arc<dyn Repository>>, _> =
+                        repos.select(&module, Lookup::Project(&constraint));
                     let cache = cache.clone();
                     async move {
-                        let outcome =
-                            ResolutionProcess::fetch_one(&repos, &module, &constraint, &cache)
-                                .await;
+                        let outcome = match repos {
+                            Ok(repos) => {
+                                ResolutionProcess::fetch_one(&repos, &module, &constraint, &cache)
+                                    .await
+                            }
+                            Err(denied) => Err(vec![denied]),
+                        };
                         ((module, constraint), outcome)
                     }
                 });
@@ -609,7 +615,8 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         C: Clone,
     {
         let repos = self
-            .final_repositories()
+            .sources
+            .prepared()
             .map_err(|source| ResolutionError::MirrorError {
                 resolution: Box::new(self.initial_resolution()),
                 source,

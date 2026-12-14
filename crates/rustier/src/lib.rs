@@ -88,6 +88,7 @@ pub mod print;
 pub mod repositories;
 mod resolve;
 mod resolver;
+pub mod routing;
 pub mod rule;
 mod tree;
 mod versions_query;

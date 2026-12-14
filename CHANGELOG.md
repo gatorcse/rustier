@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Leaner async/blocking features**: Narrowed `rustier-cache` `tokio` features and moved synchronous `*_blocking` wrappers in `rustier` behind a default-enabled `blocking` feature.
 
 ### Added
+- **Logical repository routing** — Configure optional per-request routing on `Resolver`, `Resolve`, `Fetch` or `Versions` with `with_routing`. Use `rustier::routing` for source IDs, mirror aliases, origin queries and typed lookup outcomes.
 - **Reusable resolver** — `rustier::Resolver` starts independent resolve, fetch, versions and artifact requests using shared providers. Use `Resolver::with_caches` for separate metadata and binary providers, and `Fetch::map_resolve` or `Fetch::map_artifacts` to customize an individual step.
 - **Shared host backoff** — `rustier_cache::HostThrottle` and `FileCache::with_host_throttle` are available without `test-util`. Share an `Arc<HostThrottle>` across independently configured caches using `HostThrottle::default()` or an explicit policy via `HostThrottle::new(...)`.
 

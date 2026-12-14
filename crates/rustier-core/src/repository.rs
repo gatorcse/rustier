@@ -48,6 +48,12 @@ pub trait ArtifactSource: fmt::Debug + Send + Sync {
         None
     }
 
+    /// Optional request-specific metadata supplied by an adapter. The solver treats
+    /// this context as opaque and never uses it to identify repositories.
+    fn context(&self) -> Option<&(dyn Any + Send + Sync)> {
+        None
+    }
+
     /// Returns publications and artifacts for `dependency` / `project`.
     fn artifacts(
         &self,
@@ -143,6 +149,11 @@ impl From<Arc<dyn ArtifactSource>> for ArtifactSourceRef {
 pub trait ArtifactFetch: Send + Sync {
     /// Fetches textual metadata (POM, `maven-metadata.xml`, directory listing) for `artifact`.
     fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>>;
+
+    /// Active zero-based pass when resolution pins this fetcher to one policy.
+    fn current_pass(&self) -> Option<usize> {
+        None
+    }
 
     /// Returns the number of sequential fetch passes (such as cache policy tiers) to try
     /// across repositories before failing.

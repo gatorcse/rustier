@@ -13,6 +13,7 @@ use rustier_core::{
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::error::FetchError;
+use crate::routing::{PublicationPlan, PublicationRoutes};
 
 pub type ExtraArtifactsFn =
     Arc<dyn Fn(&[(Dependency, Publication, Artifact)]) -> Vec<Artifact> + Send + Sync>;
@@ -403,23 +404,28 @@ impl<C: Cache> Artifacts<C> {
         &self,
         resolutions: &[Resolution],
     ) -> Result<ArtifactsResult, FetchError> {
-        let mut items: Vec<(Dependency, Publication, Artifact)> = resolutions
-            .iter()
-            .flat_map(|r| {
-                Self::resolution_artifacts(
-                    r,
-                    &self.classifiers,
-                    self.main_artifacts,
-                    self.artifact_types.as_ref(),
-                    self.classpath_order,
-                )
-            })
-            .collect();
+        let mut items = Vec::new();
+        let mut plan = PublicationPlan::default();
+        let routed = PublicationPlan::needed(resolutions);
+        for resolution in resolutions {
+            let mut selected = Self::resolution_artifacts(
+                resolution,
+                &self.classifiers,
+                self.main_artifacts,
+                self.artifact_types.as_ref(),
+                self.classpath_order,
+            );
+            if routed {
+                plan.select(resolution, &mut selected)?;
+            }
+            items.extend(selected);
+        }
 
         for transform in &self.transform_artifacts {
             items = transform(items);
         }
 
+        let routes = plan.finish(&items);
         let mut by_artifact: HashMap<Artifact, Vec<(Dependency, Publication)>> = HashMap::new();
         for (dep, pub0, art) in &items {
             let list = by_artifact.entry(art.clone()).or_default();
@@ -444,7 +450,8 @@ impl<C: Cache> Artifacts<C> {
             }
         }
 
-        let fetched = fetch_artifacts(&all_artifacts, &self.cache, &self.other_caches).await?;
+        let fetched =
+            fetch_with_routes(&all_artifacts, &self.cache, &self.other_caches, &routes).await?;
 
         let mut full_detailed = Vec::new();
         let mut full_extra = Vec::new();
@@ -513,6 +520,21 @@ pub async fn fetch_artifacts(
     cache: &dyn Cache,
     other_caches: &[Arc<dyn Cache>],
 ) -> Result<Vec<(Artifact, Option<PathBuf>)>, FetchError> {
+    fetch_with_routes(
+        artifacts,
+        cache,
+        other_caches,
+        &PublicationRoutes::default(),
+    )
+    .await
+}
+
+async fn fetch_with_routes(
+    artifacts: &[Artifact],
+    cache: &dyn Cache,
+    other_caches: &[Arc<dyn Cache>],
+    routes: &PublicationRoutes,
+) -> Result<Vec<(Artifact, Option<PathBuf>)>, FetchError> {
     if artifacts.is_empty() {
         return Ok(Vec::new());
     }
@@ -537,6 +559,7 @@ pub async fn fetch_artifacts(
                     .into_iter()
                     .map(|i| async move { (i, current_cache.file(&artifacts[i]).await) });
                 for (i, result) in join_all(futs).await {
+                    routes.record(&artifacts[i], idx, result.as_ref().map(|_| ()));
                     match result {
                         Ok(path) => paths[i] = Some(path),
                         Err(err)
