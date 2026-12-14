@@ -1,0 +1,35 @@
+crates/rustier/tests/differential_tests.rs
+  s_9b6a4db0fcb5c4::t_75ed4f8a45adf9 1-2
+crates/rustier/tests/classpath_order_tests.rs
+  s_9b6a4db0fcb5c4::t_75ed4f8a45adf9 651-652,666-667,685-686,705-706,725-726,742-743,759-760,775-776,784-785,802-803,822-823,842-843,864-865
+.github/workflows/ci.yml
+  s_9b6a4db0fcb5c4::t_75ed4f8a45adf9 87-94
+crates/rustier/tests/fetch_and_artifacts_tests.rs
+  s_9b6a4db0fcb5c4::t_75ed4f8a45adf9 3,6,9,374,377-380
+crates/rustier/tests/env_isolation_tests.rs
+  s_9b6a4db0fcb5c4::t_75ed4f8a45adf9 15,161-162,182,249-250,317-318,326-327,340-341,348-349,362,393-394,413-414,454-455,474-475,481-482,488-489,497-498,509-510,602-603,618-619,626-627,634-635
+crates/rustier/tests/resolve_tests.rs
+  s_9b6a4db0fcb5c4::t_75ed4f8a45adf9 34-41
+crates/rustier/tests/versions_tests.rs
+  s_9b6a4db0fcb5c4::t_75ed4f8a45adf9 7,30,33-34
+README.md
+  s_9b6a4db0fcb5c4::t_c2e38e96466616 89,91
+crates/rustier/src/fetch.rs
+  s_9b6a4db0fcb5c4::t_bf6f03389f1f95 430-445
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "720b21ad63343860e0104d0687bd017368fb6745",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
