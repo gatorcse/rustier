@@ -309,6 +309,31 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         self
     }
 
+    /// Requests a classifier across the resolved dependencies.
+    ///
+    /// With [`MainArtifacts::Auto`], requesting any classifier excludes main
+    /// artifacts. Only `sources` and `javadoc` add types to the automatic filter.
+    /// A request for `tests` or `linux` alone therefore returns an empty list
+    /// even if the JAR exists. Select the matching Maven type or call
+    /// [`Self::all_artifact_types`]. See [`Artifacts::add_classifier`] for the
+    /// equivalent operation on an existing resolution.
+    ///
+    /// ```no_run
+    /// use rustier::{Classifier, Fetch, Type};
+    ///
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// let fetch = Fetch::new().add_dependency("demo:root:1".parse()?);
+    /// let tests = fetch.clone()
+    ///     .add_classifier(Classifier::tests())
+    ///     .add_artifact_type(Type::test_jar())
+    ///     .run().await?;
+    /// let linux = fetch
+    ///     .add_classifier(Classifier::new("linux"))
+    ///     .all_artifact_types()
+    ///     .run().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn add_classifier(mut self, classifier: Classifier) -> Self {
         self.artifacts = self.artifacts.add_classifier(classifier);
@@ -336,6 +361,8 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         self
     }
 
+    /// Adds to the explicit type filter. The first explicit type replaces the
+    /// inferred defaults. See [`Self::add_classifier`] for an example.
     #[must_use]
     pub fn add_artifact_type(mut self, artifact_type: Type) -> Self {
         self.artifacts = self.artifacts.add_artifact_type(artifact_type);
@@ -351,6 +378,8 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         self
     }
 
+    /// Accepts all publication types for the selected classifiers and main
+    /// artifact policy. See [`Self::add_classifier`] for examples.
     #[must_use]
     pub fn all_artifact_types(mut self) -> Self {
         self.artifacts = self.artifacts.all_artifact_types();
