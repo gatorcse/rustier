@@ -1,0 +1,78 @@
+crates/rustier/tests/metadata_cache_tests.rs
+  s_9b6a4db0fcb5c4::t_e89bdd5653ea73 202-204
+  s_9b6a4db0fcb5c4::t_60d3ecf110358f 90-91,147,170,175-180,192-201,205-209
+crates/rustier/tests/execution_tests.rs
+  s_9b6a4db0fcb5c4::t_69486ac949d106 1-4,6-8,10-11,31,33,36,40,45
+  s_9b6a4db0fcb5c4::t_e89bdd5653ea73 28-30
+  s_9b6a4db0fcb5c4::t_651691c70fb93d 5,9,12-27,32,34-35,37-39,41-44
+README.md
+  s_9b6a4db0fcb5c4::t_4576b9f16258d6 43,55,58,61,80,89,105,119-123
+crates/rustier/src/artifacts.rs
+  s_9b6a4db0fcb5c4::t_2bfd582f9b17f9 3,398-399,403,482,581-583,585-586,590-603,660-674,676,678-687
+crates/rustier/src/fetch.rs
+  s_9b6a4db0fcb5c4::t_7730aed9c2277a 3,20-21,372-374,376,379-380,395,402,407-409,411-412,416,418-419,422,424-425,428,430-431,434-436,439,441-442,445,447-448
+crates/rustier/src/lib.rs
+  s_9b6a4db0fcb5c4::t_c43d4c5f0fabb3 64,70,122
+crates/rustier/src/resolve.rs
+  s_9b6a4db0fcb5c4::t_8e7257698f7c3a 606,637-640,661-663,667,669,671-683,686-701
+crates/rustier/src/resolver.rs
+  s_9b6a4db0fcb5c4::t_ab1590edad3a98 24,26
+crates/rustier/src/versions_query.rs
+  s_9b6a4db0fcb5c4::t_04985a723f9fc5 106-111,130,139,144,146,148,152-163
+crates/rustier/tests/classifier_selection_tests.rs
+  s_9b6a4db0fcb5c4::t_7f5aaa628cce51 31,38-43,50,58-59,68-69,73-78,83,88,91,98,101,111-114,117,126-127
+crates/rustier/tests/classpath_order_tests.rs
+  s_9b6a4db0fcb5c4::t_227601b61bc43f 417-418,445-446,480-481,503-504,518-519,539-540,547-548,562-563,571-572,586-587,641-642,679-680,699-700,720-721,741-742,759-760,777-778,794-795,822-823,843-844,864-865,887-888
+crates/rustier/tests/differential_tests.rs
+  s_9b6a4db0fcb5c4::t_8aea85459eef65 110,114,124,555-556,584-585,617-618,684,687,702,704,775-776,824,826-827,842,860-861,912,914-915,952,954-955,969-970,1034,1037,1074,1077,1091-1092
+crates/rustier/tests/env_isolation_tests.rs
+  s_9b6a4db0fcb5c4::t_ccc7629a7c11ea 251-252,320-321,330-331,345-346,399-400,420-421,462-463,483-484,491-492,499-500,509-510,522-523,632-633,641-642,650-651
+crates/rustier/tests/fetch_and_artifacts_tests.rs
+  s_9b6a4db0fcb5c4::t_cd77086fe68bab 22,25,34,37,49,52,63,66,69,79,82,93,96,109,112,118,121,139,143,201,205,213-218,231-232,239-240,246-247,264-265,279-280,312-313,327-328,333-334,361-362,436-437,441-442,451-452,467-468
+crates/rustier/tests/mirror_tests.rs
+  s_9b6a4db0fcb5c4::t_86b0b66b94f644 154-155,178-179,269-270,386-387,393,396-398
+crates/rustier/tests/parse_tests.rs
+  s_9b6a4db0fcb5c4::t_f53002a8ac4a5c 182-183
+crates/rustier/tests/resolve_rules_tests.rs
+  s_9b6a4db0fcb5c4::t_2b419fcae49761 115-116,143-144,272-273,426-427,448-449,470-471,491,493-494,521,523-524
+crates/rustier/tests/resolve_tests.rs
+  s_9b6a4db0fcb5c4::t_a37bb80313bbf4 31-32,40-41,54-55,72-73,91-92,119-120,150-151,160-161,176-177,192-193,207-208,245-246,261-262,473-474,499-500,545-546,563-564,651-652,709-710,737-738
+crates/rustier/tests/resolver_tests.rs
+  s_9b6a4db0fcb5c4::t_8df501ef204952 71,74,79,82-90,100,109-113
+crates/rustier/tests/routing_tests.rs
+  s_9b6a4db0fcb5c4::t_13bb41eccfb241 149-150,177-178,216,219-220,280-281,334-335,394,396-405,449-450,509
+crates/rustier/tests/seeded_resolution_tests.rs
+  s_9b6a4db0fcb5c4::t_94da63af3b702e 45,51-52,68-69,167,192,246,249-253,266,274,276-277,301,322
+crates/rustier/tests/tree_tests.rs
+  s_9b6a4db0fcb5c4::t_1c950256f195ec 85-86,128-129
+crates/rustier/tests/versions_tests.rs
+  s_9b6a4db0fcb5c4::t_21c434df5f5a96 15,17-18,90-91,108,146,152-155,158,167-170,173,181-182
+CHANGELOG.md
+  s_6e7d09311c1fc5::t_104f3d36497089 11
+docs/execution.md
+  s_6e7d09311c1fc5::t_24832dff220e9c 1-29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "47f7a752b73644ac1275f2bcac5fc3fea4b93d67",
+  "prompts": {},
+  "sessions": {
+    "s_6e7d09311c1fc5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27611-12b6-76f3-979b-68cb0b2435fb",
+        "model": "unknown"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    },
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
