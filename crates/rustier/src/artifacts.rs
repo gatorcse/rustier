@@ -186,6 +186,33 @@ impl<C: Cache> Artifacts<C> {
         self
     }
 
+    /// Requests a classifier from each resolved dependency. The type filter
+    /// still applies after publication selection, just as in Coursier.
+    ///
+    /// [`MainArtifacts::Auto`] drops the main artifacts and their default types
+    /// when any classifier is requested. Only `sources` and `javadoc` add their
+    /// own default types. For an ordinary Maven JAR, select [`Type::test_jar`]
+    /// for `tests` or [`Type::jar`] for a custom classifier like `linux`.
+    /// [`Self::all_artifact_types`] disables the type filter. Use
+    /// [`MainArtifacts::Include`] to request the main JAR as well.
+    ///
+    /// ```no_run
+    /// use rustier::{Artifacts, Classifier, MainArtifacts, Resolution, Type};
+    ///
+    /// # async fn example(resolution: Resolution) -> Result<(), Box<dyn std::error::Error>> {
+    /// let artifacts = Artifacts::new().with_resolution(resolution);
+    /// let linux = artifacts.clone()
+    ///     .add_classifier(Classifier::new("linux"))
+    ///     .add_artifact_type(Type::jar())
+    ///     .run().await?;
+    /// let main_and_tests = artifacts
+    ///     .add_classifier(Classifier::tests())
+    ///     .with_main_artifacts(MainArtifacts::Include)
+    ///     .all_artifact_types()
+    ///     .run().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn add_classifier(mut self, classifier: Classifier) -> Self {
         self.classifiers.insert(classifier);
@@ -213,6 +240,9 @@ impl<C: Cache> Artifacts<C> {
         self
     }
 
+    /// Adds a type to the explicit filter. The first explicit type replaces
+    /// all [automatic types](Self::default_types), including those for sources,
+    /// Javadoc and main artifacts.
     #[must_use]
     pub fn add_artifact_type(mut self, artifact_type: Type) -> Self {
         self.artifact_types
@@ -231,6 +261,8 @@ impl<C: Cache> Artifacts<C> {
         self
     }
 
+    /// Disables type filtering while preserving the classifier selection
+    /// and [`MainArtifacts`] policy. See [`Self::add_classifier`] for examples.
     #[must_use]
     pub fn all_artifact_types(mut self) -> Self {
         let mut set = BTreeSet::new();
