@@ -1,27 +1,29 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures_util::future::join_all;
 use rustier_cache::FileCache;
 use rustier_core::{
-    Artifact, Classifier, Dependency, Publication, Resolution, Type, default_types,
+    Artifact, Classifier, Dependency, Project, Publication, Resolution, Type, default_types,
 };
 
 #[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, with_logger};
 use crate::error::FetchError;
-use crate::routing::{PublicationPlan, PublicationRoutes};
+use crate::publications::{
+    ArtifactRecord, ArtifactsResult, ExtraArtifact, FileOutcome, Omission, PublicationInfo,
+    RequestId, SelectedPublication, Sibling, TransferAttempt,
+};
+use crate::routing::{Observer, PublicationRoutes, route_publication};
 
-pub type ExtraArtifactsFn =
-    Arc<dyn Fn(&[(Dependency, Publication, Artifact)]) -> Vec<Artifact> + Send + Sync>;
-pub type TransformArtifactsFn = Arc<
-    dyn Fn(Vec<(Dependency, Publication, Artifact)>) -> Vec<(Dependency, Publication, Artifact)>
-        + Send
-        + Sync,
->;
+type SiblingsFn = Arc<dyn Fn(&SelectedPublication) -> Vec<Sibling> + Send + Sync>;
+
+pub type ExtraArtifactsFn = Arc<dyn Fn(&[SelectedPublication]) -> Vec<ExtraArtifact> + Send + Sync>;
+pub type TransformArtifactsFn =
+    Arc<dyn Fn(Vec<SelectedPublication>) -> Vec<SelectedPublication> + Send + Sync>;
 
 /// Controls whether main (non-classifier) artifacts are fetched alongside classifiers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -56,6 +58,7 @@ pub struct Artifacts<C = FileCache> {
     main_artifacts: MainArtifacts,
     artifact_types: Option<BTreeSet<Type>>,
     other_caches: Vec<Arc<dyn Cache>>,
+    siblings: Vec<SiblingsFn>,
     extra_artifacts: Vec<ExtraArtifactsFn>,
     transform_artifacts: Vec<TransformArtifactsFn>,
     classpath_order: bool,
@@ -110,6 +113,7 @@ impl<C: Cache> Artifacts<C> {
             main_artifacts: MainArtifacts::Auto,
             artifact_types: None,
             other_caches: Vec::new(),
+            siblings: Vec::new(),
             extra_artifacts: Vec::new(),
             transform_artifacts: Vec::new(),
             classpath_order: true,
@@ -160,6 +164,7 @@ impl<C: Cache> Artifacts<C> {
             main_artifacts: self.main_artifacts,
             artifact_types: self.artifact_types,
             other_caches: self.other_caches,
+            siblings: self.siblings,
             extra_artifacts: self.extra_artifacts,
             transform_artifacts: self.transform_artifacts,
             classpath_order: self.classpath_order,
@@ -278,10 +283,45 @@ impl<C: Cache> Artifacts<C> {
         self
     }
 
+    /// Adds explicit siblings immediately after each selected publication.
+    /// The callback is invoked once per eligible transformed selection and
+    /// never recursively on its own results.
+    ///
+    /// ```no_run
+    /// use rustier::{Classifier, Extension, Resolver, Sibling, Type};
+    /// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+    /// let result = Resolver::new()
+    ///     .fetch(["com.example:engine:1.0".parse()?])
+    ///     .add_siblings(|item| {
+    ///         if item.info.dependency.module.name.as_str() == "engine"
+    ///             && item.info.publication.classifier.is_empty() {
+    ///             vec![Sibling::new(Classifier::new("linux"), Type::jar(), Extension::jar()).optional()]
+    ///         } else {
+    ///             Vec::new()
+    ///         }
+    ///     })
+    ///     .run().await?;
+    /// for record in result.artifacts().records() {
+    ///     if let Some(parent) = record.parent {
+    ///         assert!(result.artifacts().record(parent).is_some());
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn add_siblings(
+        mut self,
+        select: impl Fn(&SelectedPublication) -> Vec<Sibling> + Send + Sync + 'static,
+    ) -> Self {
+        self.siblings.push(Arc::new(select));
+        self
+    }
+
     #[must_use]
     pub fn add_extra_artifacts<F>(mut self, f: F) -> Self
     where
-        F: Fn(&[(Dependency, Publication, Artifact)]) -> Vec<Artifact> + Send + Sync + 'static,
+        F: Fn(&[SelectedPublication]) -> Vec<ExtraArtifact> + Send + Sync + 'static,
     {
         self.extra_artifacts.push(Arc::new(f));
         self
@@ -302,10 +342,7 @@ impl<C: Cache> Artifacts<C> {
     #[must_use]
     pub fn add_transform_artifacts<F>(mut self, f: F) -> Self
     where
-        F: Fn(Vec<(Dependency, Publication, Artifact)>) -> Vec<(Dependency, Publication, Artifact)>
-            + Send
-            + Sync
-            + 'static,
+        F: Fn(Vec<SelectedPublication>) -> Vec<SelectedPublication> + Send + Sync + 'static,
     {
         self.transform_artifacts.push(Arc::new(f));
         self
@@ -345,7 +382,9 @@ impl<C: Cache> Artifacts<C> {
         types
     }
 
-    /// Computes `(Dependency, Publication, Artifact)` triples for a single [`Resolution`].
+    /// Derives ordered publication records for one resolution without downloading.
+    /// Request IDs are scoped to this selection. A full execution also applies
+    /// routing, transforms, sibling requests and extras.
     #[must_use]
     pub fn resolution_artifacts(
         resolution: &Resolution,
@@ -353,35 +392,40 @@ impl<C: Cache> Artifacts<C> {
         main_artifacts: MainArtifacts,
         artifact_types: Option<&BTreeSet<Type>>,
         classpath_order: bool,
-    ) -> Vec<(Dependency, Publication, Artifact)> {
-        let main0 = main_artifacts.resolve(!classifiers.is_empty());
-        let types0 = artifact_types
+    ) -> Vec<SelectedPublication> {
+        let main = main_artifacts.resolve(!classifiers.is_empty());
+        let types = artifact_types
             .cloned()
             .unwrap_or_else(|| Self::default_types(classifiers, main_artifacts));
-
-        let mut combined = if main0 {
+        let mut combined = if main {
             resolution.dependency_artifacts(None, classpath_order)
         } else {
             Vec::new()
         };
-
         if !classifiers.is_empty() {
-            let class_vec: Vec<Classifier> = classifiers.iter().cloned().collect();
-            combined.extend(resolution.dependency_artifacts(Some(&class_vec), classpath_order));
+            let classifiers: Vec<_> = classifiers.iter().cloned().collect();
+            combined.extend(resolution.dependency_artifacts(Some(&classifiers), classpath_order));
         }
-
-        for (dep, pub0, _) in &mut combined {
-            dep.publication.classifier = pub0.classifier.clone();
-        }
-
-        if types0.contains(&Type::all()) {
-            combined
-        } else {
-            combined
-                .into_iter()
-                .filter(|(_, pub0, _)| types0.contains(&pub0.ty))
-                .collect()
-        }
+        combined
+            .into_iter()
+            .filter(|(_, publication, _)| {
+                types.contains(&Type::all()) || types.contains(&publication.ty)
+            })
+            .enumerate()
+            .map(|(index, (mut dependency, publication, artifact))| {
+                dependency.publication.classifier = publication.classifier.clone();
+                let (_, project) =
+                    &resolution.project_cache()[&dependency.module_version_constraint()];
+                SelectedPublication {
+                    info: PublicationInfo::new(project, dependency, publication),
+                    artifact,
+                    request: RequestId(index),
+                    resolution: 0,
+                    denied: false,
+                    observer: None,
+                }
+            })
+            .collect()
     }
 
     /// Partitions `artifacts` into groups with unique URLs per group so duplicate URLs are
@@ -405,76 +449,91 @@ impl<C: Cache> Artifacts<C> {
         resolutions: &[Resolution],
     ) -> Result<ArtifactsResult, FetchError> {
         let mut items = Vec::new();
-        let mut plan = PublicationPlan::default();
-        let routed = PublicationPlan::needed(resolutions);
-        for resolution in resolutions {
-            let mut selected = Self::resolution_artifacts(
+        let mut denied = Vec::new();
+        let mut next = 0;
+        let mut allocate = || {
+            let id = RequestId(next);
+            next += 1;
+            id
+        };
+        for (index, resolution) in resolutions.iter().enumerate() {
+            for mut item in Self::resolution_artifacts(
                 resolution,
                 &self.classifiers,
                 self.main_artifacts,
                 self.artifact_types.as_ref(),
                 self.classpath_order,
-            );
-            if routed {
-                plan.select(resolution, &mut selected)?;
-            }
-            items.extend(selected);
-        }
-
-        for transform in &self.transform_artifacts {
-            items = transform(items);
-        }
-
-        let routes = plan.finish(&items);
-        let mut by_artifact: HashMap<Artifact, Vec<(Dependency, Publication)>> = HashMap::new();
-        for (dep, pub0, art) in &items {
-            let list = by_artifact.entry(art.clone()).or_default();
-            let pair = (dep.clone(), pub0.clone());
-            if !list.contains(&pair) {
-                list.push(pair);
-            }
-        }
-
-        let mut all_artifacts: Vec<Artifact> = Vec::new();
-        let mut seen = HashSet::new();
-        for (_, _, art) in &items {
-            if seen.insert(art.clone()) {
-                all_artifacts.push(art.clone());
-            }
-        }
-        for extra_fn in &self.extra_artifacts {
-            for art in extra_fn(&items) {
-                if seen.insert(art.clone()) {
-                    all_artifacts.push(art);
+            ) {
+                item.request = allocate();
+                item.resolution = index;
+                route_publication(resolution, &mut item);
+                if item.denied {
+                    denied.push(item)
+                } else {
+                    items.push(item)
                 }
             }
         }
+        // Denials must never reach transforms. Edited artifacts preserve their
+        // logical source. A duplicated item receives its own request identity.
+        if !items.is_empty() {
+            for transform in &self.transform_artifacts {
+                items = transform(items);
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut copies = HashMap::new();
+        for item in &mut items {
+            if !seen.insert(item.request) {
+                let copy = allocate();
+                copies.insert(copy, item.request);
+                item.request = copy;
+            }
+        }
+        let extras: Vec<_> = self
+            .extra_artifacts
+            .iter()
+            .flat_map(|f| f(&items))
+            .collect();
+        // Keep policy omissions at their original logical slots without
+        // disturbing the transform's chosen order for eligible publications.
+        if !denied.is_empty() {
+            let mut merged = Vec::with_capacity(items.len() + denied.len());
+            let mut omissions = denied.into_iter().peekable();
+            for item in items {
+                let original = copies.get(&item.request).unwrap_or(&item.request);
+                while let Some(skipped) = omissions.next_if(|d| d.request.0 < original.0) {
+                    merged.push(skipped);
+                }
+                merged.push(item);
+            }
+            merged.extend(omissions);
+            items = merged;
+        }
 
-        let fetched =
-            fetch_with_routes(&all_artifacts, &self.cache, &self.other_caches, &routes).await?;
-
-        let mut full_detailed = Vec::new();
-        let mut full_extra = Vec::new();
-        for (art, file_opt) in fetched {
-            match by_artifact.get(&art) {
-                None => full_extra.push((art, file_opt)),
-                Some(pairs) => {
-                    for (dep, pub0) in pairs {
-                        full_detailed.push((
-                            dep.clone(),
-                            pub0.clone(),
-                            art.clone(),
-                            file_opt.clone(),
+        let mut requests = Vec::new();
+        for item in items {
+            let mut children = Vec::new();
+            if !item.denied {
+                for select in &self.siblings {
+                    for sibling in select(&item) {
+                        children.push(item.sibling(
+                            resolutions.get(item.resolution),
+                            allocate(),
+                            sibling,
                         ));
                     }
                 }
             }
+            requests.push(Pending::publication(item, None));
+            requests.extend(children);
         }
-
-        Ok(ArtifactsResult {
-            full_detailed_artifacts: full_detailed,
-            full_extra_artifacts: full_extra,
-        })
+        requests.extend(
+            extras
+                .into_iter()
+                .map(|item| Pending::extra(allocate(), item)),
+        );
+        download(requests, &self.cache, &self.other_caches, true).await
     }
 
     /// Blocking wrapper around [`Self::run`].
@@ -503,187 +562,289 @@ fn group_artifact_indices(
     groups
 }
 
-/// Downloads `artifacts` via `cache` with fallback to `other_caches`, preserving input order.
+impl PublicationInfo {
+    fn new(project: &Project, dependency: Dependency, publication: Publication) -> Self {
+        let version = project.actual_version_or_version().clone();
+        let file_version = project
+            .snapshot_versioning
+            .as_ref()
+            .and_then(|metadata| {
+                rustier_core::maven::maven_versioning(
+                    metadata,
+                    &publication.classifier,
+                    &publication.ext,
+                )
+            })
+            .unwrap_or_else(|| version.clone());
+        Self {
+            dependency,
+            publication,
+            version,
+            file_version,
+            source: None,
+        }
+    }
+}
+
+impl SelectedPublication {
+    fn sibling(
+        &self,
+        resolution: Option<&Resolution>,
+        request: RequestId,
+        mut sibling: Sibling,
+    ) -> Pending {
+        if sibling.extension.is_empty() {
+            sibling.extension = rustier_core::maven::type_extension(&sibling.ty);
+        }
+        if sibling.classifier.is_empty() {
+            sibling.classifier = rustier_core::maven::type_default_classifier(&sibling.ty);
+        }
+        let mut dependency = self.info.dependency.clone();
+        let publication = Publication::new(
+            &self.info.publication.name,
+            sibling.ty,
+            sibling.extension,
+            sibling.classifier,
+        );
+        dependency.publication = publication.clone();
+        let project = resolution.and_then(|r| {
+            r.project_cache()
+                .get(&dependency.module_version_constraint())
+                .map(|p| (r, p))
+        });
+        // Ask the selected project source for this exact publication. A missing
+        // derivation has no transfer URL and is distinct from a remote 404.
+        let derived = project.and_then(|(resolution, (provider, project))| {
+            provider
+                .artifacts(&dependency, project, None)
+                .into_iter()
+                .find(|(candidate, _)| candidate == &publication)
+                .map(|(_, artifact)| (resolution, project, artifact))
+        });
+        let Some((resolution, project, mut artifact)) = derived else {
+            return Pending {
+                request,
+                parent: Some(self.request),
+                optional: sibling.optional,
+                artifact: None,
+                denied: false,
+                observer: None,
+                selection: Some(PublicationInfo {
+                    version: self.info.version.clone(),
+                    file_version: self.info.version.clone(),
+                    source: None,
+                    dependency,
+                    publication,
+                }),
+            };
+        };
+        artifact.optional = sibling.optional;
+        let mut item = Self {
+            info: PublicationInfo::new(project, dependency, publication),
+            artifact,
+            request,
+            resolution: self.resolution,
+            denied: false,
+            observer: None,
+        };
+        route_publication(resolution, &mut item);
+        Pending::publication(item, Some(self.request))
+    }
+}
+
+/// Downloads every input independently in input order. Equal inputs retain
+/// separate request IDs and independent outcomes, including fallback attempts.
 pub async fn fetch_artifacts(
     artifacts: &[Artifact],
     cache: &dyn Cache,
     other_caches: &[Arc<dyn Cache>],
-) -> Result<Vec<(Artifact, Option<PathBuf>)>, FetchError> {
-    fetch_with_routes(
-        artifacts,
-        cache,
-        other_caches,
-        &PublicationRoutes::default(),
-    )
-    .await
+) -> Result<ArtifactsResult, FetchError> {
+    let requests = artifacts
+        .iter()
+        .cloned()
+        .enumerate()
+        .map(|(i, artifact)| Pending::extra(RequestId(i), ExtraArtifact::new(artifact)))
+        .collect();
+    download(requests, cache, other_caches, false).await
 }
 
-async fn fetch_with_routes(
+struct Pending {
+    request: RequestId,
+    parent: Option<RequestId>,
+    selection: Option<PublicationInfo>,
+    artifact: Option<Artifact>,
+    optional: bool,
+    denied: bool,
+    observer: Option<Arc<Observer>>,
+}
+
+impl Pending {
+    fn publication(item: SelectedPublication, parent: Option<RequestId>) -> Self {
+        Self {
+            request: item.request,
+            parent,
+            selection: Some(item.info),
+            optional: item.artifact.optional,
+            artifact: Some(item.artifact),
+            denied: item.denied,
+            observer: item.observer,
+        }
+    }
+
+    fn extra(request: RequestId, item: ExtraArtifact) -> Self {
+        Self {
+            request,
+            parent: item.parent,
+            selection: None,
+            optional: item.artifact.optional,
+            artifact: Some(item.artifact),
+            denied: false,
+            observer: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Transfer {
+    attempts: Vec<TransferAttempt>,
+    path: Option<PathBuf>,
+}
+
+impl Transfer {
+    fn finish(self, artifact: &Artifact) -> (FileOutcome, Arc<[TransferAttempt]>) {
+        let outcome = if let Some(path) = self.path {
+            FileOutcome::Found(path)
+        } else {
+            let err = self
+                .attempts
+                .last()
+                .and_then(|a| a.result.as_ref().err())
+                .expect("each scheduled transfer has a terminal result")
+                .clone();
+            if err.is_not_found() {
+                FileOutcome::Absent(err)
+            } else if artifact.optional && err.is_forbidden() {
+                FileOutcome::Omitted(Omission::Forbidden(err))
+            } else {
+                FileOutcome::Failed(err)
+            }
+        };
+        (outcome, self.attempts.into())
+    }
+}
+
+async fn download(
+    requests: Vec<Pending>,
+    cache: &dyn Cache,
+    other_caches: &[Arc<dyn Cache>],
+    share: bool,
+) -> Result<ArtifactsResult, FetchError> {
+    let mut artifacts = Vec::new();
+    let mut by_artifact = HashMap::new();
+    let mut links = Vec::with_capacity(requests.len());
+    let mut routes = PublicationRoutes::default();
+    for item in &requests {
+        let Some(artifact) = item.artifact.as_ref().filter(|_| !item.denied) else {
+            links.push(None);
+            continue;
+        };
+        let index = if share {
+            *by_artifact.entry(artifact).or_insert_with(|| {
+                artifacts.push(artifact.clone());
+                artifacts.len() - 1
+            })
+        } else {
+            artifacts.push(artifact.clone());
+            artifacts.len() - 1
+        };
+        links.push(Some(index));
+        if let (Some(info), Some(observer)) = (&item.selection, &item.observer) {
+            routes.observe(index, info, observer);
+        }
+    }
+    let transfers = transfer(&artifacts, cache, other_caches, &routes).await;
+    let results: Vec<_> = transfers
+        .into_iter()
+        .zip(&artifacts)
+        .map(|(transfer, artifact)| transfer.finish(artifact))
+        .collect();
+    let records = requests
+        .into_iter()
+        .zip(links)
+        .map(|(item, index)| {
+            let (outcome, attempts) = match index {
+                Some(i) => results[i].clone(),
+                None => (
+                    FileOutcome::Omitted(if item.denied {
+                        Omission::NoEligibleSource
+                    } else {
+                        Omission::UnsupportedPublication
+                    }),
+                    Arc::from([]),
+                ),
+            };
+            ArtifactRecord {
+                request: item.request,
+                parent: item.parent,
+                selection: item.selection,
+                optional: item.optional,
+                artifact: item.artifact,
+                outcome,
+                attempts,
+            }
+        })
+        .collect();
+    ArtifactsResult { records }.checked()
+}
+
+async fn transfer(
     artifacts: &[Artifact],
     cache: &dyn Cache,
     other_caches: &[Arc<dyn Cache>],
     routes: &PublicationRoutes,
-) -> Result<Vec<(Artifact, Option<PathBuf>)>, FetchError> {
-    if artifacts.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut caches: Vec<&dyn Cache> = Vec::with_capacity(1 + other_caches.len());
-    caches.push(cache);
-    for c in other_caches {
-        caches.push(&**c);
-    }
-
-    let mut remaining: Vec<usize> = (0..artifacts.len()).collect();
-    let mut paths = vec![None; artifacts.len()];
-
-    for (idx, current_cache) in caches.iter().enumerate() {
-        let is_last = idx + 1 == caches.len();
+) -> Vec<Transfer> {
+    let mut transfers: Vec<_> = artifacts.iter().map(|_| Transfer::default()).collect();
+    let mut remaining: Vec<_> = (0..artifacts.len()).collect();
+    for (cache_index, current) in std::iter::once(cache)
+        .chain(other_caches.iter().map(AsRef::as_ref))
+        .enumerate()
+    {
+        if remaining.is_empty() {
+            break;
+        }
         let grouped = group_artifact_indices(artifacts, remaining.drain(..));
-        let mut errors = Vec::new();
         let mut ignored = Vec::new();
-        with_logger(current_cache.logger(), None, async {
+        with_logger(current.logger(), None, async {
             for group in grouped {
                 let futs = group
                     .into_iter()
-                    .map(|i| async move { (i, current_cache.file(&artifacts[i]).await) });
+                    .map(|i| async move { (i, current.file(&artifacts[i]).await) });
                 for (i, result) in join_all(futs).await {
-                    routes.record(&artifacts[i], idx, result.as_ref().map(|_| ()));
-                    match result {
-                        Ok(path) => paths[i] = Some(path),
-                        Err(err)
-                            if artifacts[i].optional
-                                && (err.is_not_found() || err.is_forbidden()) =>
-                        {
-                            ignored.push(i);
+                    routes.record(i, cache_index, result.as_ref().map(|_| ()));
+                    let status = match result {
+                        Ok(path) => {
+                            transfers[i].path = Some(path);
+                            Ok(())
                         }
-                        Err(err) if is_last => errors.push((artifacts[i].clone(), err)),
-                        Err(_) => remaining.push(i),
-                    }
+                        Err(err) => {
+                            if artifacts[i].optional && (err.is_not_found() || err.is_forbidden()) {
+                                ignored.push(i);
+                            } else {
+                                remaining.push(i);
+                            }
+                            Err(err)
+                        }
+                    };
+                    transfers[i].attempts.push(TransferAttempt {
+                        cache_index,
+                        result: status,
+                    });
                 }
             }
         })
         .await;
-
-        if !errors.is_empty() {
-            return Err(FetchError::DownloadingArtifacts { errors });
-        }
-        // As before, fallback caches see required failures before optional misses.
+        // Coursier retries required failures before optional misses.
         remaining.extend(ignored);
-        if remaining.is_empty() {
-            break;
-        }
     }
-
-    Ok(artifacts.iter().cloned().zip(paths).collect())
-}
-
-/// Detailed result returned by [`Artifacts::run`].
-#[derive(Clone, Debug)]
-#[non_exhaustive]
-pub struct ArtifactsResult {
-    full_detailed_artifacts: Vec<(Dependency, Publication, Artifact, Option<PathBuf>)>,
-    full_extra_artifacts: Vec<(Artifact, Option<PathBuf>)>,
-}
-
-impl ArtifactsResult {
-    /// Selected publications, including those with no file.
-    #[must_use]
-    pub fn full_detailed_artifacts(
-        &self,
-    ) -> &[(Dependency, Publication, Artifact, Option<PathBuf>)] {
-        &self.full_detailed_artifacts
-    }
-
-    /// Extra artifacts, including those with no file.
-    #[must_use]
-    pub fn full_extra_artifacts(&self) -> &[(Artifact, Option<PathBuf>)] {
-        &self.full_extra_artifacts
-    }
-
-    #[must_use]
-    pub fn full_artifacts(&self) -> Vec<(Artifact, Option<PathBuf>)> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for (_, _, art, path_opt) in &self.full_detailed_artifacts {
-            let item = (art.clone(), path_opt.clone());
-            if seen.insert(item.clone()) {
-                out.push(item);
-            }
-        }
-        for item in &self.full_extra_artifacts {
-            if seen.insert(item.clone()) {
-                out.push(item.clone());
-            }
-        }
-        out
-    }
-
-    #[must_use]
-    pub fn artifacts(&self) -> Vec<(Artifact, PathBuf)> {
-        self.full_artifacts()
-            .into_iter()
-            .filter_map(|(a, p)| p.map(|path| (a, path)))
-            .collect()
-    }
-
-    #[must_use]
-    pub fn detailed_artifacts(&self) -> Vec<(Dependency, Publication, Artifact, PathBuf)> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for (dep, pub0, art, path_opt) in &self.full_detailed_artifacts {
-            if let Some(path) = path_opt {
-                let item = (dep.clone(), pub0.clone(), art.clone(), path.clone());
-                if seen.insert(item.clone()) {
-                    out.push(item);
-                }
-            }
-        }
-        out
-    }
-
-    #[must_use]
-    pub fn extra_artifacts(&self) -> Vec<(Artifact, PathBuf)> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for (art, path_opt) in &self.full_extra_artifacts {
-            if let Some(path) = path_opt {
-                let item = (art.clone(), path.clone());
-                if seen.insert(item.clone()) {
-                    out.push(item);
-                }
-            }
-        }
-        out
-    }
-
-    /// Borrow each downloaded path once, in order of first appearance.
-    pub fn file_paths(&self) -> impl Iterator<Item = &Path> {
-        let mut seen = HashSet::new();
-        self.full_detailed_artifacts
-            .iter()
-            .filter_map(|item| item.3.as_deref())
-            .chain(
-                self.full_extra_artifacts
-                    .iter()
-                    .filter_map(|item| item.1.as_deref()),
-            )
-            .filter(move |path| seen.insert(*path))
-    }
-
-    /// Take each downloaded path once, in order of first appearance.
-    #[must_use]
-    pub fn into_files(self) -> Vec<PathBuf> {
-        let mut seen = HashSet::new();
-        self.full_detailed_artifacts
-            .into_iter()
-            .filter_map(|item| item.3)
-            .chain(
-                self.full_extra_artifacts
-                    .into_iter()
-                    .filter_map(|item| item.1),
-            )
-            .filter(|path| seen.insert(path.clone()))
-            .collect()
-    }
+    transfers
 }

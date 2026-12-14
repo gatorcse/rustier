@@ -3,8 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rustier_cache::ArtifactError;
-use rustier_core::{Artifact, Dependency, Module, Resolution};
+use rustier_core::{Dependency, Module, Resolution};
 use rustier_versions::VersionConstraint;
 use thiserror::Error;
 
@@ -196,20 +195,52 @@ pub enum FetchError {
     NoEligibleSource {
         module: Box<Module>,
         publication: Box<rustier_core::Publication>,
+        partial: Box<crate::ArtifactsResult>,
     },
 
-    #[error("{}", format_downloading_artifacts(.errors))]
+    #[error("{}", format_downloading_artifacts(.partial))]
     DownloadingArtifacts {
-        errors: Vec<(Artifact, ArtifactError)>,
+        partial: Box<crate::ArtifactsResult>,
     },
 }
 
-fn format_downloading_artifacts(errors: &[(Artifact, ArtifactError)]) -> String {
-    let mut out = String::from("Error fetching artifacts:\n");
-    for (artifact, err) in errors {
-        out.push_str(&format!("{}: {}\n", artifact.url, err));
+impl FetchError {
+    /// All outcomes, including successful files and omitted requests.
+    #[must_use]
+    pub fn partial(&self) -> &crate::ArtifactsResult {
+        match self {
+            Self::NoEligibleSource { partial, .. } | Self::DownloadingArtifacts { partial } => {
+                partial
+            }
+        }
     }
-    out
+}
+
+fn format_downloading_artifacts(partial: &crate::ArtifactsResult) -> String {
+    use std::fmt::Write;
+    let mut message = String::from("Error fetching artifacts");
+    for record in partial.records().iter().filter(|r| r.is_failure()) {
+        if let Some(selection) = &record.selection {
+            let _ = write!(
+                message,
+                "\n{}:{} ({:?})",
+                selection.dependency.module.repr(),
+                selection.version,
+                selection.publication
+            );
+        } else if let Some(artifact) = &record.artifact {
+            let location = url::Url::parse(&artifact.url)
+                .map(|url| url.path().to_owned())
+                .unwrap_or_else(|_| format!("{:?}", record.request));
+            let _ = write!(message, "\n{location}");
+        }
+        if let Some(err) = record.outcome.error() {
+            let _ = write!(message, ": {err}");
+        } else {
+            let _ = write!(message, ": {:?}", record.outcome);
+        }
+    }
+    message
 }
 
 fn format_optional_path(path: Option<&Path>) -> String {

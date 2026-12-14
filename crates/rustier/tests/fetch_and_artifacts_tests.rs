@@ -22,11 +22,11 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    let default_arts = default_res.artifacts().artifacts();
+    let default_arts = default_res.artifacts().downloaded().collect::<Vec<_>>();
     assert!(!default_arts.is_empty());
-    assert!(default_arts.iter().all(|(a, _)| a.url.ends_with(".jar")
-        && !a.url.ends_with("-sources.jar")
-        && !a.url.ends_with("-javadoc.jar")));
+    assert!(default_arts.iter().all(|r| r.url.ends_with(".jar")
+        && !r.url.ends_with("-sources.jar")
+        && !r.url.ends_with("-javadoc.jar")));
 
     let sources_res = base_fetch()
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
@@ -34,13 +34,9 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    let sources_arts = sources_res.artifacts().artifacts();
+    let sources_arts = sources_res.artifacts().downloaded().collect::<Vec<_>>();
     assert!(!sources_arts.is_empty());
-    assert!(
-        sources_arts
-            .iter()
-            .all(|(a, _)| a.url.ends_with("-sources.jar"))
-    );
+    assert!(sources_arts.iter().all(|r| r.url.ends_with("-sources.jar")));
 
     let main_and_sources_res = base_fetch()
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
@@ -49,7 +45,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    let ms_urls = unique_urls(&main_and_sources_res.artifacts().artifacts());
+    let ms_urls = unique_urls(main_and_sources_res.artifacts());
     assert!(ms_urls.iter().any(|u| u.ends_with("-sources.jar")));
     assert!(
         ms_urls
@@ -63,13 +59,12 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    assert!(!javadoc_res.artifacts().artifacts().is_empty());
+    assert!(javadoc_res.artifacts().downloaded().next().is_some());
     assert!(
         javadoc_res
             .artifacts()
-            .artifacts()
-            .iter()
-            .all(|(a, _)| a.url.ends_with("-javadoc.jar"))
+            .downloaded()
+            .all(|r| r.url.ends_with("-javadoc.jar"))
     );
 
     let main_and_javadoc_res = base_fetch()
@@ -79,7 +74,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    let mj_urls = unique_urls(&main_and_javadoc_res.artifacts().artifacts());
+    let mj_urls = unique_urls(main_and_javadoc_res.artifacts());
     assert!(mj_urls.iter().any(|u| u.ends_with("-javadoc.jar")));
     assert!(
         mj_urls
@@ -93,7 +88,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    let both_urls = unique_urls(&both_res.artifacts().artifacts());
+    let both_urls = unique_urls(both_res.artifacts());
     assert!(both_urls.iter().any(|u| u.ends_with("-sources.jar")));
     assert!(both_urls.iter().any(|u| u.ends_with("-javadoc.jar")));
     assert!(
@@ -109,7 +104,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    assert!(unique_urls(&orbit_res.artifacts().artifacts()).contains(
+    assert!(unique_urls(orbit_res.artifacts()).contains(
         "https://repo1.maven.org/maven2/org/eclipse/jetty/orbit/javax.servlet/3.0.0.v201112011016/javax.servlet-3.0.0.v201112011016.jar"
     ));
 
@@ -118,7 +113,7 @@ async fn fetch_artifact_types_sources_javadoc_and_exotic() {
         .run()
         .await
         .unwrap();
-    let klib_urls = unique_urls(&klib_res.artifacts().artifacts());
+    let klib_urls = unique_urls(klib_res.artifacts());
     assert!(klib_urls.contains(
         "https://repo1.maven.org/maven2/org/jetbrains/kotlinx/kotlinx-html-js/0.11.0/kotlinx-html-js-0.11.0.klib"
     ));
@@ -140,7 +135,7 @@ async fn fetch_test_scope_m2_local() {
         .await
         .unwrap();
 
-    let urls = unique_urls(&res.artifacts().artifacts());
+    let urls = unique_urls(res.artifacts());
     assert!(
         urls.iter()
             .any(|u| u.ends_with("/common_2.12-0.1.0-SNAPSHOT.jar"))
@@ -203,19 +198,14 @@ async fn fetch_missing_jar_optional_vs_required() {
             .unwrap();
         let found: Vec<_> = res
             .artifacts()
-            .full_detailed_artifacts()
+            .records()
             .iter()
-            .filter(|(_, _, art, _)| art.url == expected_url)
+            .filter(|r| r.artifact.as_ref().is_some_and(|a| a.url == expected_url))
             .collect();
         assert!(!found.is_empty());
-        assert!(found[0].2.optional);
-        assert!(found[0].3.is_none());
-        assert!(
-            !res.artifacts()
-                .artifacts()
-                .iter()
-                .any(|(a, _)| a.url == expected_url)
-        );
+        assert!(found[0].optional);
+        assert!(found[0].outcome.path().is_none());
+        assert!(!res.artifacts().downloaded().any(|r| r.url == expected_url));
     }
 }
 
@@ -243,8 +233,7 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .with_resolutions(vec![res1, res2.clone()])
         .run()
         .await
-        .unwrap()
-        .artifacts();
+        .unwrap();
     let mut got_several: Vec<String> = unique_urls(&arts_several).into_iter().collect();
     got_several.sort();
     let expected_several = vec![
@@ -261,9 +250,8 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .with_resolutions(vec![res2.clone(), res2.clone()])
         .run()
         .await
-        .unwrap()
-        .artifacts();
-    let urls_dedup: Vec<String> = arts_dedup.into_iter().map(|(a, _)| a.url).collect();
+        .unwrap();
+    let urls_dedup: Vec<String> = arts_dedup.downloaded().map(|r| r.url.clone()).collect();
     assert_eq!(urls_dedup.len(), 3);
 
     let arts_extra = Artifacts::with_cache(cache.clone())
@@ -271,13 +259,18 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .add_extra_artifacts(|items| {
             items
                 .iter()
-                .filter_map(|(_, _, a)| a.extra.get("sig").cloned())
+                .filter_map(|item| {
+                    item.artifact
+                        .extra
+                        .get("sig")
+                        .cloned()
+                        .map(|sig| item.extra(sig))
+                })
                 .collect()
         })
         .run()
         .await
-        .unwrap()
-        .artifacts();
+        .unwrap();
     let mut got_extra: Vec<String> = unique_urls(&arts_extra).into_iter().collect();
     got_extra.sort();
     assert_eq!(
@@ -297,20 +290,19 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .add_transform_artifacts(|items| {
             items
                 .into_iter()
-                .flat_map(|(d, p, a)| {
-                    let sig = a
-                        .extra
-                        .get("sig")
-                        .cloned()
-                        .map(|s| (d.clone(), p.clone(), s));
-                    std::iter::once((d, p, a)).chain(sig)
+                .flat_map(|item| {
+                    let sig = item.artifact.extra.get("sig").cloned().map(|artifact| {
+                        let mut copy = item.clone();
+                        copy.artifact = artifact;
+                        copy
+                    });
+                    std::iter::once(item).chain(sig)
                 })
                 .collect()
         })
         .run()
         .await
-        .unwrap()
-        .artifacts();
+        .unwrap();
     let mut got_transform: Vec<String> = unique_urls(&arts_transform).into_iter().collect();
     got_transform.sort();
     assert_eq!(got_transform, got_extra);
@@ -330,9 +322,8 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .with_resolution(res_order)
         .run()
         .await
-        .unwrap()
-        .artifacts();
-    let ordered_urls: Vec<String> = ordered_arts.into_iter().map(|(a, _)| a.url).collect();
+        .unwrap();
+    let ordered_urls: Vec<String> = ordered_arts.downloaded().map(|r| r.url.clone()).collect();
     assert_eq!(
         ordered_urls,
         vec![
@@ -362,13 +353,14 @@ async fn artifacts_several_extra_transform_dedup_classpath_order_and_group() {
         .into_resolution();
     let mut aws_arts: Vec<_> = Vec::new();
     let mut seen_aws = std::collections::HashSet::new();
-    for (_, _, art) in Artifacts::<MockCache>::resolution_artifacts(
+    for selected in Artifacts::<MockCache>::resolution_artifacts(
         &res_aws,
         &BTreeSet::new(),
         MainArtifacts::Auto,
         None,
         true,
     ) {
+        let art = selected.artifact;
         if seen_aws.insert(art.clone()) {
             aws_arts.push(art);
         }
@@ -438,10 +430,10 @@ fn live_http_file_cache_fetch_other_caches_and_blocking() {
     let artifacts_blocking = Artifacts::with_cache(file_cache.clone())
         .with_resolution(res_blocking)
         .run_blocking()
-        .unwrap()
-        .artifacts();
+        .unwrap();
+    let artifacts_blocking = artifacts_blocking.into_files();
     assert_eq!(artifacts_blocking.len(), 1);
-    assert_eq!(std::fs::read(&artifacts_blocking[0].1).unwrap(), jar);
+    assert_eq!(std::fs::read(&artifacts_blocking[0]).unwrap(), jar);
 
     let files = Fetch::with_cache(file_cache.clone())
         .no_mirrors()

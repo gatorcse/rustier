@@ -8,8 +8,7 @@
 //! Denied optional publications are omitted. Denied required ones fail the fetch.
 //!
 //! Artifact transforms receive only eligible publications. A transform may edit
-//! the artifact and keep attribution when its dependency and publication identify
-//! one origin. An ambiguous rewrite has no automatic attribution.
+//! the artifact while keeping the selected publication and source association.
 //! Caller-added artifacts and low-level downloads have no logical origin.
 //!
 //! ```no_run
@@ -49,7 +48,7 @@ use crate::Mirror;
 use crate::repositories::IntoRepository;
 
 mod publication;
-pub(crate) use publication::{PublicationPlan, PublicationRoutes};
+pub(crate) use publication::{PublicationRoutes, route_publication};
 
 /// Caller-supplied logical name, independent of URL, credentials and mirror settings.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -154,7 +153,7 @@ pub enum Attempt {
 pub struct InvalidSourceId(pub SourceId);
 
 type Selector = dyn Fn(&Module, Lookup<'_>) -> Selection + Send + Sync;
-type Observer = dyn Fn(Attempt) + Send + Sync;
+pub(crate) type Observer = dyn Fn(Attempt) + Send + Sync;
 
 /// A named repository catalog with request-local policy. Clones share immutable
 /// configuration. Attach a separate observer to each request for isolated traces.

@@ -380,6 +380,6 @@ pub fn sha1_hex(bytes: &[u8]) -> String {
     digest_hex(&digest)
 }
 
-pub fn unique_urls(artifacts: &[(Artifact, PathBuf)]) -> BTreeSet<String> {
-    artifacts.iter().map(|(a, _)| a.url.clone()).collect()
+pub fn unique_urls(artifacts: &rustier::ArtifactsResult) -> BTreeSet<String> {
+    artifacts.downloaded().map(|r| r.url.clone()).collect()
 }

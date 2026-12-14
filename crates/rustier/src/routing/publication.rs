@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use rustier_cache::ArtifactError;
@@ -8,7 +8,7 @@ use rustier_core::{
 use rustier_versions::Version;
 
 use super::{Attempt, BoundSource, Lookup, Observer, SourceMatch, bound_source};
-use crate::FetchError;
+use crate::{PublicationInfo, SelectedPublication};
 
 #[derive(Clone)]
 struct ObservedPublication {
@@ -19,97 +19,18 @@ struct ObservedPublication {
     observer: Arc<Observer>,
 }
 
-type PublicationItem = (Dependency, Publication, Artifact);
-
-struct PlannedPublication {
-    original: Artifact,
-    observation: ObservedPublication,
-}
-
-/// Keep the logical identity until caller transforms finish. A transform can
-/// remove a publication or edit an artifact without changing its identity.
-#[derive(Default)]
-pub(crate) struct PublicationPlan(HashMap<(Dependency, Publication), Vec<PlannedPublication>>);
-
-impl PublicationPlan {
-    pub(crate) fn needed(resolutions: &[Resolution]) -> bool {
-        resolutions.iter().any(|r| {
-            r.project_cache().values().any(|(s, _)| {
-                s.context()
-                    .is_some_and(|context| context.is::<BoundSource>())
-            })
-        })
-    }
-
-    pub(crate) fn select(
-        &mut self,
-        resolution: &Resolution,
-        items: &mut Vec<PublicationItem>,
-    ) -> Result<(), FetchError> {
-        // A denied artifact must never reach a transform, which could change
-        // the identity that the selector used to deny it.
-        let mut error = None;
-        items.retain_mut(|(dep, publication, artifact)| {
-            let Some((bound, project)) = bound_source(resolution, dep) else {
-                return true;
-            };
-            let Some(source) = bound.select_publication(dep, project, publication, artifact) else {
-                if !artifact.optional && error.is_none() {
-                    error = Some(FetchError::NoEligibleSource {
-                        module: Box::new(dep.module.clone()),
-                        publication: Box::new(publication.clone()),
-                    });
-                }
-                return false;
-            };
-            if let Some(observer) = &bound.routing.observer {
-                let observation = ObservedPublication {
-                    module: dep.module.clone(),
-                    version: project.actual_version_or_version().clone(),
-                    publication: publication.clone(),
-                    source,
-                    observer: observer.clone(),
-                };
-                self.0
-                    .entry((dep.clone(), publication.clone()))
-                    .or_default()
-                    .push(PlannedPublication {
-                        original: artifact.clone(),
-                        observation,
-                    });
-            }
-            true
-        });
-        error.map_or(Ok(()), Err)
-    }
-
-    pub(crate) fn finish(self, items: &[PublicationItem]) -> PublicationRoutes {
-        let mut routes = PublicationRoutes::default();
-        if self.0.is_empty() {
-            return routes;
-        }
-        let mut seen = HashSet::new();
-        for item @ (dep, publication, artifact) in items {
-            if !seen.insert(item) {
-                continue;
-            }
-            let Some(plans) = self.0.get(&(dep.clone(), publication.clone())) else {
-                continue;
-            };
-            // A transform may duplicate an item or edit its artifact. Do not
-            // guess the origin of a rewritten transfer when multiple sources match.
-            for plan in plans {
-                if plans.len() == 1 || &plan.original == artifact {
-                    routes
-                        .0
-                        .entry(artifact.clone())
-                        .or_default()
-                        .push(plan.observation.clone());
-                }
-            }
-        }
-        routes
-    }
+pub(crate) fn route_publication(resolution: &Resolution, item: &mut SelectedPublication) {
+    let Some((bound, project)) = bound_source(resolution, &item.info.dependency) else {
+        return;
+    };
+    item.info.source = bound.select_publication(
+        &item.info.dependency,
+        project,
+        &item.info.publication,
+        &mut item.artifact,
+    );
+    item.denied = item.info.source.is_none();
+    item.observer = bound.routing.observer.clone();
 }
 
 impl BoundSource {
@@ -167,16 +88,42 @@ impl BoundSource {
 }
 
 #[derive(Default)]
-pub(crate) struct PublicationRoutes(HashMap<Artifact, Vec<ObservedPublication>>);
+pub(crate) struct PublicationRoutes(HashMap<usize, Vec<ObservedPublication>>);
 
 impl PublicationRoutes {
+    pub(crate) fn observe(
+        &mut self,
+        index: usize,
+        info: &PublicationInfo,
+        observer: &Arc<Observer>,
+    ) {
+        let Some(source) = &info.source else { return };
+        let entries = self.0.entry(index).or_default();
+        if entries.iter().any(|e| {
+            Arc::ptr_eq(&e.observer, observer)
+                && e.module == info.dependency.module
+                && e.version == info.version
+                && e.publication == info.publication
+                && e.source == *source
+        }) {
+            return;
+        }
+        entries.push(ObservedPublication {
+            module: info.dependency.module.clone(),
+            version: info.version.clone(),
+            source: source.clone(),
+            publication: info.publication.clone(),
+            observer: observer.clone(),
+        });
+    }
+
     pub(crate) fn record(
         &self,
-        artifact: &Artifact,
+        index: usize,
         cache_index: usize,
         result: Result<(), &ArtifactError>,
     ) {
-        if let Some(observers) = self.0.get(artifact) {
+        if let Some(observers) = self.0.get(&index) {
             for entry in observers {
                 (entry.observer)(Attempt::Publication {
                     module: entry.module.clone(),
