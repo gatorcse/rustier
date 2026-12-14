@@ -1,0 +1,53 @@
+crates/rustier/src/routing.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 1-4,9,15-129,132-136,139-327,329-372,374-390,392-403,405-498,501,510,512-526
+  s_9b6a4db0fcb5c4::t_506127bdfb4619 5-8,13-14,130-131,328,373,391
+  s_9b6a4db0fcb5c4::t_b6cfead3b3a8ed 137-138,404
+  s_9b6a4db0fcb5c4::t_b81808b26fe6c4 10-12,499-500,502-509,511
+crates/rustier/src/error.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 195-200
+crates/rustier-core/src/repository.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 51-56,153-156
+  s_9b6a4db0fcb5c4::t_678ac2b117d980 157
+crates/rustier/src/resolve.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 24,565,576,579-585,618-619
+  s_9b6a4db0fcb5c4::t_a00f329f36fa1f 575
+crates/rustier-core/src/resolution_process.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 200-203
+crates/rustier/src/lib.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 91
+crates/rustier/src/repositories.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 10,183,192,204,221-228,230,245-249,251-256,258-262,264-267,377
+  s_9b6a4db0fcb5c4::t_506127bdfb4619 250,257,263
+CHANGELOG.md
+  s_9b6a4db0fcb5c4::t_506127bdfb4619 22
+crates/rustier/src/versions_query.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 16,105,107,111,113-115,135
+  s_9b6a4db0fcb5c4::t_3893e06552127e 116-119,128,130,139
+crates/rustier/tests/routing_tests.rs
+  s_9b6a4db0fcb5c4::t_506127bdfb4619 293,410-444,446-449,451-471,474,476,485-488,491,504,509
+  s_9b6a4db0fcb5c4::t_e39629b717702f 1-292,294-323,325-336,340,342-409,489,494-495,498,503,506,511
+  s_9b6a4db0fcb5c4::t_b6cfead3b3a8ed 324,337,341,472-473,475,477-484
+  s_9b6a4db0fcb5c4::t_c881907fa4fcdb 338-339,445,450,490,492-493,496-497,499-502,505,507-508,510
+crates/rustier/src/artifacts.rs
+  s_9b6a4db0fcb5c4::t_e39629b717702f 407,410-417,421-422,453-454,522-536,562
+  s_9b6a4db0fcb5c4::t_506127bdfb4619 16,408
+  s_9b6a4db0fcb5c4::t_87577c6a876d4d 409,418-420,428
+crates/rustier/src/routing/publication.rs
+  s_9b6a4db0fcb5c4::t_24a42d629fb1cd 1-192
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17093babb2eecfd990482da8a75f7abfb0353f0e",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
