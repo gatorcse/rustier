@@ -1,0 +1,22 @@
+crates/rustier/tests/fetch_artifact_order_tests.rs
+  s_9b6a4db0fcb5c4::t_fae3748f1633dc 1-79,82-94,97-110
+  s_9b6a4db0fcb5c4::t_24e47484fcd936 80-81,95-96
+crates/rustier/src/artifacts.rs
+  s_9b6a4db0fcb5c4::t_3376301d2638f2 7,358-361,459-477,494-495,499-502,504-519,524-525,527-529,534
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a7342088f3322ae8b089776b743b0edd009433b8",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
