@@ -1,0 +1,29 @@
+CHANGELOG.md
+  s_9b6a4db0fcb5c4::t_94348551f94690 13
+crates/rustier-core/src/lib.rs
+  s_9b6a4db0fcb5c4::t_c691965785ac81 102-103
+crates/rustier-core/src/maven/repository.rs
+  s_9b6a4db0fcb5c4::t_a338c2098e0e93 19-21,282-285
+crates/rustier-core/src/repository.rs
+  s_9b6a4db0fcb5c4::t_848ae6276c1589 1,6,39,42-50,60-95,116-120,126-132,194-195,300,344-352,355-358
+crates/rustier/src/mirror.rs
+  s_9b6a4db0fcb5c4::t_16b1ba1d561c35 9,407-408,421
+crates/rustier/tests/mirror_tests.rs
+  s_9b6a4db0fcb5c4::t_1942750bb88b10 291-426
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4f866e2344b2c468be87e5510c0137ffd9aa5916",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
