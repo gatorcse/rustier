@@ -61,6 +61,7 @@ pub use http::default_user_agent;
 pub use logger::{CacheLogger, NopLogger};
 pub use paths::{default_cache_dir, default_config_dirs, escape_path, local_file};
 pub use policy::{CachePolicy, parse_cache_policies, parse_cache_policy};
+pub use throttle::HostThrottle;
 pub use transport::{CertificateInput, ProxyConfig, ProxyResolverFn, TlsConfig};
 
 /// Test-only utilities gated behind the `test-util` feature.

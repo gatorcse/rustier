@@ -34,7 +34,9 @@ use crate::paths::{
     render_directory_html, sorted_directory_entries, temporary_file, ttl_file, write_no_follow,
 };
 use crate::policy::{CachePolicy, parse_cache_policies};
-use crate::throttle::{HoldOff, HostThrottle, cap_duration, scale_duration};
+use crate::throttle::{
+    DEFAULT_MAX_HTTP_RETRY_AFTER, HoldOff, HostThrottle, cap_duration, scale_duration,
+};
 use crate::transport::{CertificateInput, ProxyConfig, TlsConfig, build_http_client};
 
 #[derive(Clone, Debug)]
@@ -50,7 +52,6 @@ struct RetryConfig {
     max_http_retry_after: Option<Duration>,
 }
 
-const DEFAULT_MAX_HTTP_RETRY_AFTER: Duration = Duration::from_secs(5);
 const CI_MAX_HTTP_RETRY_AFTER: Duration = Duration::from_secs(60);
 const DEFAULT_MAX_THROTTLE_WAIT: Duration = Duration::from_secs(60);
 const CI_MAX_THROTTLE_WAIT: Duration = Duration::from_secs(300);
@@ -112,6 +113,20 @@ fn env_ttl() -> Option<Ttl> {
 }
 
 /// Async disk cache and HTTP/`file://` fetcher compatible with Coursier `v1` cache layout.
+///
+/// # Cloning and reconfiguration
+///
+/// A clone copies configuration and shares runtime resources. Changing a builder
+/// setting replaces only the affected resources on the returned cache.
+///
+/// - Timeouts, proxy or TLS changes replace the lazily initialized HTTP client.
+/// - Credential changes invalidate the lazily resolved credentials.
+/// - A concurrency change creates a separate download semaphore.
+/// - Changing the clock or maximum HTTP retry delay rebuilds the default throttle.
+///   An explicit [`Self::with_host_throttle`] handle keeps its own clock and policy.
+///
+/// Clones share their clock and logger until replaced. Caches at the same location
+/// coordinate in-flight downloads even when constructed separately.
 #[derive(Clone)]
 pub struct FileCache {
     location: PathBuf,
@@ -233,10 +248,7 @@ impl FileCache {
         let connect_timeout = Some(Duration::from_secs(30));
         let read_timeout = Some(Duration::from_secs(60));
         let retry = RetryConfig::default();
-        let host_throttle = Arc::new(HostThrottle::new(
-            Duration::from_secs(1),
-            Some(Duration::from_secs(60)),
-            2.0,
+        let host_throttle = Arc::new(HostThrottle::for_cache(
             retry.max_http_retry_after,
             Arc::clone(&clock),
         ));
@@ -294,10 +306,7 @@ impl FileCache {
 
     fn rebuild_default_throttle(mut self) -> Self {
         if !self.custom_throttle {
-            self.host_throttle = Arc::new(HostThrottle::new(
-                Duration::from_secs(1),
-                Some(Duration::from_secs(60)),
-                2.0,
+            self.host_throttle = Arc::new(HostThrottle::for_cache(
                 self.retry.max_http_retry_after,
                 Arc::clone(&self.clock),
             ));
@@ -541,7 +550,24 @@ impl FileCache {
         self.rebuild_default_throttle()
     }
 
-    #[cfg(any(test, feature = "test-util"))]
+    /// Shares per-origin rate limiting across independently configured caches.
+    ///
+    /// The supplied throttle owns the backoff clock and `Retry-After` limit for
+    /// HTTP 429 responses. Cloning or reconfiguring this cache preserves the
+    /// handle until explicitly replaced. Each request still uses its own cache’s
+    /// [wait budget](Self::with_max_throttle_wait).
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use rustier_cache::{FileCache, HostThrottle};
+    ///
+    /// let throttle = Arc::new(HostThrottle::default());
+    /// let workspace = FileCache::with_location("workspace-cache")
+    ///     .with_host_throttle(Arc::clone(&throttle));
+    /// let plugins = FileCache::with_location("plugin-cache")
+    ///     .with_host_throttle(throttle)
+    ///     .with_concurrent_downloads(2);
+    /// ```
     #[must_use]
     pub fn with_host_throttle(mut self, throttle: Arc<HostThrottle>) -> Self {
         self.host_throttle = throttle;
@@ -1267,7 +1293,7 @@ impl FileCache {
 
         loop {
             let outcome: Result<Option<u64>, ArtifactError> = async {
-                match self.host_throttle.hold_off(url) {
+                match self.host_throttle.check(url) {
                     HoldOff::Clear => {}
                     HoldOff::Wait(left) | HoldOff::TooLong(left) => {
                         return Err(held_off_error(url, left));
@@ -1300,7 +1326,7 @@ impl FileCache {
                         match status {
                             429 => {
                                 if let Some(delay) =
-                                    self.host_throttle.rate_limited(url, retry_after)
+                                    self.host_throttle.record_rate_limit(url, retry_after)
                                 {
                                     self.logger.rate_limited(url, delay);
                                 }
@@ -1337,7 +1363,7 @@ impl FileCache {
                                 })
                             }
                             _ if prep.response.status().is_success() => {
-                                self.host_throttle.succeeded(url);
+                                self.host_throttle.record_success(url);
                                 let remote_ts = extract_last_modified(prep.response.headers());
                                 self.logger.checking_updates_result(
                                     url,
@@ -1382,10 +1408,7 @@ impl FileCache {
             _ => None,
         };
 
-        let delay = match (
-            self.host_throttle.is_enabled(),
-            self.host_throttle.hold_off(url),
-        ) {
+        let delay = match (self.host_throttle.enabled(), self.host_throttle.check(url)) {
             (true, HoldOff::TooLong(_)) => return Err(err),
             (true, HoldOff::Wait(d)) => d,
             (false, _) | (true, HoldOff::Clear) => {
@@ -1439,7 +1462,7 @@ impl FileCache {
         url: &str,
         all_creds: &[DirectCredentials],
     ) -> Option<u64> {
-        if !matches!(self.host_throttle.hold_off(url), HoldOff::Clear) {
+        if !matches!(self.host_throttle.check(url), HoldOff::Clear) {
             return None;
         }
         let _permit = self.semaphore.acquire().await.ok()?;
@@ -1459,13 +1482,13 @@ impl FileCache {
         let len = match res {
             Ok(prep) if prep.response.status() == StatusCode::TOO_MANY_REQUESTS => {
                 let ra = extract_retry_after(prep.response.headers(), self.clock.now_millis());
-                if let Some(delay) = self.host_throttle.rate_limited(url, ra) {
+                if let Some(delay) = self.host_throttle.record_rate_limit(url, ra) {
                     self.logger.rate_limited(url, delay);
                 }
                 None
             }
             Ok(prep) if prep.response.status().is_success() => {
-                self.host_throttle.succeeded(url);
+                self.host_throttle.record_success(url);
                 let is_gzip = prep
                     .response
                     .headers()
@@ -2360,6 +2383,104 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn clones_detach_only_reconfigured_resources_before_and_after_first_use() {
+        let tmp = tempfile::tempdir().unwrap();
+        let original_creds = DirectCredentials::new("repo.example", "alice", "first");
+        let replacement = DirectCredentials::new("other.example", "bob", "second");
+        let cache = FileCache::with_location(tmp.path()).add_credentials(original_creds.clone());
+        for initialized in [false, true] {
+            let sibling = cache.clone();
+            assert_eq!(cache.client.initialized(), initialized);
+            assert_eq!(
+                cache.resolved_credentials.lock().unwrap().is_some(),
+                initialized
+            );
+            assert!(Arc::ptr_eq(&cache.client, &sibling.client));
+            assert!(Arc::ptr_eq(
+                &cache.resolved_credentials,
+                &sibling.resolved_credentials
+            ));
+            assert!(Arc::ptr_eq(&cache.host_throttle, &sibling.host_throttle));
+            assert!(Arc::ptr_eq(&cache.semaphore, &sibling.semaphore));
+
+            for changed in [
+                sibling.clone().with_connect_timeout(None),
+                sibling.clone().with_read_timeout(None),
+                sibling
+                    .clone()
+                    .with_proxy_config(ProxyConfig::explicit_http("http://proxy.example")),
+                sibling.clone().with_tls_config(TlsConfig::Only(vec![])),
+                sibling.clone().add_root_certificates_pem(b"pem"),
+                sibling.clone().add_root_certificates_der(b"der"),
+                sibling.clone().with_tls_certs_only_pem(b"pem"),
+                sibling.clone().with_tls_certs_only_der(b"der"),
+            ] {
+                assert!(!Arc::ptr_eq(&cache.client, &changed.client));
+                assert!(!changed.client.initialized());
+                assert!(Arc::ptr_eq(
+                    &cache.resolved_credentials,
+                    &changed.resolved_credentials
+                ));
+                assert!(Arc::ptr_eq(&cache.in_flight, &changed.in_flight));
+            }
+
+            for (changed, expected) in [
+                (sibling.clone().no_credentials(), vec![]),
+                (
+                    sibling
+                        .clone()
+                        .with_credentials([replacement.clone().into()]),
+                    vec![replacement.clone()],
+                ),
+                (
+                    sibling.clone().add_credentials(replacement.clone()),
+                    vec![original_creds.clone(), replacement.clone()],
+                ),
+            ] {
+                assert!(Arc::ptr_eq(&cache.client, &changed.client));
+                assert!(!Arc::ptr_eq(
+                    &cache.resolved_credentials,
+                    &changed.resolved_credentials
+                ));
+                assert_eq!(
+                    changed.resolve_direct_credentials().await.unwrap(),
+                    expected
+                );
+            }
+
+            let limited = sibling.clone().with_concurrent_downloads(1);
+            assert_eq!(limited.semaphore.available_permits(), 1);
+            assert_eq!(cache.semaphore.available_permits(), 6);
+            assert!(Arc::ptr_eq(&cache.host_throttle, &limited.host_throttle));
+
+            let clocked = sibling
+                .clone()
+                .with_clock(crate::FixedClock::from_epoch_millis(42));
+            let uncapped = sibling.clone().with_max_http_retry_after(None);
+            assert!(!Arc::ptr_eq(&cache.host_throttle, &clocked.host_throttle));
+            assert!(!Arc::ptr_eq(&cache.host_throttle, &uncapped.host_throttle));
+            assert!(!Arc::ptr_eq(&cache.clock, &clocked.clock));
+            assert_eq!(clocked.clock.now_millis(), 42);
+            assert_eq!(
+                cache.retry.max_http_retry_after,
+                Some(DEFAULT_MAX_HTTP_RETRY_AFTER)
+            );
+
+            assert_eq!(cache.client.initialized(), initialized);
+            assert_eq!(
+                cache.resolved_credentials.lock().unwrap().is_some(),
+                initialized
+            );
+            let client = cache.http_client().await.unwrap();
+            assert!(Arc::ptr_eq(&client, &sibling.http_client().await.unwrap()));
+            assert_eq!(
+                cache.resolve_direct_credentials().await.unwrap(),
+                std::slice::from_ref(&original_creds)
+            );
         }
     }
 
