@@ -1,3 +1,5 @@
+#![deny(unnameable_types)]
+
 //! Pure, zero-I/O port of `coursier/versions` (`v0.7.0`).
 //!
 //! Provides version parsing, total ordering, semantic comparison, version

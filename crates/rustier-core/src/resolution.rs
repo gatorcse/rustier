@@ -43,7 +43,7 @@ pub type DependencyMapFn = Arc<dyn Fn(Dependency) -> Dependency + Send + Sync>;
 /// Evaluates whether a Maven [`Profile`] is active under the given properties,
 /// OS metadata, JDK version, and explicit user profile activations.
 #[must_use]
-pub fn profile_is_active(
+fn profile_is_active(
     profile: &Profile,
     properties: &BTreeMap<String, String>,
     os_info: &ActivationOs,
@@ -63,7 +63,7 @@ pub fn profile_is_active(
 
 /// Returns all active [`Profile`]s on `project`.
 #[must_use]
-pub fn active_profiles<'a>(
+fn active_profiles<'a>(
     project: &'a Project,
     properties: &BTreeMap<String, String>,
     os_info: &ActivationOs,
@@ -82,7 +82,7 @@ pub fn active_profiles<'a>(
 /// Combines dependency lists (e.g., base POM followed by active profiles), letting
 /// later slices override earlier entries with the same [`DependencyManagementKey`].
 #[must_use]
-pub fn add_dependencies(
+fn add_dependencies(
     slices: &[Vec<(Configuration, Dependency)>],
 ) -> Vec<(Configuration, Dependency)> {
     let mut seen: HashSet<DependencyManagementKey> = HashSet::new();
@@ -106,7 +106,7 @@ pub fn add_dependencies(
 
 /// Intrinsic Maven project properties (`project.groupId`, `project.version`, `project.parent.*`, etc.).
 #[must_use]
-pub fn static_project_properties(project: &Project) -> Vec<(String, String)> {
+fn static_project_properties(project: &Project) -> Vec<(String, String)> {
     let group_id = project.module.organization.0.clone();
     let artifact_id = project.module.name.0.clone();
     let version = project.actual_version_or_version().as_str().to_owned();
@@ -285,7 +285,7 @@ fn with_normalized_optional(dep: &Dependency) -> Dependency {
 
 /// Filters `dependencies` using `exclusions` and merges `exclusions` into surviving entries.
 #[must_use]
-pub fn with_exclusions(
+fn with_exclusions(
     dependencies: &[(Configuration, Dependency)],
     exclusions: &crate::exclusions::MinimizedExclusions,
 ) -> Vec<(Configuration, Dependency)> {
@@ -395,7 +395,7 @@ pub fn override_full_suffix(sv: String) -> impl Fn(Dependency) -> Dependency + S
 ///
 /// Returns `(conflicts, merged_dependencies, reconciled_versions)`.
 #[must_use]
-pub fn merge(
+fn merge(
     dependencies: &[Dependency],
     force_versions: &HashMap<Module, VersionConstraint>,
     reconciliation: Option<&ReconciliationFn>,
@@ -537,7 +537,7 @@ fn dict_for_override_map(
 
 /// Applies `<dependencyManagement>` overrides to `raw_dependencies`.
 #[must_use]
-pub fn deps_with_dependency_management<F>(
+fn deps_with_dependency_management<F>(
     raw_dependencies: &[(Configuration, Dependency)],
     properties: &[(String, String)],
     raw_overrides_opt: Option<&Overrides>,

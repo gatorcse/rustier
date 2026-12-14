@@ -1,3 +1,5 @@
+#![deny(unnameable_types)]
+
 //! Async Coursier `v1`-compatible disk cache and HTTP/`file://` artifact fetcher.
 //!
 //! Implements Coursier's on-disk `v1` layout, sidecar TTL/error/checksum files,

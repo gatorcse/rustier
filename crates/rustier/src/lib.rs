@@ -1,3 +1,5 @@
+#![deny(unnameable_types)]
+
 //! High-level async Maven dependency resolution and artifact fetching library
 //! ported from Coursier (`Versions`, `Resolve`, `Fetch`, `Artifacts`).
 //!

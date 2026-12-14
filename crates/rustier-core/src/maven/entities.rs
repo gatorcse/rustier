@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 /// Maps known HTML named character references (like `&nbsp;`, `&copy;`, `&odash;`) to
 /// XML numeric character references so POMs without an HTML DTD parse cleanly.
 #[must_use]
-pub fn map_html_entity(s: &str) -> Option<String> {
+fn map_html_entity(s: &str) -> Option<String> {
     if matches!(s, "&lt;" | "&gt;" | "&amp;" | "&quot;" | "&apos;") {
         return None;
     }
@@ -28,7 +28,7 @@ pub fn map_html_entity(s: &str) -> Option<String> {
 /// Strips any leading UTF-8 BOM (`\u{FEFF}`) and replaces known undeclared HTML
 /// entities (`&nbsp;`, `&copy;`, ...) with XML numeric character references.
 #[must_use]
-pub fn preprocess_xml(input: &str) -> Cow<'_, str> {
+pub(crate) fn preprocess_xml(input: &str) -> Cow<'_, str> {
     let s = input.strip_prefix('\u{FEFF}').unwrap_or(input);
     let Some(first_amp) = s.find('&') else {
         return if s.len() == input.len() {

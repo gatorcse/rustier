@@ -52,9 +52,12 @@ pub enum PropertyExpr {
     Composite { parts: Vec<SimplePart>, raw: String },
 }
 
+/// One literal or property reference in a [`PropertyExpr::Composite`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SimplePart {
+    /// Text between property references, including any prefix or suffix.
     Literal(String),
+    /// A reference such as `${revision}`, with its key and original spelling.
     Reference { name: String, raw: String },
 }
 
