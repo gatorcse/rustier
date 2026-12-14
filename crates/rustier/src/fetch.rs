@@ -4,19 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustier_cache::FileCache;
-use rustier_core::{
-    Artifact, BomDependency, Classifier, Dependency, Module, Publication, Resolution, Type,
-};
+use rustier_core::{BomDependency, Classifier, Dependency, Module, Resolution, Type};
 use rustier_versions::VersionConstraint;
 
-use crate::artifacts::{
-    Artifacts, ArtifactsResult, ExtraArtifactsFn, MainArtifacts, TransformArtifactsFn,
-};
+use crate::artifacts::{Artifacts, ExtraArtifactsFn, MainArtifacts, TransformArtifactsFn};
 #[cfg(feature = "blocking")]
 use crate::blocking::block_on;
 use crate::cache_ext::{Cache, MetadataCache};
 use crate::error::Error;
 use crate::params::ResolutionParams;
+use crate::publications::{ArtifactsResult, ExtraArtifact, SelectedPublication, Sibling};
 use crate::resolve::{BatchFetcher, Resolve, ResolveResult};
 use crate::rule::UnsatisfiedRule;
 
@@ -323,10 +320,21 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         self
     }
 
+    /// Requests explicit siblings of individual selected publications.
+    /// See [`Artifacts::add_siblings`].
+    #[must_use]
+    pub fn add_siblings(
+        mut self,
+        select: impl Fn(&SelectedPublication) -> Vec<Sibling> + Send + Sync + 'static,
+    ) -> Self {
+        self.artifacts = self.artifacts.add_siblings(select);
+        self
+    }
+
     #[must_use]
     pub fn add_extra_artifacts<F>(mut self, f: F) -> Self
     where
-        F: Fn(&[(Dependency, Publication, Artifact)]) -> Vec<Artifact> + Send + Sync + 'static,
+        F: Fn(&[SelectedPublication]) -> Vec<ExtraArtifact> + Send + Sync + 'static,
     {
         self.artifacts = self.artifacts.add_extra_artifacts(f);
         self
@@ -347,10 +355,7 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     #[must_use]
     pub fn add_transform_artifacts<F>(mut self, f: F) -> Self
     where
-        F: Fn(Vec<(Dependency, Publication, Artifact)>) -> Vec<(Dependency, Publication, Artifact)>
-            + Send
-            + Sync
-            + 'static,
+        F: Fn(Vec<SelectedPublication>) -> Vec<SelectedPublication> + Send + Sync + 'static,
     {
         self.artifacts = self.artifacts.add_transform_artifacts(f);
         self

@@ -438,8 +438,8 @@ async fn optional_denials_and_artifact_transforms_preserve_publication_outcomes(
                 .add_transform_artifacts(|mut items| {
                     assert_eq!(items.len(), 1, "denied classifier must not reach transform");
                     items.push(items[0].clone());
-                    for (_, _, artifact) in &mut items {
-                        artifact.changing = true;
+                    for item in &mut items {
+                        item.artifact.changing = true;
                     }
                     items
                 })

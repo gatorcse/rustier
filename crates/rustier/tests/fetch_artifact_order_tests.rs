@@ -65,7 +65,7 @@ async fn equal_artifacts_keep_each_input_position() {
             (a, Some(path))
         })
         .collect();
-    assert_eq!(fetched, expected);
+    assert_eq!(outcomes(&fetched), expected);
 }
 
 #[tokio::test]
@@ -95,7 +95,7 @@ async fn retries_and_optional_misses_remain_at_their_original_positions() {
     let fallbacks: [Arc<dyn Cache>; 1] = [fallback.clone()];
     let fetched = fetch_artifacts(&input, &primary, &fallbacks).await.unwrap();
     assert_eq!(
-        fetched,
+        outcomes(&fetched),
         vec![
             (a.clone(), Some(PathBuf::from("fallback/a"))),
             (missing.clone(), None),
@@ -107,4 +107,12 @@ async fn retries_and_optional_misses_remain_at_their_original_positions() {
     );
     assert_eq!(primary.a_calls.load(Ordering::Relaxed), 3);
     assert_eq!(fallback.a_calls.load(Ordering::Relaxed), 1);
+}
+
+fn outcomes(result: &rustier::ArtifactsResult) -> Vec<(Artifact, Option<PathBuf>)> {
+    result
+        .records()
+        .iter()
+        .map(|r| (r.artifact.clone(), r.outcome.path().map(PathBuf::from)))
+        .collect()
 }

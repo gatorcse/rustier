@@ -1,0 +1,251 @@
+//! Exercises only the public API, as a build tool or IDE would use it.
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use rustier::{
+    Artifact, Artifacts, Cache, Classifier, Error, Extension, FileOutcome, MavenRepository,
+    Omission, RepositoryError, Resolver, Sibling, Type,
+    cache::ArtifactError,
+    core::{ArtifactFetch, BoxFuture},
+    routing::{Lookup, RepositoryRouting, Selection, SourceId},
+};
+
+#[derive(Clone, Default)]
+struct Provider {
+    metadata: Arc<Mutex<Vec<String>>>,
+    files: Arc<Mutex<Vec<String>>>,
+}
+
+impl ArtifactFetch for Provider {
+    fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
+        Box::pin(async move {
+            self.metadata.lock().unwrap().push(artifact.url.clone());
+            let path = artifact.url.strip_prefix("https://main/org/").unwrap();
+            let (name,version)=match path {
+                "a/1/a-1.pom"=>("a","1"),
+                "a/2/a-2.pom"=>("a","2"),
+                "b/1/b-1.pom"=>("b","1"),
+                "snap/1-SNAPSHOT/maven-metadata.xml"=>return Ok(r#"<metadata><groupId>org</groupId><artifactId>snap</artifactId><version>1-SNAPSHOT</version>
+                    <versioning><snapshot><timestamp>20261101.123456</timestamp><buildNumber>1</buildNumber></snapshot>
+                    <snapshotVersions>
+                        <snapshotVersion><extension>pom</extension><value>1-20261101.123456-1</value></snapshotVersion>
+                        <snapshotVersion><extension>jar</extension><value>1-20261101.123456-1</value></snapshotVersion>
+                        <snapshotVersion><classifier>linux</classifier><extension>zip</extension><value>1-20261102.123456-2</value></snapshotVersion>
+                    </snapshotVersions></versioning></metadata>"#.into()),
+                "snap/1-SNAPSHOT/snap-1-20261101.123456-1.pom"=>("snap","1-SNAPSHOT"),
+                _=>return Err(RepositoryError::NotFound(artifact.url)),
+            };
+            Ok(format!(
+                "<project><modelVersion>4.0.0</modelVersion><groupId>org</groupId><artifactId>{name}</artifactId><version>{version}</version><packaging>jar</packaging></project>"
+            ))
+        })
+    }
+}
+
+impl Cache for Provider {
+    fn file<'a>(&'a self, artifact: &'a Artifact) -> BoxFuture<'a, Result<PathBuf, ArtifactError>> {
+        Box::pin(async move {
+            let file = artifact.url.clone();
+            self.files.lock().unwrap().push(file.clone());
+            if file.ends_with("a-2-sources.jar") || file.ends_with("-missing.jar") {
+                Err(ArtifactError::NotFound {
+                    file,
+                    permanent: Some(true),
+                })
+            } else if file.ends_with("b-1-sources.jar") {
+                Err(ArtifactError::RequestTimeout {
+                    url: file,
+                    retry_after: None,
+                })
+            } else if file.ends_with("-denied.jar") {
+                Err(ArtifactError::Forbidden { file })
+            } else if file.ends_with("-unauthorized.jar") {
+                Err(ArtifactError::Unauthorized { file, realm: None })
+            } else {
+                Ok(PathBuf::from(file))
+            }
+        })
+    }
+}
+
+fn resolver(provider: Provider) -> Resolver<Provider> {
+    let routes = RepositoryRouting::new([
+        (SourceId::new("main"), MavenRepository::new("https://main")),
+        (
+            SourceId::new("native"),
+            MavenRepository::new("https://native"),
+        ),
+    ])
+    .unwrap()
+    .with_selector(|_, lookup| match lookup {
+        Lookup::Publication { publication, .. } if publication.classifier.as_str() == "linux" => {
+            Selection::only([SourceId::new("native")])
+        }
+        Lookup::Publication { publication, .. } if publication.classifier.as_str() == "skip" => {
+            Selection::only([])
+        }
+        _ => Selection::all(),
+    });
+    Resolver::with_cache(provider).with_routing(routes)
+}
+
+#[tokio::test]
+async fn ide_sources_remember_only_a_real_absence_and_keep_successes() {
+    let resolver = resolver(Provider::default());
+    let mut graphs = Vec::new();
+    for coord in ["org:a:1", "org:a:2", "org:b:1"] {
+        graphs.push(
+            resolver
+                .resolve([coord.parse().unwrap()])
+                .run()
+                .await
+                .unwrap()
+                .into_resolution(),
+        );
+    }
+    let error = Artifacts::with_cache(Provider::default())
+        .with_resolutions(graphs)
+        .add_classifier(Classifier::sources())
+        .run()
+        .await
+        .unwrap_err();
+    let partial = error.partial().unwrap();
+    let records = partial.records();
+    assert_eq!(records.len(), 3);
+    let identities: Vec<_> = records
+        .iter()
+        .map(|r| {
+            let info = r.selection.as_ref().unwrap();
+            (info.dependency.module.name.as_str(), info.version.as_str())
+        })
+        .collect();
+    assert_eq!(identities, [("a", "1"), ("a", "2"), ("b", "1")]);
+    assert!(matches!(records[0].outcome, FileOutcome::Found(_)));
+    assert!(matches!(
+        records[1].outcome,
+        FileOutcome::Absent(ArtifactError::NotFound { .. })
+    ));
+    assert!(matches!(
+        records[2].outcome,
+        FileOutcome::Failed(ArtifactError::RequestTimeout { .. })
+    ));
+    assert!(!records[1].is_failure());
+    assert!(records[2].is_failure());
+    assert_eq!(partial.file_paths().count(), 1);
+}
+
+fn jar(classifier: &str) -> Sibling {
+    Sibling::new(Classifier::new(classifier), Type::jar(), Extension::jar())
+}
+
+#[tokio::test]
+async fn native_siblings_are_explicit_ordered_and_preserve_partial_failures() {
+    let provider = Provider::default();
+    let error = resolver(provider.clone())
+        .fetch(["org:a:1".parse().unwrap()])
+        .add_siblings(|_| {
+            ["denied", "missing", "skip", "unauthorized", "working"]
+                .map(|c| jar(c).optional())
+                .to_vec()
+        })
+        .run()
+        .await
+        .unwrap_err();
+    let Error::Fetch(err) = error else {
+        panic!("expected a transfer failure")
+    };
+    let partial = err.partial().unwrap();
+    let [main, denied, missing, skip, auth, working] = partial.records() else {
+        panic!("missing record")
+    };
+    for r in [denied, missing, skip, auth, working] {
+        assert_eq!(r.parent, Some(main.request));
+        assert_ne!(r.request, main.request);
+    }
+    assert!(matches!(
+        denied.outcome,
+        FileOutcome::Omitted(Omission::Forbidden(ArtifactError::Forbidden { .. }))
+    ));
+    assert!(matches!(missing.outcome, FileOutcome::Absent(_)));
+    assert!(matches!(
+        skip.outcome,
+        FileOutcome::Omitted(Omission::NoEligibleSource)
+    ));
+    assert!(skip.attempts.is_empty());
+    assert!(matches!(
+        auth.outcome,
+        FileOutcome::Failed(ArtifactError::Unauthorized { .. })
+    ));
+    assert!(matches!(working.outcome, FileOutcome::Found(_)));
+    assert_eq!(partial.file_paths().count(), 2);
+    assert_eq!(provider.files.lock().unwrap().len(), 5);
+    assert_eq!(provider.metadata.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn sharing_transfers_keeps_parent_links_for_siblings_and_extras() {
+    let provider = Provider::default();
+    let resolver = resolver(provider.clone());
+    let graph = resolver
+        .resolve(["org:a:1".parse().unwrap()])
+        .run()
+        .await
+        .unwrap()
+        .into_resolution();
+    let result = Artifacts::with_cache(provider.clone())
+        .with_resolutions([graph.clone(), graph])
+        .add_siblings(|_| vec![jar("native")])
+        .add_extra_artifacts(|items| items.iter().map(|p| p.extra(p.artifact.clone())).collect())
+        .run()
+        .await
+        .unwrap();
+    let [first, a, second, b, extra1, extra2] = result.records() else {
+        panic!("missing associations")
+    };
+    assert_ne!(first.request, second.request);
+    assert_eq!(a.parent, Some(first.request));
+    assert_eq!(b.parent, Some(second.request));
+    assert_eq!(extra1.parent, a.parent);
+    assert_eq!(extra2.parent, b.parent);
+    assert!(extra1.selection.is_none());
+    assert_eq!(
+        result.record(extra2.parent.unwrap()).unwrap().request,
+        second.request
+    );
+    assert_eq!(provider.files.lock().unwrap().len(), 2);
+    assert_eq!(result.downloaded().count(), 2);
+    let borrowed: Vec<_> = result.file_paths().map(PathBuf::from).collect();
+    assert_eq!(result.into_files(), borrowed);
+}
+
+#[tokio::test]
+async fn snapshot_sibling_uses_its_own_timestamp_extension_and_route() {
+    let provider = Provider::default();
+    let result = resolver(provider.clone())
+        .fetch(["org:snap:1-SNAPSHOT".parse().unwrap()])
+        .add_siblings(|main| {
+            assert_eq!(main.info.file_version.as_str(), "1-20261101.123456-1");
+            vec![Sibling::new(
+                Classifier::new("linux"),
+                Type::new("native"),
+                Extension::new("zip"),
+            )]
+        })
+        .run()
+        .await
+        .unwrap();
+    let [main, native] = result.artifacts().records() else {
+        panic!("missing sibling")
+    };
+    assert_eq!(native.parent, Some(main.request));
+    let info = native.selection.as_ref().unwrap();
+    assert_eq!(info.source.as_ref().unwrap().id.as_str(), "native");
+    assert_eq!(info.version.as_str(), "1-SNAPSHOT");
+    assert_eq!(info.file_version.as_str(), "1-20261102.123456-2");
+    assert_eq!(info.publication.ty.as_str(), "native");
+    assert_eq!(
+        native.artifact.url,
+        "https://native/org/snap/1-SNAPSHOT/snap-1-20261102.123456-2-linux.zip"
+    );
+    assert_eq!(provider.files.lock().unwrap().len(), 2);
+}

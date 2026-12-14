@@ -316,11 +316,9 @@ impl ArtifactSource for MavenRepository {
 
         let artifact_of = |publication: &Publication| -> Artifact {
             let versioning = project.snapshot_versioning.as_ref().and_then(|sv| {
-                maven_versioning(
-                    sv,
-                    &publication.classifier,
-                    &type_extension(&publication.ty),
-                )
+                // A caller can explicitly select an extension different from
+                // the packaging type's default (for example a native archive).
+                maven_versioning(sv, &publication.classifier, &publication.ext)
             });
             let ver_str = versioning.as_ref().unwrap_or(actual_version).as_str();
             let classifier_part = if publication.classifier.is_empty() {

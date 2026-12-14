@@ -90,6 +90,7 @@ pub mod mirror;
 mod params;
 pub mod parse;
 pub mod print;
+mod publications;
 pub mod repositories;
 mod resolve;
 mod resolver;
@@ -102,7 +103,9 @@ pub use rustier_cache as cache;
 pub use rustier_core as core;
 pub use rustier_versions as versions;
 
-pub use artifacts::{Artifacts, ArtifactsResult, MainArtifacts, fetch_artifacts};
+pub use artifacts::{
+    Artifacts, ExtraArtifactsFn, MainArtifacts, TransformArtifactsFn, fetch_artifacts,
+};
 pub use cache_ext::{Cache, MetadataCache};
 pub use defaults::{
     DEFAULT_SCALA_VERSION, default_mirror_conf_files, default_mirrors, default_repositories,
@@ -124,6 +127,10 @@ pub use parse::{
     parse_repositories, parse_repository, parse_rule, parse_rules, scala_binary_version,
 };
 pub use print::{Colors, RenderModuleVersionFn, TreeOptions, compatible_versions};
+pub use publications::{
+    ArtifactRecord, ArtifactsResult, ExtraArtifact, FileOutcome, Omission, PublicationInfo,
+    RequestId, SelectedPublication, Sibling, TransferAttempt,
+};
 pub use resolve::{BatchFetcher, Resolve, ResolveResult};
 pub use resolver::Resolver;
 pub use rule::{

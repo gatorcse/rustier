@@ -97,9 +97,9 @@ async fn requests_share_providers_but_isolate_roots_mirrors_and_failures() {
         std::fs::write(path.join(name), b"jar").unwrap();
     }
     let before = metadata.0.load(Ordering::Relaxed);
-    let records = resolver.artifacts(graph).run().await.unwrap().artifacts();
+    let records = resolver.artifacts(graph).run().await.unwrap().into_files();
     assert_eq!(records.len(), 1);
-    assert_eq!(records[0].1, path.join("lib-1.jar"));
+    assert_eq!(records[0], path.join("lib-1.jar"));
     assert_eq!(metadata.0.load(Ordering::Relaxed), before);
     let fetch = resolver
         .fetch([])

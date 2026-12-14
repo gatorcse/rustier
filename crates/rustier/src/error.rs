@@ -3,8 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rustier_cache::ArtifactError;
-use rustier_core::{Artifact, Dependency, Module, Resolution};
+use rustier_core::{Dependency, Module, Resolution};
 use rustier_versions::VersionConstraint;
 use thiserror::Error;
 
@@ -196,20 +195,33 @@ pub enum FetchError {
     NoEligibleSource {
         module: Box<Module>,
         publication: Box<rustier_core::Publication>,
+        partial: Box<crate::ArtifactsResult>,
     },
 
-    #[error("{}", format_downloading_artifacts(.errors))]
+    #[error("the selected repository cannot derive {} publication {publication:?}", module.repr())]
+    UnsupportedPublication {
+        module: Box<Module>,
+        publication: Box<rustier_core::Publication>,
+    },
+
+    #[error("error fetching {} artifact request(s)", .partial.records().iter().filter(|r| r.is_failure()).count())]
     DownloadingArtifacts {
-        errors: Vec<(Artifact, ArtifactError)>,
+        partial: Box<crate::ArtifactsResult>,
     },
 }
 
-fn format_downloading_artifacts(errors: &[(Artifact, ArtifactError)]) -> String {
-    let mut out = String::from("Error fetching artifacts:\n");
-    for (artifact, err) in errors {
-        out.push_str(&format!("{}: {}\n", artifact.url, err));
+impl FetchError {
+    /// All outcomes from a completed transfer batch. An invalid publication
+    /// specification can fail during selection, before any batch exists.
+    #[must_use]
+    pub fn partial(&self) -> Option<&crate::ArtifactsResult> {
+        match self {
+            Self::NoEligibleSource { partial, .. } | Self::DownloadingArtifacts { partial } => {
+                Some(partial)
+            }
+            Self::UnsupportedPublication { .. } => None,
+        }
     }
-    out
 }
 
 fn format_optional_path(path: Option<&Path>) -> String {
