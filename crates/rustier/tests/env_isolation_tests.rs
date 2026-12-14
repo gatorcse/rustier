@@ -12,7 +12,7 @@ use rustier::{
     Resolve, Version, Versions, repositories, system_os_info,
 };
 
-static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 struct EnvGuard {
     saved: Vec<(&'static str, Option<String>)>,
@@ -158,8 +158,8 @@ fn build_repo_routes() -> HashMap<String, (u16, Vec<u8>)> {
     routes
 }
 
-#[test]
-fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchanged() {
+#[tokio::test]
+async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchanged() {
     let server = TestHttpServer::start(build_repo_routes());
     let repo_url = format!("{}/maven", server.base_url);
     let repo: Arc<dyn Repository> = Arc::new(MavenRepository::new(&repo_url));
@@ -179,7 +179,7 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     let hostile_cache_dir = tmp.path().join("hostile-cache");
     let isolated_cache_dir = tmp.path().join("isolated-cache");
 
-    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = ENV_LOCK.lock().await;
     let _env = EnvGuard::set(&[
         ("COURSIER_REPOSITORIES", Some("not a valid repo ::: [[[")),
         (
@@ -246,7 +246,8 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     let replaced_res = replaced_resolve
         .with_repositories(vec![Arc::clone(&repo)])
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .expect("Resolve::with_cache + ResolutionParams::new() must stay env-isolated");
     let replaced_mods: Vec<String> = replaced_res
         .dependencies()
@@ -313,7 +314,8 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     let res = resolve
         .with_repositories(vec![Arc::clone(&repo)])
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .expect("Resolve::with_cache should succeed under hostile env");
     let mods: Vec<String> = res.dependencies().iter().map(|d| d.module.repr()).collect();
     assert_eq!(mods, vec!["com.example:app"]);
@@ -321,7 +323,8 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     let vers = versions
         .with_repositories(vec![Arc::clone(&repo)])
         .with_module(mod_("com.example:app"))
-        .run_blocking()
+        .run()
+        .await
         .expect("Versions::with_cache should succeed under hostile env");
     assert_eq!(
         vers.available
@@ -334,15 +337,16 @@ fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_unchang
     let files = fetch
         .with_repositories(vec![repo])
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .expect("Fetch::with_cache should succeed under hostile env");
     assert_eq!(files.len(), 1);
     assert!(files[0].starts_with(&isolated_cache_dir));
     assert!(!hostile_cache_dir.exists());
 }
 
-#[test]
-fn new_constructors_read_env_vars_and_system_activation() {
+#[tokio::test]
+async fn new_constructors_read_env_vars_and_system_activation() {
     let server = TestHttpServer::start(build_repo_routes());
     let repo_url = format!("{}/maven", server.base_url);
 
@@ -355,7 +359,7 @@ fn new_constructors_read_env_vars_and_system_activation() {
     )
     .unwrap();
 
-    let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = ENV_LOCK.lock().await;
     let _env = EnvGuard::set(&[
         ("COURSIER_CACHE", Some(env_cache_dir.to_str().unwrap())),
         ("COURSIER_CONFIG_DIR", Some(tmp.path().to_str().unwrap())),
@@ -386,7 +390,8 @@ fn new_constructors_read_env_vars_and_system_activation() {
 
     let res = resolve
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .expect("Resolve::from_env() should use env mirror and system OS/JDK");
     let mut mods: Vec<String> = res.dependencies().iter().map(|d| d.module.repr()).collect();
     mods.sort();
@@ -405,7 +410,8 @@ fn new_constructors_read_env_vars_and_system_activation() {
     assert_eq!(versions.mirror_conf_files().len(), 1);
     let vers = versions
         .with_module(mod_("com.example:app"))
-        .run_blocking()
+        .run()
+        .await
         .expect("Versions::from_env() should use env mirror");
     assert_eq!(
         vers.available
@@ -445,7 +451,8 @@ fn new_constructors_read_env_vars_and_system_activation() {
 
     let files = fetch
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .expect("Fetch::from_env() should resolve and download via env defaults");
     assert_eq!(files.len(), 3);
     assert!(files.iter().all(|p| p.starts_with(&fresh_cache_dir)));
@@ -464,19 +471,22 @@ fn new_constructors_read_env_vars_and_system_activation() {
     let env_res = env_adapter
         .resolve()
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(env_res.dependencies().len(), 3);
     let env_vers = env_adapter
         .versions()
         .with_module(mod_("com.example:app"))
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(env_vers.available.len(), 2);
     let env_files = env_adapter
         .fetch()
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(env_files.len(), 3);
 
@@ -484,7 +494,8 @@ fn new_constructors_read_env_vars_and_system_activation() {
     let applied_fetch = env_adapter.apply_to_fetch(Fetch::with_cache(custom_cache.clone()));
     let applied_files = applied_fetch
         .add_dependencies([dep_("com.example:app:1.0.0")])
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(applied_files.len(), 3);
     assert!(
@@ -495,7 +506,8 @@ fn new_constructors_read_env_vars_and_system_activation() {
     let applied_vers = env_adapter
         .apply_to_versions(Versions::with_cache(custom_cache.clone()))
         .with_module(mod_("com.example:app"))
-        .run_blocking()
+        .run()
+        .await
         .unwrap();
     assert_eq!(applied_vers.available.len(), 2);
 
@@ -587,8 +599,8 @@ fn subprocess_with_cache_has_zero_stderr_under_hostile_env() {
     );
 }
 
-#[test]
-fn subprocess_env_isolation_child() {
+#[tokio::test]
+async fn subprocess_env_isolation_child() {
     let Some(mode) = env::var_os("RUSTIER_ENV_ISOLATION_CHILD") else {
         return;
     };
@@ -603,21 +615,24 @@ fn subprocess_env_isolation_child() {
         let res = Resolve::with_cache(cache.clone())
             .with_repositories(vec![Arc::clone(&repo)])
             .add_dependencies([dep_("com.example:app:1.0.0")])
-            .run_blocking()
+            .run()
+            .await
             .unwrap();
         assert_eq!(res.dependencies().len(), 1);
 
         let vers = Versions::with_cache(cache.clone())
             .with_repositories(vec![Arc::clone(&repo)])
             .with_module(mod_("com.example:app"))
-            .run_blocking()
+            .run()
+            .await
             .unwrap();
         assert_eq!(vers.available.len(), 2);
 
         let files = Fetch::with_cache(cache)
             .with_repositories(vec![repo])
             .add_dependencies([dep_("com.example:app:1.0.0")])
-            .run_blocking()
+            .run()
+            .await
             .unwrap();
         assert_eq!(files.len(), 1);
     } else if mode == "coursier_env_silent" {

@@ -86,23 +86,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Synchronous / Blocking Usage
 
-If your application is not async, you do **not** need `tokio` in your own `Cargo.toml`—use the `*_blocking` wrappers (`run_blocking()`, `run_result_blocking()`), enabled via the default `blocking` Cargo feature (disable it with `default-features = false` if you only use async APIs and want a slimmer Tokio runtime):
+The default `blocking` feature provides synchronous wrappers without requiring a direct Tokio dependency. For example, call `let files = fetch.run_blocking()?;` to fetch artifacts. See [`Fetch::run_blocking`](https://docs.rs/rustier/latest/rustier/struct.Fetch.html#method.run_blocking) for a complete example.
 
-```rust no_run
-use rustier::{Dependency, Fetch, FileCache};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let dep: Dependency = "org.slf4j:slf4j-api:2.0.16".parse()?;
-    let cache = FileCache::with_location("/tmp/rustier-cache");
-
-    let files = Fetch::with_cache(cache)
-        .add_dependency(dep)
-        .run_blocking()?;
-
-    println!("Fetched {} files", files.len());
-    Ok(())
-}
-```
+For async-only applications, use `rustier = { version = "0.2", default-features = false }` to disable these wrappers.
 
 ### Using Process Environment Defaults
 

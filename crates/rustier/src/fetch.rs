@@ -427,6 +427,22 @@ impl<RC: Cache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     /// Blocking wrapper around [`Self::run`].
+    ///
+    /// ```rust no_run
+    /// use rustier::{Dependency, Fetch, FileCache};
+    ///
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let dep: Dependency = "org.slf4j:slf4j-api:2.0.16".parse()?;
+    ///     let cache = FileCache::with_location("/tmp/rustier-cache");
+    ///
+    ///     let files = Fetch::with_cache(cache)
+    ///         .add_dependency(dep)
+    ///         .run_blocking()?;
+    ///
+    ///     println!("Fetched {} files", files.len());
+    ///     Ok(())
+    /// }
+    /// ```
     #[cfg(feature = "blocking")]
     pub fn run_blocking(&self) -> Result<Vec<PathBuf>, Error> {
         block_on(self.run())
