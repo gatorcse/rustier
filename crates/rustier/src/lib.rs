@@ -130,8 +130,8 @@ pub use rustier_cache::{
 pub use rustier_core::{
     Artifact, BomDependency, Classifier, Configuration, Conflict, Conflicted, Dependency,
     DependencyTreeNode, Extension, FetchedVersions, MavenRepository, Module, ModuleName,
-    Organization, Project, Publication, Repository, RepositoryError, Resolution, ReverseModuleTree,
-    Type, Versions as ModuleVersions,
+    Organization, Project, Publication, Repository, RepositoryError, Resolution, ResolutionInputs,
+    ReverseModuleTree, Type, Versions as ModuleVersions,
 };
 pub use rustier_versions::{
     ConstraintReconciliation, ModuleMatcher, ModuleMatchers, Version, VersionConstraint,

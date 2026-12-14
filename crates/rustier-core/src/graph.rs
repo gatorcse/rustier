@@ -18,7 +18,7 @@ struct TreeContext {
 impl TreeContext {
     fn new(resolution: &Resolution) -> Self {
         let can_relocate = resolution.is_done()
-            && resolution.conflicts.is_empty()
+            && resolution.conflicts().is_empty()
             && resolution.errors().is_empty();
         Self {
             reconciled: resolution.reconciled_versions(),
@@ -42,7 +42,7 @@ impl DependencyTreeNode {
     /// Builds root [`DependencyTreeNode`]s for `resolution`.
     #[must_use]
     pub fn roots(resolution: &Resolution, with_exclusions: bool) -> Vec<Self> {
-        Self::roots_from(resolution, &resolution.root_dependencies, with_exclusions)
+        Self::roots_from(resolution, resolution.root_dependencies(), with_exclusions)
     }
 
     /// Builds [`DependencyTreeNode`]s rooted at explicit `roots` for `resolution`.
@@ -146,14 +146,17 @@ impl DependencyTreeNode {
         });
 
         let global_overrides: Vec<Dependency> = resolution
-            .project_cache
+            .project_cache()
             .get(&self.dependency.module_version_constraint())
             .map(|(_, proj)| {
                 proj.overrides
                     .map()
                     .iter()
                     .filter(|(k, v)| {
-                        v.global && resolution.dependency_set.contains_module(&k.fake_module())
+                        v.global
+                            && resolution
+                                .dependency_set()
+                                .contains_module(&k.fake_module())
                     })
                     .map(|(k, v)| v.fake_dependency(k).with_transitive(false))
                     .collect()
@@ -233,7 +236,7 @@ fn follow_relocations(
         };
         let cur0 = cur.clone().with_version_constraint(reconciled.clone());
         let Some((_, proj)) = resolution
-            .project_cache
+            .project_cache()
             .get(&cur0.module_version_constraint())
         else {
             return initial.clone();
@@ -333,7 +336,7 @@ impl ReverseModuleTree {
         };
 
         let mut root_deps: HashMap<Module, Vec<VersionConstraint>> = HashMap::new();
-        for rd in &resolution.root_dependencies {
+        for rd in resolution.root_dependencies() {
             let entry = root_deps.entry(rd.module.clone()).or_default();
             if !entry.contains(&rd.version_constraint) {
                 entry.push(rd.version_constraint.clone());

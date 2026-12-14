@@ -261,9 +261,9 @@ pub fn assert_resolution_clean(res: &Resolution, params: &ResolutionParams) {
         res.errors()
     );
     assert!(
-        res.conflicts.is_empty(),
+        res.conflicts().is_empty(),
         "unexpected conflicts: {:?}",
-        res.conflicts
+        res.conflicts()
     );
     check_dependencies_consistency(res);
     let _ = params;

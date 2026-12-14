@@ -1,6 +1,7 @@
 use std::fs;
 use std::sync::Arc;
 
+use rustier::core::ResolutionProcess;
 use rustier::{FileCache, MavenRepository, Repository, Resolution, Resolve, VersionConstraint};
 use tempfile::TempDir;
 use url::Url;
@@ -11,6 +12,7 @@ fn repository(root_body: &str) -> (TempDir, Resolve) {
         ("root", "1", root_body),
         ("child", "1", ""),
         ("child", "2", ""),
+        ("other", "2", ""),
     ] {
         let path = dir.path().join(format!("demo/{name}/{version}"));
         fs::create_dir_all(&path).unwrap();
@@ -135,9 +137,9 @@ fn absent_overrides_revert_to_defaults() {
         })
         .initial_resolution();
     assert!(
-        seed.keep_provided_dependencies
-            && seed.force_dep_mgmt_versions
-            && !seed.enable_dependency_overrides
+        seed.inputs().keep_provided_dependencies()
+            && seed.inputs().force_dep_mgmt_versions()
+            && !seed.inputs().enable_dependency_overrides()
     );
     let cold = request.initial_resolution();
     assert_eq!(
@@ -161,10 +163,13 @@ fn absent_overrides_revert_to_defaults() {
 #[tokio::test]
 async fn warming_a_clone_does_not_change_the_original() {
     let (_dir, root) = repository(&child("1", true));
-    let original = root.run().await.unwrap().clear_final_dependencies_cache();
-    let mut clone = original.clone();
-    clone.filter = Some(Arc::new(|_| true));
-    let dep = &original.root_dependencies[0];
+    let original = root.run().await.unwrap();
+    let clone_inputs = original
+        .inputs()
+        .clone()
+        .with_filter(Some(Arc::new(|_| true)));
+    let clone = solve_inputs(&root, clone_inputs).await;
+    let dep = &original.root_dependencies()[0];
     assert_eq!(
         clone
             .dependencies_of(dep, false, false, false)
@@ -188,11 +193,143 @@ async fn reconfiguring_a_completed_clone_invalidates_memoized_edges() {
     let edges = |res: &Resolution| res.dependencies_of(dep, false, false, false).unwrap();
     assert_eq!(edges(&original).len(), 1);
 
-    let filtered = original.clone().with_filter(Some(Arc::new(|_| false)));
-    assert!(edges(&filtered).is_empty());
-    let mapped = original.clone().with_map_dependencies(Some(Arc::new(|dep| {
-        dep.with_version_constraint(VersionConstraint::new("2"))
-    })));
+    let filtered = original
+        .inputs()
+        .clone()
+        .with_filter(Some(Arc::new(|_| false)));
+    assert!(edges(&solve_inputs(&root, filtered).await).is_empty());
+    let mapped = original
+        .inputs()
+        .clone()
+        .with_map_dependencies(Some(Arc::new(|dep| {
+            dep.with_version_constraint(VersionConstraint::new("2"))
+        })));
+    let mapped = solve_inputs(&root, mapped).await;
     assert_eq!(edges(&mapped)[0].version_constraint.as_str(), "2");
     assert_eq!(edges(&original)[0].version_constraint.as_str(), "1");
+}
+
+async fn solve_inputs(root: &Resolve, inputs: rustier::ResolutionInputs) -> Resolution {
+    ResolutionProcess::new(inputs)
+        .run_async(
+            |batch| {
+                ResolutionProcess::fetch_from_repositories(root.repositories(), root.cache(), batch)
+            },
+            rustier::core::DEFAULT_MAX_ITERATIONS,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn concurrent_jdk_and_os_profiles_are_request_local() {
+    let profile = format!(
+        "<profiles><profile><id>native</id>
+        <activation><jdk>[9,)</jdk><os><name>linux</name><arch>amd64</arch></os></activation>
+        {}</profile></profiles>",
+        child("1", false)
+    );
+    let (_dir, request) = repository(&profile);
+    let target = |os, jdk| {
+        request.clone().map_resolution_params(|p| {
+            p.with_os_info(rustier::os_info_for(os, "x86_64"))
+                .with_jdk_version(rustier::Version::new(jdk))
+        })
+    };
+    let linux = target("linux", "17");
+    let older = target("linux", "8");
+    let mac = target("macos", "17");
+    let failing = linux
+        .clone()
+        .add_dependency("demo:missing:1".parse().unwrap());
+
+    let cold = linux.run().await.unwrap();
+    assert_eq!(cold.retained_versions().len(), 2);
+    let (a, b, c, err) = tokio::join!(linux.run(), older.run(), mac.run(), failing.run());
+    let (a, b, c) = (a.unwrap(), b.unwrap(), c.unwrap());
+    assert_eq!(
+        a.dependency_artifacts(None, true),
+        cold.dependency_artifacts(None, true)
+    );
+    assert_eq!(b.retained_versions().len(), 1);
+    assert_eq!(c.retained_versions().len(), 1);
+    assert!(err.is_err());
+    assert_eq!(b.inputs().jdk_version().unwrap().as_str(), "8");
+    assert_eq!(
+        c.inputs().os_info(),
+        &rustier::os_info_for("macos", "x86_64")
+    );
+    assert_eq!(linux.run().await.unwrap(), cold);
+}
+
+#[tokio::test]
+async fn independent_classpaths_only_align_on_explicit_subset() {
+    let (_dir, compile) = repository(&child("1", false));
+    let added: rustier::Dependency = "demo:child:2".parse().unwrap();
+    let test = compile.clone().add_dependency(added.clone());
+    let first = compile.run().await.unwrap();
+    let (compile_res, test_res) = tokio::join!(compile.run(), test.run());
+    let compile_res = compile_res.unwrap();
+    let test_res = test_res.unwrap();
+    assert_eq!(compile_res, first);
+    assert_eq!(compile_res.retained_versions()[&added.module].as_str(), "1");
+    assert_eq!(test_res.retained_versions()[&added.module].as_str(), "2");
+    assert_eq!(
+        test_res.inputs().root_dependencies(),
+        test.final_dependencies()
+    );
+    let aligned = test_res.subset(compile_res.root_dependencies()).unwrap();
+    assert_eq!(aligned.retained_versions()[&added.module].as_str(), "2");
+    assert!(aligned.inputs().force_versions().is_empty());
+    assert_eq!(
+        aligned.inputs().root_dependencies(),
+        test.final_dependencies()
+    );
+    assert_eq!(aligned.root_dependencies().len(), 1);
+    let retry = ResolutionProcess::retry(&aligned, []);
+    assert_eq!(
+        retry.current().root_dependencies(),
+        aligned.root_dependencies()
+    );
+    assert_eq!(retry.current().force_versions(), aligned.force_versions());
+    let fresh = solve_inputs(&test, aligned.inputs().clone()).await;
+    assert_eq!(fresh, test_res);
+    assert_eq!(compile.run().await.unwrap(), first);
+}
+
+#[tokio::test]
+async fn rule_retries_preserve_original_inputs_and_isolate_derived_forces() {
+    let (_dir, root) = repository(&child("1", false));
+    let higher: rustier::Dependency = "demo:other:2".parse().unwrap();
+    let child: rustier::Dependency = "demo:child:1".parse().unwrap();
+    let explicit = root.final_dependencies()[0].module_version_constraint();
+    let request = root
+        .add_dependency(higher.clone())
+        .map_resolution_params(|p| {
+            p.add_force_version([explicit.clone()]).add_rule(
+                rustier::Rule::SameVersion(rustier::SameVersion::from_modules([
+                    child.module.clone(),
+                    higher.module.clone(),
+                ])),
+                rustier::RuleResolution::TryResolve,
+            )
+        });
+
+    let result = request.run().await.unwrap();
+    assert_eq!(result.inputs().force_versions(), &[explicit.clone()].into());
+    assert_eq!(result.force_versions()[&explicit.0], explicit.1);
+    assert_eq!(result.retained_versions()[&child.module].as_str(), "2");
+    assert_eq!(result.force_versions()[&child.module].as_str(), "2");
+    assert!(
+        !result
+            .project_cache()
+            .contains_key(&child.module_version_constraint())
+    );
+
+    let retry = ResolutionProcess::retry(&result, []);
+    assert_eq!(retry.current().force_versions(), result.force_versions());
+    assert!(retry.current().project_cache().is_empty());
+    assert!(!retry.missing().is_empty());
+    let plain = solve_inputs(&request, result.inputs().clone()).await;
+    assert_eq!(plain.retained_versions()[&child.module].as_str(), "1");
+    assert_eq!(plain.force_versions(), result.inputs().force_versions());
 }

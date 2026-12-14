@@ -10,7 +10,7 @@ use rustier_cache::{ArtifactError, CachePolicy, FileCache};
 use rustier_core::maven::MavenRepository;
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
-    Artifact, Module, ModuleName, Organization, Repository, Resolution, ResolutionProcess,
+    Artifact, Module, ModuleName, Organization, Repository, ResolutionInputs, ResolutionProcess,
 };
 
 #[tokio::test]
@@ -166,7 +166,7 @@ async fn file_urls_and_end_to_end_maven_resolution_with_file_cache() {
         Module::new(Organization::new("com.example"), ModuleName::new("app")),
         VersionConstraint::new("1.0.0"),
     );
-    let init = Resolution::new().with_root_dependencies(vec![root]);
+    let init = ResolutionInputs::new().with_root_dependencies(vec![root]);
     let done =
         ResolutionProcess::new(init)
             .run_async(

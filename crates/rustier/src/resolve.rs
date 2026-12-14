@@ -1,14 +1,13 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use futures_util::future::join_all;
 use rustier_cache::FileCache;
 use rustier_core::{
-    BomDependency, Configuration, Dependency, DependencyFilterFn, DependencyMapFn, DependencySet,
-    FetchResult, MinimizedExclusions, Module, ModuleName, ModuleVersionConstraint, Organization,
-    ReconciliationFn, Repository, Resolution, ResolutionProcess, override_full_suffix,
-    override_scala_module,
+    BomDependency, Configuration, Dependency, DependencyMapFn, FetchResult, MinimizedExclusions,
+    Module, ModuleName, ModuleVersionConstraint, Organization, ReconciliationFn, Repository,
+    Resolution, ResolutionInputs, ResolutionProcess, override_full_suffix, override_scala_module,
 };
 use rustier_versions::{ConstraintReconciliation, VersionConstraint};
 
@@ -379,7 +378,14 @@ impl<C: Cache + 'static> Resolve<C> {
     /// Constructs the initial [`Resolution`] configured from [`Self::resolution_params`].
     #[must_use]
     pub fn initial_resolution(&self) -> Resolution {
-        Self::fresh_resolution(
+        Resolution::empty(self.inputs())
+    }
+
+    /// Captures the effective solver inputs after applying exclusions, version
+    /// policy and any explicitly enabled environment defaults.
+    #[must_use]
+    pub fn inputs(&self) -> ResolutionInputs {
+        Self::build_inputs(
             self.final_dependencies(),
             &self.resolution_params,
             self.map_dependencies.clone(),
@@ -392,7 +398,7 @@ impl<C: Cache + 'static> Resolve<C> {
     /// The previous result is ignored for the same reason as in
     /// [`Self::with_initial_resolution`]. Rule retries within a run are separate.
     #[deprecated(
-        note = "configure a Resolve builder and call initial_resolution() because prior results are ignored"
+        note = "configure a Resolve builder and pass its inputs() to ResolutionProcess::new because prior results are ignored"
     )]
     #[must_use]
     pub fn build_initial_resolution(
@@ -402,15 +408,20 @@ impl<C: Cache + 'static> Resolve<C> {
         map_dependencies_opt: Option<DependencyMapFn>,
         boms: Vec<BomDependency>,
     ) -> Resolution {
-        Self::fresh_resolution(dependencies, params, map_dependencies_opt, boms)
+        Resolution::empty(Self::build_inputs(
+            dependencies,
+            params,
+            map_dependencies_opt,
+            boms,
+        ))
     }
 
-    fn fresh_resolution(
+    fn build_inputs(
         dependencies: Vec<Dependency>,
         params: &ResolutionParams,
         map_dependencies_opt: Option<DependencyMapFn>,
         boms: Vec<BomDependency>,
-    ) -> Resolution {
+    ) -> ResolutionInputs {
         let scala_org = params
             .scala_organization_override()
             .cloned()
@@ -544,18 +555,8 @@ impl<C: Cache + 'static> Resolve<C> {
         let reconciliation: Option<ReconciliationFn> = if actual_rec.is_empty() {
             None
         } else {
-            let cache: Arc<Mutex<HashMap<Module, ConstraintReconciliation>>> =
-                Arc::new(Mutex::new(HashMap::new()));
             Some(Arc::new(move |module: &Module| {
-                if let Some(found) = cache
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .get(module)
-                    .copied()
-                {
-                    return found;
-                }
-                let rec = actual_rec
+                actual_rec
                     .iter()
                     .find(|(matchers, _)| {
                         matchers.matches_with_attributes(
@@ -564,9 +565,7 @@ impl<C: Cache + 'static> Resolve<C> {
                             &module.attributes,
                         )
                     })
-                    .map_or(ConstraintReconciliation::Default, |(_, r)| *r);
-                let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-                *guard.entry(module.clone()).or_insert(rec)
+                    .map_or(ConstraintReconciliation::Default, |(_, r)| *r)
             }))
         };
 
@@ -574,10 +573,6 @@ impl<C: Cache + 'static> Resolve<C> {
         for (m, vc) in force_scala_versions {
             force_versions.insert(m, vc);
         }
-
-        let keep_optional = params.keep_optional_dependencies();
-        let filter: DependencyFilterFn =
-            Arc::new(move |dep: &Dependency| keep_optional || dep.optional != Some(true));
 
         let os_info = params.os_info().cloned().unwrap_or_else(|| {
             if params.use_system_os_info() {
@@ -610,30 +605,30 @@ impl<C: Cache + 'static> Resolve<C> {
             )
         };
 
-        let mut res = Resolution::new();
-        res.root_dependencies = dependencies;
-        res.force_versions = force_versions;
-        res.filter = Some(filter);
-        res.reconciliation = reconciliation;
-        res.os_info = os_info;
-        res.jdk_version = jdk_version;
-        res.user_activations = user_activations;
-        res.map_dependencies = map_dependencies;
-        res.extra_properties = params.properties().to_vec();
-        res.force_properties = params.forced_properties().clone();
-        res.default_configuration = params.default_configuration().clone();
-        if let Some(keep_provided) = params.keep_provided_dependencies() {
-            res.keep_provided_dependencies = keep_provided;
+        let mut inputs = ResolutionInputs::new()
+            .with_root_dependencies(dependencies)
+            .with_force_versions(force_versions)
+            .with_keep_optional_dependencies(params.keep_optional_dependencies())
+            .with_reconciliation(reconciliation)
+            .with_os_info(os_info)
+            .with_jdk_version(jdk_version)
+            .with_user_activations(user_activations)
+            .with_map_dependencies(map_dependencies)
+            .with_extra_properties(params.properties().to_vec())
+            .with_force_properties(params.forced_properties().clone())
+            .with_default_configuration(params.default_configuration().clone())
+            .with_ignore_optional_from_dep_mgmt(params.ignore_optional_from_dep_mgmt())
+            .with_boms(boms);
+        if let Some(keep) = params.keep_provided_dependencies() {
+            inputs = inputs.with_keep_provided_dependencies(keep);
         }
-        if let Some(force_dep_mgmt) = params.force_dep_mgmt_versions() {
-            res.force_dep_mgmt_versions = force_dep_mgmt;
+        if let Some(force) = params.force_dep_mgmt_versions() {
+            inputs = inputs.with_force_dep_mgmt_versions(force);
         }
-        res.ignore_optional_from_dep_mgmt = params.ignore_optional_from_dep_mgmt();
-        if let Some(enable_overrides) = params.enable_dependency_overrides() {
-            res.enable_dependency_overrides = enable_overrides;
+        if let Some(enable) = params.enable_dependency_overrides() {
+            inputs = inputs.with_enable_dependency_overrides(enable);
         }
-        res.boms = boms;
-        res
+        inputs
     }
 
     /// Validates that `resolution` finished cleanly without errors or conflicts.
@@ -655,10 +650,10 @@ impl<C: Cache + 'static> Resolve<C> {
                 per_repository_errors: per_repo_errors,
             });
         }
-        if !resolution.conflicts.is_empty() {
+        if !resolution.conflicts().is_empty() {
             errors.push(ResolutionError::ConflictingDependencies {
                 resolution: Box::new(resolution.clone()),
-                conflicts: resolution.conflicts.iter().cloned().collect(),
+                conflicts: resolution.conflicts().iter().cloned().collect(),
                 render_module_version: params.render_module_version().cloned(),
             });
         }
@@ -697,11 +692,11 @@ impl<C: Cache + 'static> Resolve<C> {
         }
     }
 
-    async fn run_process(&self, res: Resolution, fetcher: &BatchFetcher) -> Resolution {
+    async fn run_process(&self, process: ResolutionProcess, fetcher: &BatchFetcher) -> Resolution {
         let max_iterations = self.resolution_params.max_iterations();
         let logger = self.cache.logger();
         with_logger(logger, None, async {
-            ResolutionProcess::new(res)
+            process
                 .run_async(|batch| fetcher(batch), max_iterations)
                 .await
         })
@@ -723,7 +718,7 @@ impl<C: Cache + 'static> Resolve<C> {
                 source,
             })?;
         let fetcher = self.build_fetcher(repos);
-        let initial_res = self.initial_resolution();
+        let initial_res = ResolutionProcess::new(self.inputs());
         let mut res = self.run_process(initial_res, &fetcher).await;
         Self::validate(&res, &self.resolution_params)?;
 
@@ -734,9 +729,7 @@ impl<C: Cache + 'static> Resolve<C> {
             match rule.enforce(&res, *rule_res).map_err(|e| *e)? {
                 RuleOutcome::Satisfied => {}
                 RuleOutcome::Warned(c) => warnings.push(c),
-                RuleOutcome::Retry(mut next_res) => {
-                    next_res.dependency_set = DependencySet::empty();
-                    next_res.conflicts.clear();
+                RuleOutcome::Retry(next_res) => {
                     res = self.run_process(*next_res, &fetcher).await;
                     Self::validate(&res, &self.resolution_params)?;
                 }

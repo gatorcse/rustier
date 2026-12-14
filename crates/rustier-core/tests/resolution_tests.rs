@@ -11,8 +11,8 @@ use rustier_core::{
     BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency, DependencyFilterFn,
     DependencyManagementKey, DependencyManagementValues, LayeredProperties, Module, ModuleName,
     Organization, Overrides, Profile, Project, PropertyExpr, PropertyValueLookup, Repository,
-    RepositoryError, Resolution, ResolutionProcess, SyncArtifactFetch, TestRepository,
-    project_properties, resolve_properties_map,
+    RepositoryError, Resolution, ResolutionInputs, ResolutionProcess, SyncArtifactFetch,
+    TestRepository, project_properties, resolve_properties_map,
 };
 
 fn mod_(s: &str) -> Module {
@@ -543,7 +543,7 @@ fn resolve0(
     let repos = vec![repo];
     let fetcher = empty_fetch();
 
-    let res = Resolution::new()
+    let res = ResolutionInputs::new()
         .with_root_dependencies(deps)
         .with_filter(filter)
         .with_force_versions(force_versions)
@@ -588,7 +588,7 @@ fn clear_project_properties(res: &mut Resolution) {
 #[test]
 fn empty() {
     let res = resolve0(Vec::new(), None, HashMap::new(), BTreeMap::new());
-    assert_eq!(res, Resolution::new());
+    assert_eq!(res, Resolution::default());
 }
 
 #[test]
@@ -601,7 +601,7 @@ fn not_found() {
         dep.module_version_constraint(),
         vec!["not found: Not found".to_owned()],
     );
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies([dep.with_default_configuration()].into_iter().collect())
         .add_to_error_cache(err_cache);
@@ -676,7 +676,7 @@ fn single() {
 
     let repo = build_test_repo();
     let proj = project("acme:config", "1.3.0");
-    let mut expected = Resolution::new()
+    let mut expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [dep.clone().with_default_configuration()]
@@ -707,7 +707,7 @@ fn one_transitive_dependency() {
     p1.dependencies = vec![(Configuration::empty(), dep_("acme:play-json:2.4.0"))];
     let p2 = project("acme:play-json", "2.4.0");
 
-    let mut expected = Resolution::new()
+    let mut expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -741,7 +741,7 @@ fn two_transitive_dependencies_with_props() {
             .into_iter()
             .map(Dependency::with_default_configuration),
     );
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
 
@@ -764,7 +764,7 @@ fn exclude() {
             .into_iter()
             .map(Dependency::with_default_configuration),
     );
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
 
@@ -787,7 +787,7 @@ fn exclude_org_wildcard() {
             .into_iter()
             .map(Dependency::with_default_configuration),
     );
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
 
@@ -798,7 +798,7 @@ fn exclude_org_wildcard() {
 fn filter() {
     let dep = dep_("hudsucker:mail:10.0");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
@@ -813,7 +813,7 @@ fn parent_dep_mgmt() {
         .clear_caches()
         .clear_dependency_overrides();
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -837,7 +837,7 @@ fn parent_dependencies() {
             .into_iter()
             .map(Dependency::with_default_configuration),
     );
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
     assert_eq!(res, expected);
@@ -848,7 +848,7 @@ fn parent_version_interval() {
     let dep = dep_("com.example:ranged-child:1.0");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -867,7 +867,7 @@ fn properties_in_exclusions() {
         .add_exclusion(Organization::new("*"), ModuleName::new("crypto"));
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -891,7 +891,7 @@ fn properties_in_artifact_id() {
         .1;
     assert_eq!(proj.module, mod_("acme:frobnicator-scala"));
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -915,7 +915,7 @@ fn properties_in_artifact_id_from_parent() {
         .1;
     assert_eq!(proj.module, mod_("acme:frobnicator-utils"));
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -948,7 +948,7 @@ fn properties_in_artifact_id_artifact_names() {
 fn dep_mgmt_in_parent_deps() {
     let dep = dep_("com.thoughtworks.paranamer:paranamer:2.6");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
@@ -958,7 +958,7 @@ fn dep_mgmt_in_parent_deps() {
 fn deps_from_default_profile() {
     let dep = dep_("com.github.dummy:libb:0.3.3");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -975,7 +975,7 @@ fn deps_from_property_activated_profile() {
     for version in ["0.5.3", "0.5.4", "0.5.5", "0.5.6", "0.5.8"] {
         let dep = Dependency::new(mod_("com.github.dummy:libb"), vc(version));
         let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-        let expected = Resolution::new()
+        let expected = ResolutionInputs::new()
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
@@ -992,7 +992,7 @@ fn deps_from_property_activated_profile() {
 fn deps_from_profile_disactivated_by_property_absence() {
     let dep = dep_("com.github.dummy:libb:0.5.7");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res, expected);
@@ -1002,7 +1002,7 @@ fn deps_from_profile_disactivated_by_property_absence() {
 fn deps_scope_override_from_profile() {
     let dep = dep_("com.github.dummy:libb:0.4.2");
     let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -1037,7 +1037,7 @@ fn exclusions_and_optional_should_go_along() {
             .into_iter()
             .map(Dependency::with_default_configuration),
     );
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep])
         .with_dependencies(expected_deps);
     assert_eq!(res, expected);
@@ -1073,7 +1073,7 @@ fn exclusions_of_dependencies_from_different_paths_should_not_collide() {
             .into_iter()
             .map(Dependency::with_default_configuration),
     );
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(deps)
         .with_dependencies(expected_deps);
     assert_eq!(res, expected);
@@ -1086,10 +1086,10 @@ fn dependency_overrides() {
         let deps = vec![dep_("an-org:a-name:1.1")];
         let force: HashMap<Module, VersionConstraint> = [(mod_("an-org:a-name"), vc("1.0"))].into();
         let res = resolve0(deps.clone(), None, force.clone(), BTreeMap::new()).clear_caches();
-        let expected = Resolution::new()
+        let expected = ResolutionInputs::new()
             .with_root_dependencies(deps)
-            .with_dependencies([dep_("an-org:a-name:1.0").with_default_configuration()].into())
-            .with_force_versions(force);
+            .with_force_versions(force)
+            .with_dependencies([dep_("an-org:a-name:1.0").with_default_configuration()].into());
         assert_eq!(res, expected);
     }
 
@@ -1098,8 +1098,9 @@ fn dependency_overrides() {
         let deps = vec![dep_("an-org:an-app:1.1")];
         let force: HashMap<Module, VersionConstraint> = [(mod_("an-org:a-lib"), vc("1.0"))].into();
         let res = resolve0(deps.clone(), None, force.clone(), BTreeMap::new()).clear_caches();
-        let expected = Resolution::new()
+        let expected = ResolutionInputs::new()
             .with_root_dependencies(deps)
+            .with_force_versions(force)
             .with_dependencies(
                 [
                     dep_("an-org:an-app:1.1").with_default_configuration(),
@@ -1107,8 +1108,7 @@ fn dependency_overrides() {
                     dep_("an-org:a-name:1.0").with_default_configuration(),
                 ]
                 .into(),
-            )
-            .with_force_versions(force);
+            );
         assert_eq!(res, expected);
     }
 
@@ -1117,8 +1117,9 @@ fn dependency_overrides() {
         let deps = vec![dep_("an-org:an-app:1.1")];
         let force: HashMap<Module, VersionConstraint> = [(mod_("*:a-lib"), vc("1.0"))].into();
         let res = resolve0(deps.clone(), None, force.clone(), BTreeMap::new()).clear_caches();
-        let expected = Resolution::new()
+        let expected = ResolutionInputs::new()
             .with_root_dependencies(deps)
+            .with_force_versions(force)
             .with_dependencies(
                 [
                     dep_("an-org:an-app:1.1").with_default_configuration(),
@@ -1126,8 +1127,7 @@ fn dependency_overrides() {
                     dep_("an-org:a-name:1.0").with_default_configuration(),
                 ]
                 .into(),
-            )
-            .with_force_versions(force);
+            );
         assert_eq!(res, expected);
     }
 
@@ -1136,16 +1136,16 @@ fn dependency_overrides() {
         let deps = vec![dep_("an-org:an-app:1.2")];
         let force: HashMap<Module, VersionConstraint> = [(mod_("an-org:a-lib"), vc("1.1"))].into();
         let res = resolve0(deps.clone(), None, force.clone(), BTreeMap::new()).clear_caches();
-        let expected = Resolution::new()
+        let expected = ResolutionInputs::new()
             .with_root_dependencies(deps)
+            .with_force_versions(force)
             .with_dependencies(
                 [
                     dep_("an-org:an-app:1.2").with_default_configuration(),
                     dep_("an-org:a-lib:1.1").with_default_configuration(),
                 ]
                 .into(),
-            )
-            .with_force_versions(force);
+            );
         assert_eq!(res, expected);
     }
 }
@@ -1208,12 +1208,12 @@ fn forced_properties() {
     let deps = vec![dep_("com.github.dummy:libb:0.5.4")];
     let force_props: BTreeMap<String, String> = [("special".to_owned(), "false".to_owned())].into();
     let res = resolve0(deps.clone(), None, HashMap::new(), force_props.clone()).clear_caches();
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(deps)
+        .with_force_properties(force_props)
         .with_dependencies(
             [dep_("com.github.dummy:libb:0.5.4").with_default_configuration()].into(),
-        )
-        .with_force_properties(force_props);
+        );
     assert_eq!(res, expected);
 }
 
@@ -1222,7 +1222,7 @@ fn merging_transitive_deps() {
     {
         let dep = dep_("an-org:my-app:1.0");
         let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-        let expected = Resolution::new()
+        let expected = ResolutionInputs::new()
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
@@ -1239,7 +1239,7 @@ fn merging_transitive_deps() {
     {
         let dep = dep_("an-org:my-app:1.1");
         let res = resolve0(vec![dep.clone()], None, HashMap::new(), BTreeMap::new()).clear_caches();
-        let expected = Resolution::new()
+        let expected = ResolutionInputs::new()
             .with_root_dependencies(vec![dep.clone()])
             .with_dependencies(
                 [
@@ -1379,7 +1379,7 @@ fn boms_global_and_per_dep_override() {
     let fetcher = empty_fetch();
 
     // Global BOM fills empty version + transitive version from BOM overrides
-    let res1 = Resolution::new()
+    let res1 = ResolutionInputs::new()
         .with_boms(vec![BomDependency::new(
             mod_("com.example:global-bom"),
             vc("1.0.0"),
@@ -1409,7 +1409,7 @@ fn boms_global_and_per_dep_override() {
         BomDependency::new(mod_("com.example:forced-bom"), vc("1.0.0"))
             .with_force_override_versions(true),
     );
-    let res2 = Resolution::new()
+    let res2 = ResolutionInputs::new()
         .with_boms(vec![BomDependency::new(
             mod_("com.example:global-bom"),
             vc("1.0.0"),
@@ -1453,7 +1453,7 @@ fn latest_integration_picks_highest_across_repositories() {
     let repos = vec![repo1, repo2];
     let fetcher = empty_fetch();
 
-    let res = Resolution::new()
+    let res = ResolutionInputs::new()
         .with_root_dependencies(vec![dep_("com.example:multi:latest.integration")]);
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
@@ -1507,8 +1507,8 @@ fn latest_integration_tie_breaks_by_earliest_repository() {
     let repos = vec![repo1, repo2];
     let fetcher = empty_fetch();
 
-    let res =
-        Resolution::new().with_root_dependencies(vec![dep_("com.example:tied:latest.integration")]);
+    let res = ResolutionInputs::new()
+        .with_root_dependencies(vec![dep_("com.example:tied:latest.integration")]);
     let done = ResolutionProcess::new(res).run_sync(
         |batch| {
             common::block_on_ready(ResolutionProcess::fetch_from_repositories(
@@ -1564,15 +1564,16 @@ fn property_substituted_invalid_coordinates_are_rejected() {
         dep_("com.example:parent-bad-org:1.0"),
         dep_("com.example:parent-bad-ver:1.0"),
     ] {
-        let done = ResolutionProcess::new(Resolution::new().with_root_dependencies(vec![root]))
-            .run_sync(
-                |batch| {
-                    common::block_on_ready(ResolutionProcess::fetch_from_repositories(
-                        &repos, &fetcher, batch,
-                    ))
-                },
-                rustier_core::DEFAULT_MAX_ITERATIONS,
-            );
+        let done =
+            ResolutionProcess::new(ResolutionInputs::new().with_root_dependencies(vec![root]))
+                .run_sync(
+                    |batch| {
+                        common::block_on_ready(ResolutionProcess::fetch_from_repositories(
+                            &repos, &fetcher, batch,
+                        ))
+                    },
+                    rustier_core::DEFAULT_MAX_ITERATIONS,
+                );
         assert!(done.is_done());
         let errs = done.errors();
         assert!(!errs.is_empty());
@@ -1613,7 +1614,7 @@ fn iteration_limit_counts_missing_and_continue_matching_upstream() {
 
     let run = |max_iters| {
         ResolutionProcess::new(
-            Resolution::new().with_root_dependencies(vec![dep_("com.example:hop-a:1.0")]),
+            ResolutionInputs::new().with_root_dependencies(vec![dep_("com.example:hop-a:1.0")]),
         )
         .run_sync(
             |batch| {
@@ -1662,7 +1663,7 @@ fn errors_and_dependency_artifacts_non_classpath_order_are_deterministic() {
     let maven_source: rustier_core::ArtifactSourceRef =
         rustier_core::ArtifactSourceRef::new(rustier_core::maven::MavenRepository::central());
 
-    let mut res = Resolution::new()
+    let mut res = ResolutionInputs::new()
         .with_dependencies([dep_("com.example:z-mod:1.0"), dep_("com.example:a-mod:1.0")].into());
     res.project_cache_mut().insert(
         (mod_("com.example:z-mod"), vc("1.0")),
@@ -1672,7 +1673,7 @@ fn errors_and_dependency_artifacts_non_classpath_order_are_deterministic() {
         (mod_("com.example:a-mod"), vc("1.0")),
         (maven_source, project("com.example:a-mod", "1.0")),
     );
-    res.add_to_error_cache_mut([
+    let res = res.add_to_error_cache([
         (
             (mod_("com.example:err-z"), vc("1.0")),
             vec!["missing z".to_owned()],

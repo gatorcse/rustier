@@ -153,7 +153,7 @@ async fn resolve_latest_variants_and_interval_errors() {
         .unwrap();
     assert_eq!(
         res_latest
-            .root_dependencies
+            .root_dependencies()
             .iter()
             .map(|d| d.version_constraint.latest())
             .collect::<Vec<_>>(),
@@ -168,7 +168,7 @@ async fn resolve_latest_variants_and_interval_errors() {
         .unwrap();
     assert_eq!(
         res_release
-            .root_dependencies
+            .root_dependencies()
             .iter()
             .map(|d| d.version_constraint.latest())
             .collect::<Vec<_>>(),

@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+mod inputs;
+pub use inputs::ResolutionInputs;
+
 use rustier_versions::{ConstraintReconciliation, Version, VersionConstraint};
 
 use crate::activation::ActivationOs;
@@ -31,7 +34,7 @@ fn validate_dependency_coordinates(dep: &Dependency) -> Result<(), DependencyErr
 /// `(Module, VersionConstraint)` lookup key in `Resolution` caches.
 pub type ModuleVersionConstraint = (Module, VersionConstraint);
 
-/// Predicate type used by [`Resolution::filter`].
+/// Predicate type used by [`ResolutionInputs::filter`].
 pub type DependencyFilterFn = Arc<dyn Fn(&Dependency) -> bool + Send + Sync>;
 
 /// Function mapping a module to its [`ConstraintReconciliation`] strategy.
@@ -767,156 +770,163 @@ fn compute_final_dependencies(
     Ok(result)
 }
 
-/// Complete state of a Maven dependency resolution.
+/// A read-only resolution graph bound to the effective inputs used to compute it.
+///
+/// [`ResolutionProcess`](crate::ResolutionProcess) also exposes the current
+/// snapshot during a solve or on failure. Use [`Self::is_done`] and
+/// [`Self::errors`] when driving that process directly. To change settings,
+/// clone [`Self::inputs`] and start a new process. Processed projects, memoized
+/// edges and failures are local to one attempt.
+///
+/// Graph equality does not compare opaque callbacks and must not be used for
+/// deciding whether a new request can reuse a previous result.
+#[derive(Clone, Default)]
 pub struct Resolution {
-    pub root_dependencies: Vec<Dependency>,
-    pub dependency_set: DependencySet,
-    pub force_versions: HashMap<Module, VersionConstraint>,
-    pub conflicts: HashSet<Dependency>,
-    pub(crate) project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
-    pub(crate) error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
-    pub(crate) final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
-    final_dependencies_cache0: Mutex<HashMap<Dependency, Vec<Dependency>>>,
-    pub filter: Option<DependencyFilterFn>,
-    pub reconciliation: Option<ReconciliationFn>,
-    pub os_info: ActivationOs,
-    pub jdk_version: Option<Version>,
-    pub user_activations: Option<BTreeMap<String, bool>>,
-    pub map_dependencies: Option<DependencyMapFn>,
-    pub extra_properties: Vec<(String, String)>,
-    pub force_properties: BTreeMap<String, String>,
-    pub default_configuration: Configuration,
-    pub keep_provided_dependencies: bool,
-    pub force_dep_mgmt_versions: bool,
-    pub enable_dependency_overrides: bool,
-    pub boms: Vec<BomDependency>,
-    pub ignore_optional_from_dep_mgmt: bool,
+    inputs: ResolutionInputs,
+    state: AttemptState,
 }
 
-impl Clone for Resolution {
+/// Values derived during one attempt. A retry starts empty except for the
+/// effective forces, which also include the decisions of previous rules.
+#[derive(Default)]
+struct AttemptState {
+    aligned_roots: Option<Vec<Dependency>>,
+    dependency_set: DependencySet,
+    force_versions: HashMap<Module, VersionConstraint>,
+    conflicts: HashSet<Dependency>,
+    project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
+    error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
+    final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
+    final_dependencies_cache0: Mutex<HashMap<Dependency, Vec<Dependency>>>,
+}
+
+impl Clone for AttemptState {
     fn clone(&self) -> Self {
-        // Keep the memo snapshot for solver transitions, but isolate future
-        // queries so a clone can never populate the original's pending entries.
-        let mut cloned = self.copy_with_cache(
-            self.dependency_set.clone(),
-            self.conflicts.clone(),
-            self.error_cache.clone(),
-            self.final_dependencies_cache.clone(),
-        );
-        if let Ok(pending) = self.final_dependencies_cache0.lock() {
-            cloned.final_dependencies_cache0 = Mutex::new(pending.clone());
+        Self {
+            aligned_roots: self.aligned_roots.clone(),
+            dependency_set: self.dependency_set.clone(),
+            force_versions: self.force_versions.clone(),
+            conflicts: self.conflicts.clone(),
+            project_cache: self.project_cache.clone(),
+            error_cache: self.error_cache.clone(),
+            final_dependencies_cache: self.final_dependencies_cache.clone(),
+            final_dependencies_cache0: Mutex::new(
+                self.final_dependencies_cache0
+                    .lock()
+                    .map(|m| m.clone())
+                    .unwrap_or_default(),
+            ),
         }
-        cloned
     }
 }
 
 impl std::fmt::Debug for Resolution {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Resolution")
-            .field("root_dependencies", &self.root_dependencies)
-            .field("dependency_set", &self.dependency_set)
-            .field("force_versions", &self.force_versions)
-            .field("conflicts", &self.conflicts)
-            .field("project_cache_len", &self.project_cache.len())
-            .field("error_cache", &self.error_cache)
-            .field("default_configuration", &self.default_configuration)
-            .field("boms", &self.boms)
+            .field("inputs", &self.inputs)
+            .field("aligned_roots", &self.state.aligned_roots)
+            .field("dependency_set", &self.state.dependency_set)
+            .field("force_versions", &self.state.force_versions)
+            .field("conflicts", &self.state.conflicts)
+            .field("project_cache_len", &self.state.project_cache.len())
+            .field("error_cache", &self.state.error_cache)
             .finish()
     }
 }
 
 impl PartialEq for Resolution {
     fn eq(&self, other: &Self) -> bool {
-        self.root_dependencies == other.root_dependencies
-            && self.dependency_set == other.dependency_set
-            && self.force_versions == other.force_versions
-            && self.conflicts == other.conflicts
-            && self.project_cache == other.project_cache
-            && self.error_cache == other.error_cache
-            && self.final_dependencies_cache == other.final_dependencies_cache
-            && self.os_info == other.os_info
-            && self.jdk_version == other.jdk_version
-            && self.user_activations == other.user_activations
-            && self.extra_properties == other.extra_properties
-            && self.force_properties == other.force_properties
-            && self.default_configuration == other.default_configuration
-            && self.keep_provided_dependencies == other.keep_provided_dependencies
-            && self.force_dep_mgmt_versions == other.force_dep_mgmt_versions
-            && self.enable_dependency_overrides == other.enable_dependency_overrides
-            && self.boms == other.boms
-            && self.ignore_optional_from_dep_mgmt == other.ignore_optional_from_dep_mgmt
+        self.inputs.root_dependencies == other.inputs.root_dependencies
+            && self.state.aligned_roots == other.state.aligned_roots
+            && self.state.dependency_set == other.state.dependency_set
+            && self.inputs.force_versions == other.inputs.force_versions
+            && self.state.force_versions == other.state.force_versions
+            && self.inputs.keep_optional_dependencies == other.inputs.keep_optional_dependencies
+            && self.state.conflicts == other.state.conflicts
+            && self.state.project_cache == other.state.project_cache
+            && self.state.error_cache == other.state.error_cache
+            && self.state.final_dependencies_cache == other.state.final_dependencies_cache
+            && self.inputs.os_info == other.inputs.os_info
+            && self.inputs.jdk_version == other.inputs.jdk_version
+            && self.inputs.user_activations == other.inputs.user_activations
+            && self.inputs.extra_properties == other.inputs.extra_properties
+            && self.inputs.force_properties == other.inputs.force_properties
+            && self.inputs.default_configuration == other.inputs.default_configuration
+            && self.inputs.keep_provided_dependencies == other.inputs.keep_provided_dependencies
+            && self.inputs.force_dep_mgmt_versions == other.inputs.force_dep_mgmt_versions
+            && self.inputs.enable_dependency_overrides == other.inputs.enable_dependency_overrides
+            && self.inputs.boms == other.inputs.boms
+            && self.inputs.ignore_optional_from_dep_mgmt
+                == other.inputs.ignore_optional_from_dep_mgmt
     }
 }
 
 impl Eq for Resolution {}
 
-impl Default for Resolution {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Resolution {
-    /// Creates an empty [`Resolution`] with Coursier's default configuration (`default(runtime)`).
+    /// Creates an empty snapshot for a request that has not fetched metadata,
+    /// for example when repository setup fails.
     #[must_use]
-    pub fn new() -> Self {
+    pub fn empty(inputs: ResolutionInputs) -> Self {
+        let state = AttemptState {
+            force_versions: inputs.force_versions().clone(),
+            ..AttemptState::default()
+        };
+        Self { inputs, state }
+    }
+
+    /// Starts an isolated retry with the same graph roots, configuration and
+    /// cumulative force decisions. No graph or processed metadata crosses attempts.
+    pub(crate) fn retry(&self, forces: impl IntoIterator<Item = ModuleVersionConstraint>) -> Self {
+        let mut force_versions = self.state.force_versions.clone();
+        force_versions.extend(forces);
         Self {
-            root_dependencies: Vec::new(),
-            dependency_set: DependencySet::empty(),
-            force_versions: HashMap::new(),
-            conflicts: HashSet::new(),
-            project_cache: HashMap::new(),
-            error_cache: HashMap::new(),
-            final_dependencies_cache: HashMap::new(),
-            final_dependencies_cache0: Mutex::default(),
-            filter: None,
-            reconciliation: None,
-            os_info: ActivationOs::empty(),
-            jdk_version: None,
-            user_activations: None,
-            map_dependencies: None,
-            extra_properties: Vec::new(),
-            force_properties: BTreeMap::new(),
-            default_configuration: Configuration::default_runtime(),
-            keep_provided_dependencies: false,
-            force_dep_mgmt_versions: false,
-            enable_dependency_overrides: true,
-            boms: Vec::new(),
-            ignore_optional_from_dep_mgmt: false,
+            inputs: self.inputs.clone(),
+            state: AttemptState {
+                aligned_roots: self.state.aligned_roots.clone(),
+                force_versions,
+                ..AttemptState::default()
+            },
         }
     }
 
+    /// Inputs supplied to the solver before any rule retries or subset alignment.
     #[must_use]
-    pub fn with_root_dependencies(mut self, deps: Vec<Dependency>) -> Self {
-        self.root_dependencies = deps;
-        self
+    pub fn inputs(&self) -> &ResolutionInputs {
+        &self.inputs
+    }
+
+    /// Roots of this graph, including any alignment from [`Self::subset`].
+    /// For the original request, use [`ResolutionInputs::root_dependencies`].
+    #[must_use]
+    pub fn root_dependencies(&self) -> &[Dependency] {
+        self.state
+            .aligned_roots
+            .as_deref()
+            .unwrap_or_else(|| self.inputs.root_dependencies())
+    }
+
+    /// Effective forces, including rule retries and any subset alignment.
+    /// For the original settings see [`ResolutionInputs::force_versions`].
+    #[must_use]
+    pub fn force_versions(&self) -> &HashMap<Module, VersionConstraint> {
+        &self.state.force_versions
     }
 
     #[must_use]
-    pub fn with_dependencies(mut self, deps: HashSet<Dependency>) -> Self {
-        self.dependency_set = self.dependency_set.set_values(deps);
-        self
+    pub fn conflicts(&self) -> &HashSet<Dependency> {
+        &self.state.conflicts
     }
 
     #[must_use]
-    pub fn with_force_versions(
-        mut self,
-        force_versions: HashMap<Module, VersionConstraint>,
-    ) -> Self {
-        self.force_versions = force_versions;
-        self
-    }
-
-    #[must_use]
-    pub fn with_filter(mut self, filter: Option<DependencyFilterFn>) -> Self {
-        self.filter = filter;
-        self.clear_final_dependencies_cache()
+    pub(crate) fn dependency_set(&self) -> &DependencySet {
+        &self.state.dependency_set
     }
 
     /// Returns cached fetched projects keyed by `(Module, VersionConstraint)`.
     #[must_use]
     pub fn project_cache(&self) -> &HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)> {
-        &self.project_cache
+        &self.state.project_cache
     }
 
     /// Mutable access to the cached project entries for test fixtures.
@@ -925,207 +935,48 @@ impl Resolution {
     pub fn project_cache_mut(
         &mut self,
     ) -> &mut HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)> {
-        &mut self.project_cache
+        &mut self.state.project_cache
     }
 
     /// Returns cached per-module metadata fetch errors keyed by `(Module, VersionConstraint)`.
     #[must_use]
     pub fn error_cache(&self) -> &HashMap<ModuleVersionConstraint, Vec<String>> {
-        &self.error_cache
+        &self.state.error_cache
     }
 
     /// Returns memoized transitive dependency lists keyed by [`Dependency`].
     #[must_use]
     pub fn final_dependencies_cache(&self) -> &HashMap<Dependency, Vec<Dependency>> {
-        &self.final_dependencies_cache
-    }
-
-    #[must_use]
-    pub fn with_reconciliation(mut self, reconciliation: Option<ReconciliationFn>) -> Self {
-        self.reconciliation = reconciliation;
-        self
-    }
-
-    #[must_use]
-    pub fn with_user_activations(
-        mut self,
-        user_activations: Option<BTreeMap<String, bool>>,
-    ) -> Self {
-        self.user_activations = user_activations;
-        self
-    }
-
-    #[must_use]
-    pub fn with_os_info(mut self, os_info: ActivationOs) -> Self {
-        self.os_info = os_info;
-        self
-    }
-
-    #[must_use]
-    pub fn with_jdk_version(mut self, jdk_version: Option<Version>) -> Self {
-        self.jdk_version = jdk_version;
-        self
-    }
-
-    #[must_use]
-    pub fn with_map_dependencies(mut self, map_dependencies: Option<DependencyMapFn>) -> Self {
-        self.map_dependencies = map_dependencies;
-        self.clear_final_dependencies_cache()
-    }
-
-    #[must_use]
-    pub fn with_extra_properties(mut self, extra_properties: Vec<(String, String)>) -> Self {
-        self.extra_properties = extra_properties;
-        self
-    }
-
-    #[must_use]
-    pub fn with_force_properties(mut self, force_properties: BTreeMap<String, String>) -> Self {
-        self.force_properties = force_properties;
-        self
-    }
-
-    #[must_use]
-    pub fn with_default_configuration(mut self, default_configuration: Configuration) -> Self {
-        self.default_configuration = default_configuration;
-        self.clear_final_dependencies_cache()
-    }
-
-    #[must_use]
-    pub fn with_keep_provided_dependencies(mut self, keep: bool) -> Self {
-        self.keep_provided_dependencies = keep;
-        self.clear_final_dependencies_cache()
-    }
-
-    #[must_use]
-    pub fn with_force_dep_mgmt_versions(mut self, force: bool) -> Self {
-        self.force_dep_mgmt_versions = force;
-        self.clear_final_dependencies_cache()
-    }
-
-    #[must_use]
-    pub fn with_enable_dependency_overrides(mut self, enable: bool) -> Self {
-        self.enable_dependency_overrides = enable;
-        self.clear_final_dependencies_cache()
-    }
-
-    #[must_use]
-    pub fn with_boms(mut self, boms: Vec<BomDependency>) -> Self {
-        self.boms = boms;
-        self
-    }
-
-    #[must_use]
-    pub fn with_ignore_optional_from_dep_mgmt(mut self, ignore: bool) -> Self {
-        self.ignore_optional_from_dep_mgmt = ignore;
-        self.clear_final_dependencies_cache()
-    }
-
-    /// Clears `project_cache`, `error_cache`, and `final_dependencies_cache` (useful in tests).
-    #[must_use]
-    pub fn clear_caches(mut self) -> Self {
-        self.project_cache.clear();
-        self.error_cache.clear();
-        self.final_dependencies_cache.clear();
-        self.final_dependencies_cache0 = Mutex::default();
-        self
-    }
-
-    /// Clears `final_dependencies_cache`.
-    #[must_use]
-    pub fn clear_final_dependencies_cache(mut self) -> Self {
-        self.final_dependencies_cache.clear();
-        self.final_dependencies_cache0 = Mutex::default();
-        self
-    }
-
-    /// Clears overrides maps on active dependencies (useful in tests).
-    #[must_use]
-    pub fn clear_dependency_overrides(self) -> Self {
-        let deps = self
-            .dependency_set
-            .set()
-            .iter()
-            .map(|d| d.clone().clear_overrides())
-            .collect();
-        self.with_dependencies(deps)
+        &self.state.final_dependencies_cache
     }
 
     /// Returns the active dependency set.
     #[must_use]
     pub fn dependencies(&self) -> &HashSet<Dependency> {
-        self.dependency_set.set()
+        self.state.dependency_set.set()
     }
 
-    fn flush_final_dependencies_cache(&self) -> HashMap<Dependency, Vec<Dependency>> {
-        let mut combined = self.final_dependencies_cache.clone();
-        if let Ok(guard) = self.final_dependencies_cache0.lock() {
-            for (k, v) in &*guard {
-                combined.insert(k.clone(), v.clone());
-            }
-        }
-        combined
-    }
-
-    fn copy_with_cache(
-        &self,
-        dependency_set: DependencySet,
-        conflicts: HashSet<Dependency>,
-        error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
-        final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
-    ) -> Self {
-        Self {
-            root_dependencies: self.root_dependencies.clone(),
-            dependency_set,
-            force_versions: self.force_versions.clone(),
-            conflicts,
-            project_cache: self.project_cache.clone(),
-            error_cache,
-            final_dependencies_cache,
-            final_dependencies_cache0: Mutex::default(),
-            filter: self.filter.clone(),
-            reconciliation: self.reconciliation.clone(),
-            os_info: self.os_info.clone(),
-            jdk_version: self.jdk_version.clone(),
-            user_activations: self.user_activations.clone(),
-            map_dependencies: self.map_dependencies.clone(),
-            extra_properties: self.extra_properties.clone(),
-            force_properties: self.force_properties.clone(),
-            default_configuration: self.default_configuration.clone(),
-            keep_provided_dependencies: self.keep_provided_dependencies,
-            force_dep_mgmt_versions: self.force_dep_mgmt_versions,
-            enable_dependency_overrides: self.enable_dependency_overrides,
-            boms: self.boms.clone(),
-            ignore_optional_from_dep_mgmt: self.ignore_optional_from_dep_mgmt,
+    fn flush_final_dependencies_cache(&mut self) {
+        if let Ok(pending) = std::mem::take(&mut self.state.final_dependencies_cache0).into_inner()
+        {
+            self.state.final_dependencies_cache.extend(pending);
         }
     }
 
     /// Mutates `error_cache` in place after flushing interior caches.
-    pub fn add_to_error_cache_mut<I>(&mut self, entries: I)
+    pub(crate) fn add_to_error_cache_mut<I>(&mut self, entries: I)
     where
         I: IntoIterator<Item = (ModuleVersionConstraint, Vec<String>)>,
     {
-        self.error_cache.extend(entries);
-        self.final_dependencies_cache = self.flush_final_dependencies_cache();
-        self.final_dependencies_cache0 = Mutex::default();
-    }
-
-    /// Adds error entries to `error_cache`.
-    #[must_use]
-    pub fn add_to_error_cache<I>(&self, entries: I) -> Self
-    where
-        I: IntoIterator<Item = (ModuleVersionConstraint, Vec<String>)>,
-    {
-        let mut next = self.clone();
-        next.add_to_error_cache_mut(entries);
-        next
+        self.state.error_cache.extend(entries);
+        self.flush_final_dependencies_cache();
     }
 
     /// Mutates `project_cache` in place after processing POMs, avoiding cloning `project_cache`.
     ///
     /// # Panics
     /// Panics if a project key already present in `project_cache` is added again.
-    pub fn add_to_project_cache_mut<I>(&mut self, projects: I)
+    pub(crate) fn add_to_project_cache_mut<I>(&mut self, projects: I)
     where
         I: IntoIterator<Item = (ModuleVersionConstraint, (ArtifactSourceRef, Project))>,
     {
@@ -1135,7 +986,7 @@ impl Resolution {
         }
         for (mod_ver, _) in &items {
             assert!(
-                !self.project_cache.contains_key(mod_ver),
+                !self.state.project_cache.contains_key(mod_ver),
                 "Project already added in resolution: {}:{}",
                 mod_ver.0.repr(),
                 mod_ver.1.as_str()
@@ -1144,14 +995,15 @@ impl Resolution {
 
         let mut processed_entries = Vec::with_capacity(items.len());
         for (mod_ver, (source, mut proj)) in items {
-            let mut merged_props = self.extra_properties.clone();
+            let mut merged_props = self.inputs.extra_properties.clone();
             merged_props.extend(
                 proj.properties
                     .into_iter()
-                    .filter(|(k, _)| !self.force_properties.contains_key(k)),
+                    .filter(|(k, _)| !self.inputs.force_properties.contains_key(k)),
             );
             merged_props.extend(
-                self.force_properties
+                self.inputs
+                    .force_properties
                     .iter()
                     .map(|(k, v)| (k.clone(), v.clone())),
             );
@@ -1161,23 +1013,8 @@ impl Resolution {
             processed_entries.push((mod_ver, (source, processed)));
         }
 
-        self.project_cache.extend(processed_entries);
-        self.final_dependencies_cache = self.flush_final_dependencies_cache();
-        self.final_dependencies_cache0 = Mutex::default();
-    }
-
-    /// Processes and adds fetched `(ArtifactSourceRef, Project)` entries to `project_cache`.
-    ///
-    /// # Panics
-    /// Panics if a project key already present in `project_cache` is added again.
-    #[must_use]
-    pub fn add_to_project_cache<I>(&self, projects: I) -> Self
-    where
-        I: IntoIterator<Item = (ModuleVersionConstraint, (ArtifactSourceRef, Project))>,
-    {
-        let mut next = self.clone();
-        next.add_to_project_cache_mut(projects);
-        next
+        self.state.project_cache.extend(processed_entries);
+        self.flush_final_dependencies_cache();
     }
 
     /// Direct parent / imported BOM coordinates needed to finalize `project`.
@@ -1187,15 +1024,15 @@ impl Resolution {
         project: &Project,
     ) -> HashSet<ModuleVersionConstraint> {
         if let Some(parent_key) = &project.parent
-            && !self.project_cache.contains_key(parent_key)
-            && !self.error_cache.contains_key(parent_key)
+            && !self.state.project_cache.contains_key(parent_key)
+            && !self.state.error_cache.contains_key(parent_key)
         {
             let mut out = HashSet::new();
             out.insert(parent_key.clone());
             return out;
         }
 
-        let (parents0, _) = parents_and_cycle(project, &self.project_cache);
+        let (parents0, _) = parents_and_cycle(project, &self.state.project_cache);
         let mut parent_properties = Vec::new();
         for p in &parents0 {
             parent_properties.extend(p.properties.iter().cloned());
@@ -1210,9 +1047,9 @@ impl Resolution {
             active_profiles(
                 project,
                 &approx_map,
-                &self.os_info,
-                self.jdk_version.as_ref(),
-                self.user_activations.as_ref(),
+                &self.inputs.os_info,
+                self.inputs.jdk_version.as_ref(),
+                self.inputs.user_activations.as_ref(),
             )
         };
 
@@ -1271,11 +1108,11 @@ impl Resolution {
             let mut has_in_cache_or_err = false;
 
             for key in &current {
-                if let Some((_, cached_proj)) = self.project_cache.get(key) {
+                if let Some((_, cached_proj)) = self.state.project_cache.get(key) {
                     has_in_cache_or_err = true;
                     next_reqs.extend(self.dependency_management_requirements(cached_proj));
                     done.insert(key.clone());
-                } else if self.error_cache.contains_key(key) {
+                } else if self.state.error_cache.contains_key(key) {
                     has_in_cache_or_err = true;
                     done.insert(key.clone());
                 }
@@ -1300,7 +1137,7 @@ impl Resolution {
     /// to `project` using what is currently in `project_cache`.
     #[must_use]
     pub fn with_dependency_management(&self, project: &Project) -> Project {
-        let (parents0, _) = parents_and_cycle(project, &self.project_cache);
+        let (parents0, _) = parents_and_cycle(project, &self.state.project_cache);
         let mut parent_properties = Vec::new();
         for p in &parents0 {
             parent_properties.extend(p.properties.iter().cloned());
@@ -1315,9 +1152,9 @@ impl Resolution {
             active_profiles(
                 project,
                 &approx_map,
-                &self.os_info,
-                self.jdk_version.as_ref(),
-                self.user_activations.as_ref(),
+                &self.inputs.os_info,
+                self.inputs.jdk_version.as_ref(),
+                self.inputs.user_activations.as_ref(),
             )
         };
 
@@ -1375,14 +1212,17 @@ impl Resolution {
         let retained_parent_projects: Vec<&Project> = project
             .parent
             .as_ref()
-            .and_then(|key| self.project_cache.get(key).map(|(_, p)| p))
+            .and_then(|key| self.state.project_cache.get(key).map(|(_, p)| p))
             .into_iter()
             .collect();
 
         let retained_import_projects: Vec<(&Project, bool)> = all_import_deps
             .into_iter()
             .filter_map(|(m, v, endorse)| {
-                self.project_cache.get(&(m, v)).map(|(_, p)| (p, endorse))
+                self.state
+                    .project_cache
+                    .get(&(m, v))
+                    .map(|(_, p)| (p, endorse))
             })
             .collect();
 
@@ -1404,7 +1244,7 @@ impl Resolution {
                 let incoming = DependencyManagementValues::from_dependency(cfg, &dep);
                 match map.get_mut(&key) {
                     Some(prev) => {
-                        if self.enable_dependency_overrides {
+                        if self.inputs.enable_dependency_overrides {
                             *prev = prev.or_else(&incoming);
                         }
                     }
@@ -1495,39 +1335,44 @@ impl Resolution {
             return Ok(Vec::new());
         }
 
-        if let Some(cached) = self.final_dependencies_cache.get(dep) {
+        if let Some(cached) = self.state.final_dependencies_cache.get(dep) {
             return Ok(cached.clone());
         }
-        if let Ok(guard) = self.final_dependencies_cache0.lock()
+        if let Ok(guard) = self.state.final_dependencies_cache0.lock()
             && let Some(cached) = guard.get(dep)
         {
             return Ok(cached.clone());
         }
 
-        let Some((_, proj)) = self.project_cache.get(&dep.module_version_constraint()) else {
+        let Some((_, proj)) = self
+            .state
+            .project_cache
+            .get(&dep.module_version_constraint())
+        else {
             return Ok(Vec::new());
         };
 
         let mut res = compute_final_dependencies(
             dep,
             proj,
-            &self.default_configuration,
-            &self.project_cache,
-            self.keep_provided_dependencies,
-            self.force_dep_mgmt_versions,
-            self.ignore_optional_from_dep_mgmt,
-            self.enable_dependency_overrides,
+            &self.inputs.default_configuration,
+            &self.state.project_cache,
+            self.inputs.keep_provided_dependencies,
+            self.inputs.force_dep_mgmt_versions,
+            self.inputs.ignore_optional_from_dep_mgmt,
+            self.inputs.enable_dependency_overrides,
         )?;
 
-        match &self.filter {
+        match &self.inputs.filter {
             Some(f) => res.retain(|d| f(d)),
-            None => res.retain(default_filter),
+            None if !self.inputs.keep_optional_dependencies => res.retain(default_filter),
+            None => {}
         }
-        if let Some(map_fn) = &self.map_dependencies {
+        if let Some(map_fn) = &self.inputs.map_dependencies {
             res = res.into_iter().map(|d| map_fn(d)).collect();
         }
 
-        if let Ok(mut guard) = self.final_dependencies_cache0.lock() {
+        if let Ok(mut guard) = self.state.final_dependencies_cache0.lock() {
             guard.insert(dep.clone(), res.clone());
         }
 
@@ -1535,8 +1380,8 @@ impl Resolution {
     }
 
     fn all_bom_module_versions(&self) -> Vec<BomDependency> {
-        let mut out = self.boms.clone();
-        for dep in &self.root_dependencies {
+        let mut out = self.inputs.boms.clone();
+        for dep in self.root_dependencies() {
             out.extend(dep.bom_dependencies.iter().cloned());
         }
         out
@@ -1546,13 +1391,13 @@ impl Resolution {
         let mut overrides_list = Vec::new();
         for bom_dep in bom_deps {
             let key = (bom_dep.module.clone(), bom_dep.version_constraint.clone());
-            let Some((_, bom_project)) = self.project_cache.get(&key) else {
+            let Some((_, bom_project)) = self.state.project_cache.get(&key) else {
                 continue;
             };
             let bom_cfg_keys: BTreeSet<Configuration> =
                 bom_project.configurations.keys().cloned().collect();
             let requested = if bom_dep.config.is_empty() {
-                &self.default_configuration
+                &self.inputs.default_configuration
             } else {
                 &bom_dep.config
             };
@@ -1576,13 +1421,14 @@ impl Resolution {
 
     #[must_use]
     pub fn bom_dep_mgmt_overrides(&self) -> Overrides {
-        self.bom_entries(&self.boms)
+        self.bom_entries(&self.inputs.boms)
     }
 
     #[must_use]
     pub fn has_all_boms(&self) -> bool {
         self.all_bom_module_versions().iter().all(|bom| {
-            self.project_cache
+            self.state
+                .project_cache
                 .contains_key(&(bom.module.clone(), bom.version_constraint.clone()))
         })
     }
@@ -1595,10 +1441,13 @@ impl Resolution {
         let global_bom_overrides = self.bom_dep_mgmt_overrides();
 
         let with_default: Vec<Dependency> = self
-            .root_dependencies
+            .root_dependencies()
             .iter()
             .map(|dep| {
-                with_normalized_optional(&with_default_config(dep, &self.default_configuration))
+                with_normalized_optional(&with_default_config(
+                    dep,
+                    &self.inputs.default_configuration,
+                ))
             })
             .collect();
 
@@ -1652,8 +1501,8 @@ impl Resolution {
     ) -> (Vec<(Dependency, DependencyError)>, Vec<Dependency>) {
         let mut errors = Vec::new();
         let mut deps = Vec::new();
-        for dep in self.dependency_set.minimized_set() {
-            if self.conflicts.contains(&dep) {
+        for dep in self.state.dependency_set.minimized_set() {
+            if self.state.conflicts.contains(&dep) {
                 continue;
             }
             match self.final_dependencies0(&dep) {
@@ -1676,8 +1525,8 @@ impl Resolution {
         all_deps.extend(self.transitive_dependencies_and_errors().1);
         merge(
             &all_deps,
-            &self.force_versions,
-            self.reconciliation.as_ref(),
+            &self.state.force_versions,
+            self.inputs.reconciliation.as_ref(),
             false,
         )
     }
@@ -1705,6 +1554,7 @@ impl Resolution {
             .into_iter()
             .map(|(m, v)| {
                 let actual = self
+                    .state
                     .project_cache
                     .get(&(m.clone(), v.clone()))
                     .map(|(_, proj)| proj.actual_version_or_version().clone())
@@ -1722,6 +1572,7 @@ impl Resolution {
             .into_iter()
             .map(|b| (b.module, b.version_constraint));
         let deps = self
+            .state
             .dependency_set
             .set()
             .iter()
@@ -1731,7 +1582,9 @@ impl Resolution {
 
         boms.chain(deps)
             .chain(next_mods)
-            .filter(|k| !self.project_cache.contains_key(k) && !self.error_cache.contains_key(k))
+            .filter(|k| {
+                !self.state.project_cache.contains_key(k) && !self.state.error_cache.contains_key(k)
+            })
             .collect()
     }
 
@@ -1825,18 +1678,14 @@ impl Resolution {
         let mut combined = new_deps;
         combined.extend(next_conflicts_set.iter().cloned());
 
-        *self.dependency_set.set() == combined && self.conflicts == next_conflicts_set
+        *self.state.dependency_set.set() == combined && self.state.conflicts == next_conflicts_set
     }
 
     /// Advances the pure resolution graph until either done or metadata is missing.
     #[must_use]
-    pub fn next_if_no_missing(&self) -> Self {
-        let mut cur = self.copy_with_cache(
-            self.dependency_set.clone(),
-            self.conflicts.clone(),
-            self.error_cache.clone(),
-            self.flush_final_dependencies_cache(),
-        );
+    pub(crate) fn next_if_no_missing(self) -> Self {
+        let mut cur = self;
+        cur.flush_final_dependencies_cache();
 
         loop {
             let (next_conflicts, next_deps, _) = cur.next_dependencies_and_conflicts();
@@ -1846,13 +1695,17 @@ impl Resolution {
                 .into_iter()
                 .map(|b| (b.module, b.version_constraint))
                 .chain(
-                    cur.dependency_set
+                    cur.state
+                        .dependency_set
                         .set()
                         .iter()
                         .map(Dependency::module_version_constraint),
                 )
                 .chain(next_deps.iter().map(Dependency::module_version_constraint))
-                .any(|k| !cur.project_cache.contains_key(&k) && !cur.error_cache.contains_key(&k));
+                .any(|k| {
+                    !cur.state.project_cache.contains_key(&k)
+                        && !cur.state.error_cache.contains_key(&k)
+                });
 
             if has_missing {
                 return cur;
@@ -1867,14 +1720,15 @@ impl Resolution {
             let mut combined = new_deps;
             combined.extend(next_conflicts_set.iter().cloned());
 
-            if *cur.dependency_set.set() == combined && cur.conflicts == next_conflicts_set {
+            if *cur.state.dependency_set.set() == combined
+                && cur.state.conflicts == next_conflicts_set
+            {
                 return cur;
             }
 
-            cur.dependency_set = cur.dependency_set.set_values(combined);
-            cur.conflicts = next_conflicts_set;
-            cur.final_dependencies_cache = cur.flush_final_dependencies_cache();
-            cur.final_dependencies_cache0 = Mutex::default();
+            cur.state.dependency_set = cur.state.dependency_set.set_values(combined);
+            cur.state.conflicts = next_conflicts_set;
+            cur.flush_final_dependencies_cache();
         }
     }
 
@@ -1886,7 +1740,8 @@ impl Resolution {
         let Some(reconciled) = reconciled_versions.get(&dep.module) else {
             return BTreeSet::new();
         };
-        self.project_cache
+        self.state
+            .project_cache
             .get(&(dep.module.clone(), reconciled.clone()))
             .map(|(_, proj)| proj.configurations.keys().cloned().collect())
             .unwrap_or_default()
@@ -1914,7 +1769,7 @@ impl Resolution {
         if with_fallback_config {
             let cfgs = self.configs_of(&dep0, reconciled_versions_map);
             let requested = if dep0.configuration.is_empty() {
-                &self.default_configuration
+                &self.inputs.default_configuration
             } else {
                 &dep0.configuration
             };
@@ -2010,7 +1865,8 @@ impl Resolution {
         } else {
             HashMap::new()
         };
-        self.dependency_set
+        self.state
+            .dependency_set
             .minimized_set()
             .into_iter()
             .map(|dep| {
@@ -2043,7 +1899,8 @@ impl Resolution {
         } else {
             HashMap::new()
         };
-        self.dependency_set
+        self.state
+            .dependency_set
             .minimized_set()
             .into_iter()
             .map(|dep| {
@@ -2082,8 +1939,8 @@ impl Resolution {
         let proc_roots = self.processed_root_dependencies();
         let (_, updated_roots, _) = merge(
             &proc_roots,
-            &self.force_versions,
-            self.reconciliation.as_ref(),
+            &self.state.force_versions,
+            self.inputs.reconciliation.as_ref(),
             true,
         );
         let retained = self.retained_versions_loose();
@@ -2091,7 +1948,7 @@ impl Resolution {
 
         let mut queue: std::collections::VecDeque<Dependency> = updated_roots
             .into_iter()
-            .map(|d| with_default_config(&d, &self.default_configuration))
+            .map(|d| with_default_config(&d, &self.inputs.default_configuration))
             .map(|d| self.updated(&d, false, true, true, &retained, &reconciled))
             .collect();
 
@@ -2172,7 +2029,10 @@ impl Resolution {
 
         let mut out = Vec::new();
         for dep in deps {
-            let Some((source, proj)) = self.project_cache.get(&dep.module_version_constraint())
+            let Some((source, proj)) = self
+                .state
+                .project_cache
+                .get(&dep.module_version_constraint())
             else {
                 continue;
             };
@@ -2220,6 +2080,7 @@ impl Resolution {
     #[must_use]
     pub fn errors(&self) -> Vec<(ModuleVersionConstraint, Vec<String>)> {
         let mut out: Vec<(ModuleVersionConstraint, Vec<String>)> = self
+            .state
             .error_cache
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
@@ -2240,7 +2101,8 @@ impl Resolution {
     #[must_use]
     pub fn dependencies_with_retained_versions(&self) -> HashSet<Dependency> {
         let retained = self.retained_versions();
-        self.dependency_set
+        self.state
+            .dependency_set
             .set()
             .iter()
             .map(|dep| match retained.get(&dep.module) {
@@ -2253,13 +2115,16 @@ impl Resolution {
     }
 
     /// Extracts a consistent subset of this resolution rooted at `dependencies`.
+    /// This view preserves the original solve's [`Self::inputs`]. Its aligned
+    /// [`Self::root_dependencies`] and [`Self::force_versions`] apply only to
+    /// the view and any subsequent rule retries.
     pub fn subset(&self, dependencies: &[Dependency]) -> Result<Self, DependencyError> {
         let retained = HashMap::new();
         let reconciled = self.reconciled_versions();
 
         let deps0: Vec<Dependency> = dependencies
             .iter()
-            .map(|d| with_default_config(d, &self.default_configuration))
+            .map(|d| with_default_config(d, &self.inputs.default_configuration))
             .map(|d| with_normalized_optional(&d))
             .map(|d| self.updated(&d, false, true, false, &retained, &reconciled))
             .collect();
@@ -2289,19 +2154,73 @@ impl Resolution {
             .iter()
             .map(Dependency::module_version_constraint)
             .collect();
-        for (k, v) in &self.force_versions {
+        for (k, v) in &self.state.force_versions {
             new_force_versions.insert(k.clone(), v.clone());
         }
 
-        let mut sub = self.copy_with_cache(
-            self.dependency_set.set_values(current),
-            self.conflicts.clone(),
-            self.error_cache.clone(),
-            self.flush_final_dependencies_cache(),
-        );
-        sub.root_dependencies = deps0;
-        sub.force_versions = new_force_versions;
+        let mut sub = self.clone();
+        sub.flush_final_dependencies_cache();
+        sub.state.dependency_set = self.state.dependency_set.set_values(current);
+        sub.state.aligned_roots = Some(deps0);
+        sub.state.force_versions = new_force_versions;
         Ok(sub)
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl ResolutionInputs {
+    /// Builds an expected graph with a known dependency set for fixture comparisons.
+    #[must_use]
+    pub fn with_dependencies(self, deps: HashSet<Dependency>) -> Resolution {
+        let mut graph = Resolution::empty(self);
+        graph.state.dependency_set = graph.state.dependency_set.set_values(deps);
+        graph
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl Resolution {
+    /// Clears `project_cache`, `error_cache`, and `final_dependencies_cache` (useful in tests).
+    #[must_use]
+    pub fn clear_caches(mut self) -> Self {
+        self.state.project_cache.clear();
+        self.state.error_cache.clear();
+        self.state.final_dependencies_cache.clear();
+        self.state.final_dependencies_cache0 = Mutex::default();
+        self
+    }
+
+    /// Clears `final_dependencies_cache`.
+    #[must_use]
+    pub fn clear_final_dependencies_cache(mut self) -> Self {
+        self.state.final_dependencies_cache.clear();
+        self.state.final_dependencies_cache0 = Mutex::default();
+        self
+    }
+
+    /// Clears overrides maps on active dependencies (useful in tests).
+    #[must_use]
+    pub fn clear_dependency_overrides(mut self) -> Self {
+        let deps = self
+            .state
+            .dependency_set
+            .set()
+            .iter()
+            .map(|d| d.clone().clear_overrides())
+            .collect();
+        self.state.dependency_set = self.state.dependency_set.set_values(deps);
+        self
+    }
+
+    /// Adds error entries to `error_cache`.
+    #[must_use]
+    pub fn add_to_error_cache<I>(&self, entries: I) -> Self
+    where
+        I: IntoIterator<Item = (ModuleVersionConstraint, Vec<String>)>,
+    {
+        let mut next = self.clone();
+        next.add_to_error_cache_mut(entries);
+        next
     }
 }
 
