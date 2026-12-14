@@ -40,7 +40,6 @@ pub struct Resolve<C = FileCache> {
     mirror_conf_files: Vec<MirrorConfFile>,
     mirrors: Vec<Mirror>,
     resolution_params: ResolutionParams,
-    initial_resolution: Option<Resolution>,
     map_dependencies: Option<DependencyMapFn>,
     boms: Vec<BomDependency>,
     transform_fetcher: Option<Arc<dyn Fn(BatchFetcher) -> BatchFetcher + Send + Sync>>,
@@ -98,7 +97,6 @@ impl<C: Cache + 'static> Resolve<C> {
             mirror_conf_files: Vec::new(),
             mirrors: Vec::new(),
             resolution_params: ResolutionParams::new(),
-            initial_resolution: None,
             map_dependencies: None,
             boms: Vec::new(),
             transform_fetcher: None,
@@ -158,7 +156,6 @@ impl<C: Cache + 'static> Resolve<C> {
             mirror_conf_files: self.mirror_conf_files,
             mirrors: self.mirrors,
             resolution_params: self.resolution_params,
-            initial_resolution: self.initial_resolution,
             map_dependencies: self.map_dependencies,
             boms: self.boms,
             transform_fetcher: self.transform_fetcher,
@@ -310,9 +307,17 @@ impl<C: Cache + 'static> Resolve<C> {
         self
     }
 
+    /// Retained for compatibility with callers that supplied a previous resolution.
+    ///
+    /// The seed is ignored. A completed resolution contains processed
+    /// projects, edges and failures tied to its repositories and settings. A new
+    /// request recomputes them, including when the same roots are supplied.
+    /// Reuse the configured [`Cache`] to share metadata I/O across requests.
+    #[deprecated(
+        note = "reuse the configured Cache for metadata I/O because prior results are ignored"
+    )]
     #[must_use]
-    pub fn with_initial_resolution(mut self, res: Option<Resolution>) -> Self {
-        self.initial_resolution = res;
+    pub fn with_initial_resolution(self, _res: Option<Resolution>) -> Self {
         self
     }
 
@@ -374,21 +379,35 @@ impl<C: Cache + 'static> Resolve<C> {
     /// Constructs the initial [`Resolution`] configured from [`Self::resolution_params`].
     #[must_use]
     pub fn initial_resolution(&self) -> Resolution {
-        Self::build_initial_resolution(
+        Self::fresh_resolution(
             self.final_dependencies(),
             &self.resolution_params,
-            self.initial_resolution.clone(),
             self.map_dependencies.clone(),
             self.boms.clone(),
         )
     }
 
-    /// Builds a [`Resolution`] matching `coursier.Resolve.initialResolution`.
+    /// Builds a fresh [`Resolution`] with the supplied inputs and Coursier defaults.
+    ///
+    /// The previous result is ignored for the same reason as in
+    /// [`Self::with_initial_resolution`]. Rule retries within a run are separate.
+    #[deprecated(
+        note = "configure a Resolve builder and call initial_resolution() because prior results are ignored"
+    )]
     #[must_use]
     pub fn build_initial_resolution(
         dependencies: Vec<Dependency>,
         params: &ResolutionParams,
-        initial_resolution: Option<Resolution>,
+        _initial_resolution: Option<Resolution>,
+        map_dependencies_opt: Option<DependencyMapFn>,
+        boms: Vec<BomDependency>,
+    ) -> Resolution {
+        Self::fresh_resolution(dependencies, params, map_dependencies_opt, boms)
+    }
+
+    fn fresh_resolution(
+        dependencies: Vec<Dependency>,
+        params: &ResolutionParams,
         map_dependencies_opt: Option<DependencyMapFn>,
         boms: Vec<BomDependency>,
     ) -> Resolution {
@@ -591,11 +610,9 @@ impl<C: Cache + 'static> Resolve<C> {
             )
         };
 
-        let mut res = initial_resolution.unwrap_or_default();
+        let mut res = Resolution::new();
         res.root_dependencies = dependencies;
-        res.dependency_set = DependencySet::empty();
         res.force_versions = force_versions;
-        res.conflicts.clear();
         res.filter = Some(filter);
         res.reconciliation = reconciliation;
         res.os_info = os_info;
