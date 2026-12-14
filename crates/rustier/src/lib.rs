@@ -94,7 +94,7 @@ pub use rustier_core as core;
 pub use rustier_versions as versions;
 
 pub use artifacts::{Artifacts, ArtifactsResult, MainArtifacts, fetch_artifacts};
-pub use cache_ext::Cache;
+pub use cache_ext::{Cache, MetadataCache};
 pub use defaults::{
     DEFAULT_SCALA_VERSION, default_mirror_conf_files, default_mirrors, default_repositories,
     default_repositories_from_str, default_scala_version_constraint, os_info_for,

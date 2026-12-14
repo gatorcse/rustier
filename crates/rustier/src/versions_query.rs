@@ -9,7 +9,7 @@ use rustier_versions::Version;
 
 #[cfg(feature = "blocking")]
 use crate::blocking::block_on;
-use crate::cache_ext::{Cache, with_logger};
+use crate::cache_ext::{MetadataCache, with_logger};
 use crate::defaults::{default_mirror_conf_files, default_repositories};
 use crate::error::{Error, MirrorError};
 use crate::mirror::{Mirror, MirrorConfFile};
@@ -64,7 +64,7 @@ impl Versions<FileCache> {
     }
 }
 
-impl<C: Cache> Versions<C> {
+impl<C: MetadataCache> Versions<C> {
     /// Creates a [`Versions`] builder using `cache` with deterministic zero-env defaults
     /// (Maven Central only and no ambient mirror config files).
     #[must_use]
@@ -104,7 +104,7 @@ impl<C: Cache> Versions<C> {
     }
 
     #[must_use]
-    pub fn with_new_cache<C2: Cache>(self, cache: C2) -> Versions<C2> {
+    pub fn with_new_cache<C2: MetadataCache>(self, cache: C2) -> Versions<C2> {
         Versions {
             cache,
             module: self.module,
@@ -212,7 +212,7 @@ impl<C: Cache> Versions<C> {
     /// Queries all [`Self::final_repositories`] concurrently and returns per-repository outcomes.
     pub async fn run_result(&self) -> Result<VersionsResult, Error> {
         let repos = self.final_repositories()?;
-        let logger = self.cache.logger();
+        let logger = self.cache.metadata_logger();
         let results = with_logger(logger, None, async {
             let Some(module) = self.module.as_ref() else {
                 return Vec::new();
