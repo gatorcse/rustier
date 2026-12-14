@@ -768,7 +768,6 @@ fn compute_final_dependencies(
 }
 
 /// Complete state of a Maven dependency resolution.
-#[derive(Clone)]
 pub struct Resolution {
     pub root_dependencies: Vec<Dependency>,
     pub dependency_set: DependencySet,
@@ -777,7 +776,7 @@ pub struct Resolution {
     pub(crate) project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
     pub(crate) error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
     pub(crate) final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
-    final_dependencies_cache0: Arc<Mutex<HashMap<Dependency, Vec<Dependency>>>>,
+    final_dependencies_cache0: Mutex<HashMap<Dependency, Vec<Dependency>>>,
     pub filter: Option<DependencyFilterFn>,
     pub reconciliation: Option<ReconciliationFn>,
     pub os_info: ActivationOs,
@@ -792,6 +791,23 @@ pub struct Resolution {
     pub enable_dependency_overrides: bool,
     pub boms: Vec<BomDependency>,
     pub ignore_optional_from_dep_mgmt: bool,
+}
+
+impl Clone for Resolution {
+    fn clone(&self) -> Self {
+        // Keep the memo snapshot for solver transitions, but isolate future
+        // queries so a clone can never populate the original's pending entries.
+        let mut cloned = self.copy_with_cache(
+            self.dependency_set.clone(),
+            self.conflicts.clone(),
+            self.error_cache.clone(),
+            self.final_dependencies_cache.clone(),
+        );
+        if let Ok(pending) = self.final_dependencies_cache0.lock() {
+            cloned.final_dependencies_cache0 = Mutex::new(pending.clone());
+        }
+        cloned
+    }
 }
 
 impl std::fmt::Debug for Resolution {
@@ -852,7 +868,7 @@ impl Resolution {
             project_cache: HashMap::new(),
             error_cache: HashMap::new(),
             final_dependencies_cache: HashMap::new(),
-            final_dependencies_cache0: Arc::new(Mutex::new(HashMap::new())),
+            final_dependencies_cache0: Mutex::default(),
             filter: None,
             reconciliation: None,
             os_info: ActivationOs::empty(),
@@ -894,7 +910,7 @@ impl Resolution {
     #[must_use]
     pub fn with_filter(mut self, filter: Option<DependencyFilterFn>) -> Self {
         self.filter = filter;
-        self
+        self.clear_final_dependencies_cache()
     }
 
     /// Returns cached fetched projects keyed by `(Module, VersionConstraint)`.
@@ -954,7 +970,7 @@ impl Resolution {
     #[must_use]
     pub fn with_map_dependencies(mut self, map_dependencies: Option<DependencyMapFn>) -> Self {
         self.map_dependencies = map_dependencies;
-        self
+        self.clear_final_dependencies_cache()
     }
 
     #[must_use]
@@ -972,25 +988,25 @@ impl Resolution {
     #[must_use]
     pub fn with_default_configuration(mut self, default_configuration: Configuration) -> Self {
         self.default_configuration = default_configuration;
-        self
+        self.clear_final_dependencies_cache()
     }
 
     #[must_use]
     pub fn with_keep_provided_dependencies(mut self, keep: bool) -> Self {
         self.keep_provided_dependencies = keep;
-        self
+        self.clear_final_dependencies_cache()
     }
 
     #[must_use]
     pub fn with_force_dep_mgmt_versions(mut self, force: bool) -> Self {
         self.force_dep_mgmt_versions = force;
-        self
+        self.clear_final_dependencies_cache()
     }
 
     #[must_use]
     pub fn with_enable_dependency_overrides(mut self, enable: bool) -> Self {
         self.enable_dependency_overrides = enable;
-        self
+        self.clear_final_dependencies_cache()
     }
 
     #[must_use]
@@ -1002,7 +1018,7 @@ impl Resolution {
     #[must_use]
     pub fn with_ignore_optional_from_dep_mgmt(mut self, ignore: bool) -> Self {
         self.ignore_optional_from_dep_mgmt = ignore;
-        self
+        self.clear_final_dependencies_cache()
     }
 
     /// Clears `project_cache`, `error_cache`, and `final_dependencies_cache` (useful in tests).
@@ -1011,7 +1027,7 @@ impl Resolution {
         self.project_cache.clear();
         self.error_cache.clear();
         self.final_dependencies_cache.clear();
-        self.final_dependencies_cache0 = Arc::new(Mutex::new(HashMap::new()));
+        self.final_dependencies_cache0 = Mutex::default();
         self
     }
 
@@ -1019,7 +1035,7 @@ impl Resolution {
     #[must_use]
     pub fn clear_final_dependencies_cache(mut self) -> Self {
         self.final_dependencies_cache.clear();
-        self.final_dependencies_cache0 = Arc::new(Mutex::new(HashMap::new()));
+        self.final_dependencies_cache0 = Mutex::default();
         self
     }
 
@@ -1056,6 +1072,7 @@ impl Resolution {
         dependency_set: DependencySet,
         conflicts: HashSet<Dependency>,
         error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
+        final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
     ) -> Self {
         Self {
             root_dependencies: self.root_dependencies.clone(),
@@ -1064,8 +1081,8 @@ impl Resolution {
             conflicts,
             project_cache: self.project_cache.clone(),
             error_cache,
-            final_dependencies_cache: self.flush_final_dependencies_cache(),
-            final_dependencies_cache0: Arc::new(Mutex::new(HashMap::new())),
+            final_dependencies_cache,
+            final_dependencies_cache0: Mutex::default(),
             filter: self.filter.clone(),
             reconciliation: self.reconciliation.clone(),
             os_info: self.os_info.clone(),
@@ -1090,7 +1107,7 @@ impl Resolution {
     {
         self.error_cache.extend(entries);
         self.final_dependencies_cache = self.flush_final_dependencies_cache();
-        self.final_dependencies_cache0 = Arc::new(Mutex::new(HashMap::new()));
+        self.final_dependencies_cache0 = Mutex::default();
     }
 
     /// Adds error entries to `error_cache`.
@@ -1146,7 +1163,7 @@ impl Resolution {
 
         self.project_cache.extend(processed_entries);
         self.final_dependencies_cache = self.flush_final_dependencies_cache();
-        self.final_dependencies_cache0 = Arc::new(Mutex::new(HashMap::new()));
+        self.final_dependencies_cache0 = Mutex::default();
     }
 
     /// Processes and adds fetched `(ArtifactSourceRef, Project)` entries to `project_cache`.
@@ -1814,9 +1831,12 @@ impl Resolution {
     /// Advances the pure resolution graph until either done or metadata is missing.
     #[must_use]
     pub fn next_if_no_missing(&self) -> Self {
-        let mut cur = self.clone();
-        cur.final_dependencies_cache = self.flush_final_dependencies_cache();
-        cur.final_dependencies_cache0 = Arc::new(Mutex::new(HashMap::new()));
+        let mut cur = self.copy_with_cache(
+            self.dependency_set.clone(),
+            self.conflicts.clone(),
+            self.error_cache.clone(),
+            self.flush_final_dependencies_cache(),
+        );
 
         loop {
             let (next_conflicts, next_deps, _) = cur.next_dependencies_and_conflicts();
@@ -1854,7 +1874,7 @@ impl Resolution {
             cur.dependency_set = cur.dependency_set.set_values(combined);
             cur.conflicts = next_conflicts_set;
             cur.final_dependencies_cache = cur.flush_final_dependencies_cache();
-            cur.final_dependencies_cache0 = Arc::new(Mutex::new(HashMap::new()));
+            cur.final_dependencies_cache0 = Mutex::default();
         }
     }
 
@@ -2277,6 +2297,7 @@ impl Resolution {
             self.dependency_set.set_values(current),
             self.conflicts.clone(),
             self.error_cache.clone(),
+            self.flush_final_dependencies_cache(),
         );
         sub.root_dependencies = deps0;
         sub.force_versions = new_force_versions;
