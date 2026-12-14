@@ -5,7 +5,8 @@ use rustier::core::{ExclusionData, FetchResult as MetadataBatch, PartitionedExcl
 use rustier::{
     ArtifactRecord, ArtifactsResult, BatchFetcher, ExtraArtifact, ExtraArtifactsFn, FetchResult,
     FileOutcome, PublicationInfo, RenderModuleVersionFn, RequestId, ResolveResult, Resolver,
-    SelectedPublication, TransformArtifactsFn, Tree, TreeChildrenFn, TreeOptions, VersionsResult,
+    SelectedPublication, TransformArtifactsFn, Tree, TreeChildrenFn, TreeOptions, VersionLookup,
+    VersionsResult,
 };
 
 #[test]
@@ -83,11 +84,30 @@ async fn stored_callbacks_and_named_results_work_through_the_facade()
     assert_eq!(info.version.as_str(), "1");
     assert!(matches!(&main.outcome, FileOutcome::Found(path) if path == &jar));
     assert_eq!(files.into_files(), [jar]);
-    let empty: VersionsResult = resolver
-        .no_repositories()
+    // Preserve each source's identity and typed cause alongside a usable merged listing.
+    let broken = tmp.path().join("broken");
+    std::fs::create_dir_all(broken.join("demo/lib"))?;
+    std::fs::write(broken.join("demo/lib/maven-metadata.xml"), "<wrong-root/>")?;
+    std::fs::write(
+        module.parent().unwrap().join("maven-metadata.xml"),
+        "<metadata><groupId>demo</groupId><artifactId>lib</artifactId><versioning><versions><version>1</version></versions></versioning></metadata>",
+    )?;
+    let bad_url = url::Url::from_directory_path(broken).unwrap();
+    let query: VersionsResult = resolver
+        .add_repository(rustier::MavenRepository::new(bad_url.as_str()))
         .versions("demo:lib".parse()?)
         .run()
         .await?;
-    assert!(empty.results().is_empty());
+    let lookups: &[VersionLookup] = query.results();
+    assert_eq!(lookups.len(), 2);
+    assert_ne!(lookups[0].source.id, lookups[1].source.id);
+    assert!(matches!(
+        lookups[1].result,
+        Err(rustier::RepositoryError::Parse { .. })
+    ));
+    assert_eq!(
+        query.versions().unwrap().available,
+        [rustier::Version::new("1")]
+    );
     Ok(())
 }
