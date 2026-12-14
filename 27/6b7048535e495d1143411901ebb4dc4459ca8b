@@ -1,0 +1,43 @@
+README.md
+  s_af155c21f923cd::t_856fedf358d9a2 120
+crates/rustier/src/lib.rs
+  s_af155c21f923cd::t_6eaa0b9f5419fc 67,70-75
+crates/rustier/src/resolver.rs
+  s_af155c21f923cd::t_7efbe1f6574abf 25-26
+crates/rustier/src/routing.rs
+  s_af155c21f923cd::t_3afb4ffe5eaad3 31
+crates/rustier/src/versions_query.rs
+  s_af155c21f923cd::t_537c865af359ba 109,144-145,150,156,166-168,170-173,179
+crates/rustier/tests/differential_tests.rs
+  s_af155c21f923cd::t_de87de82b62298 776-777
+crates/rustier/tests/env_isolation_tests.rs
+  s_af155c21f923cd::t_5fa3603d414a48 331-332,422-423,494-495,526-527,646-647
+crates/rustier/tests/execution_tests.rs
+  s_af155c21f923cd::t_530a9031fa5059 44
+crates/rustier/tests/metadata_cache_tests.rs
+  s_af155c21f923cd::t_e98815537f1957 147,208
+crates/rustier/tests/resolver_tests.rs
+  s_af155c21f923cd::t_e2366eb9db8314 79
+crates/rustier/tests/routing_tests.rs
+  s_af155c21f923cd::t_9001831b12e5ec 223
+crates/rustier/tests/versions_tests.rs
+  s_af155c21f923cd::t_be74c97bdcb454 18-19,92-93,156,173-176
+docs/execution.md
+  s_af155c21f923cd::t_4cfe4d28f375d1 16,27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "276b7048535e495d1143411901ebb4dc4459ca8b",
+  "prompts": {},
+  "sessions": {
+    "s_af155c21f923cd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a276d3-f1fd-74b2-a486-49bf58d02518",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
