@@ -1,4 +1,4 @@
-#![deny(unnameable_types)]
+#![deny(unnameable_types, unreachable_pub)]
 
 //! Pure, sans-IO port of `coursier-core` (Maven-only).
 //!
@@ -91,7 +91,7 @@ pub use error::{
     CoreError, DependencyError, MetadataOperation, ParseError, PomError, RepositoryError,
     RepositoryFailure, SourceId, SourceMatch, diagnostic_location,
 };
-pub use exclusions::{ExclusionData, MinimizedExclusions};
+pub use exclusions::{ExclusionData, MinimizedExclusions, PartitionedExclusions};
 pub use graph::{
     Conflict, Conflicted, DependencyTreeNode, ReverseModuleTree, ReverseModuleTreeNode,
 };

@@ -18,7 +18,7 @@ use rustier::{Cache, DEFAULT_SCALA_VERSION, ResolutionParams};
 use tempfile::TempDir;
 use url::Url;
 
-pub fn workspace_root() -> PathBuf {
+pub(crate) fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -26,7 +26,7 @@ pub fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
-pub fn metadata_dir() -> PathBuf {
+pub(crate) fn metadata_dir() -> PathBuf {
     let dir = workspace_root().join("tests/fixtures/metadata");
     assert!(
         dir.is_dir(),
@@ -36,7 +36,7 @@ pub fn metadata_dir() -> PathBuf {
     dir
 }
 
-pub fn handmade_metadata_dir() -> PathBuf {
+pub(crate) fn handmade_metadata_dir() -> PathBuf {
     let dir = workspace_root().join("tests/fixtures/handmade-metadata/data");
     assert!(
         dir.is_dir(),
@@ -46,18 +46,18 @@ pub fn handmade_metadata_dir() -> PathBuf {
     dir
 }
 
-pub fn handmade_metadata_base() -> String {
+pub(crate) fn handmade_metadata_base() -> String {
     let dir = handmade_metadata_dir();
     let url = Url::from_directory_path(&dir).expect("handmade metadata dir URL");
     let s = url.to_string();
     if s.ends_with('/') { s } else { format!("{s}/") }
 }
 
-pub fn mod_(s: &str) -> Module {
+pub(crate) fn mod_(s: &str) -> Module {
     parse_module(s, DEFAULT_SCALA_VERSION).unwrap_or_else(|e| panic!("invalid module {s}: {e}"))
 }
 
-pub fn dep_(s: &str) -> Dependency {
+pub(crate) fn dep_(s: &str) -> Dependency {
     parse_dependency(s, DEFAULT_SCALA_VERSION).unwrap_or_else(|e| panic!("invalid dep {s}: {e}"))
 }
 
@@ -75,7 +75,7 @@ fn mock_escape(input: &str) -> String {
     out
 }
 
-pub fn url_as_path(url: &str) -> Result<String, String> {
+pub(crate) fn url_as_path(url: &str) -> Result<String, String> {
     let (protocol, remaining) = url
         .split_once(':')
         .ok_or_else(|| format!("No protocol found in URL {url}"))?;
@@ -96,17 +96,17 @@ pub fn url_as_path(url: &str) -> Result<String, String> {
 }
 
 #[derive(Clone)]
-pub struct MockCache {
-    pub base: PathBuf,
-    pub base_changing: PathBuf,
-    pub extra_data: Vec<PathBuf>,
-    pub dummy_root: Arc<TempDir>,
-    pub dummy_exts: Vec<String>,
-    pub forbidden_substring: Option<String>,
+pub(crate) struct MockCache {
+    pub(crate) base: PathBuf,
+    pub(crate) base_changing: PathBuf,
+    pub(crate) extra_data: Vec<PathBuf>,
+    pub(crate) dummy_root: Arc<TempDir>,
+    pub(crate) dummy_exts: Vec<String>,
+    pub(crate) forbidden_substring: Option<String>,
 }
 
 impl MockCache {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let base = metadata_dir();
         let base_changing = base.join("changing");
         Self {
@@ -119,17 +119,17 @@ impl MockCache {
         }
     }
 
-    pub fn with_handmade_metadata(mut self) -> Self {
+    pub(crate) fn with_handmade_metadata(mut self) -> Self {
         self.extra_data.push(handmade_metadata_dir());
         self
     }
 
-    pub fn no_dummy_artifacts(mut self) -> Self {
+    pub(crate) fn no_dummy_artifacts(mut self) -> Self {
         self.dummy_exts.clear();
         self
     }
 
-    pub fn with_forbidden_substring(mut self, substr: impl Into<String>) -> Self {
+    pub(crate) fn with_forbidden_substring(mut self, substr: impl Into<String>) -> Self {
         self.forbidden_substring = Some(substr.into());
         self
     }
@@ -225,7 +225,7 @@ impl Cache for MockCache {
     }
 }
 
-pub fn check_dependencies_consistency(res: &Resolution) {
+pub(crate) fn check_dependencies_consistency(res: &Resolution) {
     let mut from_ordered: Vec<String> = res
         .ordered_dependencies(true)
         .into_iter()
@@ -248,14 +248,14 @@ pub fn check_dependencies_consistency(res: &Resolution) {
     );
 }
 
-pub fn version_of(res: &Resolution, module: &Module) -> Option<String> {
+pub(crate) fn version_of(res: &Resolution, module: &Module) -> Option<String> {
     res.minimized_dependencies_loose(true, false, true)
         .into_iter()
         .find(|d| &d.module == module)
         .map(|d| d.version_constraint.as_str().to_owned())
 }
 
-pub fn assert_resolution_clean(res: &Resolution, params: &ResolutionParams) {
+pub(crate) fn assert_resolution_clean(res: &Resolution, params: &ResolutionParams) {
     assert!(res.is_done(), "resolution did not finish");
     assert!(
         res.errors().is_empty(),
@@ -271,14 +271,14 @@ pub fn assert_resolution_clean(res: &Resolution, params: &ResolutionParams) {
     let _ = params;
 }
 
-pub struct TestHttpServer {
-    pub base_url: String,
+pub(crate) struct TestHttpServer {
+    pub(crate) base_url: String,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl TestHttpServer {
-    pub fn start(routes: HashMap<String, (u16, Vec<u8>)>) -> Self {
+    pub(crate) fn start(routes: HashMap<String, (u16, Vec<u8>)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind test HTTP server");
         listener
             .set_nonblocking(true)
@@ -373,7 +373,7 @@ impl Drop for TestHttpServer {
     }
 }
 
-pub fn sha1_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha1_hex(bytes: &[u8]) -> String {
     use rustier::cache::{compute_digest, digest_hex};
     let mut tmp = tempfile::NamedTempFile::new().expect("temp file for SHA-1");
     tmp.write_all(bytes).expect("write bytes for SHA-1");
@@ -382,6 +382,6 @@ pub fn sha1_hex(bytes: &[u8]) -> String {
     digest_hex(&digest)
 }
 
-pub fn unique_urls(artifacts: &rustier::ArtifactsResult) -> BTreeSet<String> {
+pub(crate) fn unique_urls(artifacts: &rustier::ArtifactsResult) -> BTreeSet<String> {
     artifacts.downloaded().map(|r| r.url.clone()).collect()
 }

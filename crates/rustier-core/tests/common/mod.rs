@@ -2,7 +2,7 @@ use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
 #[allow(dead_code)]
-pub fn block_on_ready<F: Future>(future: F) -> F::Output {
+pub(crate) fn block_on_ready<F: Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let waker = Waker::noop();
     let mut cx = Context::from_waker(waker);

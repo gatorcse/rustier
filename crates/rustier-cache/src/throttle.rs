@@ -11,6 +11,10 @@ pub(crate) const DEFAULT_MAX_HTTP_RETRY_AFTER: Duration = Duration::from_secs(5)
 
 /// Whether a host is currently clear for requests or under a rate-limit hold-off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(test, feature = "test-util")),
+    expect(unreachable_pub, reason = "Only re-exported through test_util")
+)]
 pub enum HoldOff {
     Clear,
     Wait(Duration),

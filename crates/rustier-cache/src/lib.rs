@@ -1,4 +1,4 @@
-#![deny(unnameable_types)]
+#![deny(unnameable_types, unreachable_pub)]
 
 //! Async Coursier `v1`-compatible disk cache and HTTP/`file://` artifact fetcher.
 //!

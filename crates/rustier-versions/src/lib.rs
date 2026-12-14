@@ -1,4 +1,4 @@
-#![deny(unnameable_types)]
+#![deny(unnameable_types, unreachable_pub)]
 
 //! Pure, zero-I/O port of `coursier/versions` (`v0.7.0`).
 //!
