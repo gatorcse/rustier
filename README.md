@@ -117,10 +117,7 @@ use rustier::{Module, Versions};
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let module: Module = "org.slf4j:slf4j-api".parse()?;
     let result = Versions::from_env().with_module(module).run().await?;
-    if result.all_failed() {
-        return Err("every version lookup failed".into());
-    }
-    let versions = result.versions();
+    let versions = result.versions().ok_or("every version lookup failed")?;
     println!("Latest: {}, total: {}", versions.latest, versions.available.len());
     Ok(())
 }

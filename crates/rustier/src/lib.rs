@@ -64,10 +64,15 @@
 //!     .await?.into_files();
 //!
 //! let module: Module = "org.slf4j:slf4j-api".parse()?;
-//! let versions = Versions::from_env().with_module(module).run().await?;
+//! let result = Versions::from_env().with_module(module).run().await?;
 //! let env = CoursierEnv::from_env();
 //!
-//! println!("Downloaded {} artifacts, latest slf4j: {}", files.len(), versions.versions().latest);
+//! println!("Downloaded {} artifacts", files.len());
+//! if let Some(versions) = result.versions() {
+//!     println!("Available slf4j versions: {:?}", versions.available);
+//! } else {
+//!     eprintln!("Every version lookup failed");
+//! }
 //! println!("Captured {} env warnings", env.warnings().len());
 //! # Ok(())
 //! # }

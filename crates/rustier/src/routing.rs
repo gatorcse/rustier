@@ -28,7 +28,7 @@
 //!     }
 //! });
 //! let graph = Resolver::new().with_routing(routes)
-//!     .resolve(["org.example:app:1".parse()?]).run().await?;
+//!     .resolve(["org.example:app:1".parse()?]).run().await?.into_resolution();
 //! # Ok(())
 //! # }
 //! ```

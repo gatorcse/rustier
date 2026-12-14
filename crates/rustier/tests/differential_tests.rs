@@ -773,7 +773,8 @@ fn diff_cs_versions() {
         .with_module(mod_("com.example:shared"))
         .run_blocking()
         .unwrap()
-        .versions();
+        .versions()
+        .unwrap();
     let rustier_avail: Vec<String> = rustier_versions
         .available
         .iter()

@@ -15,7 +15,8 @@ async fn versions_simple_shapeless() {
         .run()
         .await
         .unwrap()
-        .versions();
+        .versions()
+        .unwrap();
 
     let expected: Vec<Version> = [
         "2.3.2", "2.3.3", "2.3.4-M1", "2.3.4", "2.3.5", "2.3.6", "2.3.7", "2.3.8", "2.3.9",
@@ -88,7 +89,8 @@ fn versions_multi_repo_merge_and_blocking() {
         .with_module(mod_("com.example:demo"))
         .run_blocking()
         .unwrap()
-        .versions();
+        .versions()
+        .unwrap();
 
     assert_eq!(res.latest, Version::new("1.2.0-M1"));
     assert_eq!(res.release, Version::new("1.1.0"));
@@ -151,6 +153,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .with_module(module.clone());
     let raw_res = all_fail_builder.run().await.unwrap();
     assert!(raw_res.all_failed());
+    assert!(raw_res.versions().is_none());
     assert_eq!(raw_res.results().len(), 1);
     assert!(raw_res.results()[0].1.is_err());
 
@@ -167,7 +170,10 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
     assert!(!partial.all_failed());
     assert!(partial.results()[0].1.is_err());
     assert!(partial.results()[1].1.is_ok());
-    assert_eq!(partial.versions().available, vec![Version::new("2.0.0")]);
+    assert_eq!(
+        partial.versions().unwrap().available,
+        vec![Version::new("2.0.0")]
+    );
 
     // Singular add_mirror rewrites repository root on Versions.
     let mirrored = Versions::with_cache(cache)

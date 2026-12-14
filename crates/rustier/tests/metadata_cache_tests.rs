@@ -144,7 +144,7 @@ async fn versions_can_borrow_metadata_without_a_binary_cache() {
     let versions = Versions::with_cache(memory)
         .with_repositories([repo("https://example.org")])
         .with_module("demo:root".parse().unwrap());
-    let result = versions.run().await.unwrap().versions();
+    let result = versions.run().await.unwrap().versions().unwrap();
     assert_eq!(result.available, [Version::new("1"), Version::new("2")]);
     assert_eq!(
         *versions.cache().events.lock().unwrap(),
@@ -205,5 +205,5 @@ async fn successful_empty_listing_is_distinct_from_a_failed_lookup() {
     assert!(!result.all_failed());
     assert_eq!(result.results().len(), 1);
     assert!(result.results()[0].1.as_ref().unwrap().available.is_empty());
-    assert!(result.versions().available.is_empty());
+    assert!(result.versions().unwrap().available.is_empty());
 }

@@ -106,7 +106,7 @@ impl<C: MetadataCache> Versions<C> {
     ///
     /// Missing input and routing/configuration failures are errors. Once lookups
     /// begin, even a failure at every source produces an inspectable result.
-    /// Check [`VersionsResult::all_failed`] before using the merged view.
+    /// In that case [`VersionsResult::versions`] returns `None`.
     pub async fn run(&self) -> Result<VersionsResult, Error> {
         let module = self.module.as_ref().ok_or(Error::MissingModule)?;
         let repos = self.sources.prepared()?;
@@ -141,17 +141,19 @@ impl<C: MetadataCache> Versions<C> {
     }
 }
 
+type RepositoryVersions = (Arc<dyn Repository>, Result<CoreVersions, RepositoryError>);
+
 /// Per-repository results returned by [`Versions::run`].
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct VersionsResult {
-    results: Vec<(Arc<dyn Repository>, Result<CoreVersions, RepositoryError>)>,
+    results: Vec<RepositoryVersions>,
 }
 
 impl VersionsResult {
     /// Per-repository successes and failures in lookup order.
     #[must_use]
-    pub fn results(&self) -> &[(Arc<dyn Repository>, Result<CoreVersions, RepositoryError>)] {
+    pub fn results(&self) -> &[RepositoryVersions] {
         &self.results
     }
 
@@ -161,15 +163,20 @@ impl VersionsResult {
         !self.results.is_empty() && self.results.iter().all(|(_, result)| result.is_err())
     }
 
-    /// Merges all successful repository version listings into a single [`CoreVersions`].
+    /// Merges successful listings. Returns `None` if every lookup failed.
+    /// An empty success or zero configured repositories yields `Some` with no versions.
+    /// Inspect [`Self::results`] for individual failures even on partial success.
     #[must_use]
-    pub fn versions(&self) -> CoreVersions {
+    pub fn versions(&self) -> Option<CoreVersions> {
+        if self.all_failed() {
+            return None;
+        }
         let successful: Vec<&CoreVersions> = self
             .results
             .iter()
             .filter_map(|(_, r)| r.as_ref().ok())
             .collect();
-        merge_versions(&successful)
+        Some(merge_versions(&successful))
     }
 }
 

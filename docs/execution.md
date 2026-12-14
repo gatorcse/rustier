@@ -13,7 +13,7 @@ same validation. Use the async entry point inside a Tokio runtime.
 | `artifacts.run_result().await?` | `artifacts.run().await?` |
 | `artifacts.run_result_for(&graphs).await?` | `artifacts.with_resolutions(graphs).run().await?` with an owned vector |
 | `versions.run_result().await?` or `versions.result().await?` | `versions.run().await?` followed by `results()` for individual outcomes |
-| `versions.run().await?` or `versions.versions().await?` for a merged listing | Check `all_failed()` on the result of `run()`, then call `versions()` |
+| `versions.run().await?` or `versions.versions().await?` for a merged listing | Use `versions.run().await?.versions()` and handle `None` if every lookup failed |
 
 Fetch resolves once. Check `warnings()` before consuming the result if a rule
 violation matters to your build. A failing rule still stops the request before
@@ -24,6 +24,6 @@ Use `into_parts()` to keep the resolution result and the downloads together.
 A missing module returns `Error::MissingModule` before mirror configuration
 or I/O. After valid queries start, failed lookups are data, including when
 every lookup fails. `results()` retains the individual outcomes in request
-order. `versions()` merges only successes. An empty successful listing or
+order. `versions()` merges only successes and returns `None` if all lookups failed. An empty successful listing or
 zero configured repositories both yield an empty merged view with
 `all_failed() == false`. Inspect `results().is_empty()` to distinguish them.

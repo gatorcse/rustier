@@ -22,7 +22,8 @@ use crate::{
 /// let resolver = Resolver::new().with_repositories([repositories::central()]);
 /// let app: Dependency = "org.slf4j:slf4j-api:2.0.16".parse()?;
 /// let files = resolver.fetch([app.clone()]).run().await?.into_files();
-/// let versions = resolver.versions(app.module.clone()).run().await?;
+/// let listing = resolver.versions(app.module.clone()).run().await?;
+/// let versions = listing.versions().ok_or("all version lookups failed")?;
 /// let graph = resolver.resolve([app]).run().await?.into_resolution();
 /// let sources = resolver.artifacts(graph)
 ///     .add_classifier(rustier::Classifier::sources())

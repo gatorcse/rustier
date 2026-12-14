@@ -328,7 +328,8 @@ async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_u
         .run()
         .await
         .expect("Versions::with_cache should succeed under hostile env")
-        .versions();
+        .versions()
+        .unwrap();
     assert_eq!(
         vers.available
             .iter()
@@ -418,7 +419,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .run()
         .await
         .expect("Versions::from_env() should use env mirror")
-        .versions();
+        .versions()
+        .unwrap();
     assert_eq!(
         vers.available
             .iter()
@@ -489,7 +491,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .run()
         .await
         .unwrap()
-        .versions();
+        .versions()
+        .unwrap();
     assert_eq!(env_vers.available.len(), 2);
     let env_files = env_adapter
         .fetch()
@@ -520,7 +523,8 @@ async fn new_constructors_read_env_vars_and_system_activation() {
         .run()
         .await
         .unwrap()
-        .versions();
+        .versions()
+        .unwrap();
     assert_eq!(applied_vers.available.len(), 2);
 
     // apply_to_resolve / apply_to_fetch preserve explicit os_info/jdk_version and don't duplicate mirror files.
@@ -639,7 +643,8 @@ async fn subprocess_env_isolation_child() {
             .run()
             .await
             .unwrap()
-            .versions();
+            .versions()
+            .unwrap();
         assert_eq!(vers.available.len(), 2);
 
         let files = Fetch::with_cache(cache)

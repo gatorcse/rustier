@@ -41,5 +41,5 @@ async fn versions_validates_input_before_starting_lookups() {
         .unwrap();
     assert!(empty.results().is_empty());
     assert!(!empty.all_failed());
-    assert!(empty.versions().available.is_empty());
+    assert!(empty.versions().unwrap().available.is_empty());
 }

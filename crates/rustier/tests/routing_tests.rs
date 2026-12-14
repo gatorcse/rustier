@@ -220,7 +220,7 @@ async fn versions_return_partial_success_for_distinct_access_contexts() {
     let winner = &result.results()[0].0;
     assert!(winner.as_maven().is_some());
     assert!(winner.source_key().is_some());
-    assert_eq!(result.versions().available.len(), 1);
+    assert_eq!(result.versions().unwrap().available.len(), 1);
     assert_eq!(
         cache
             .requests

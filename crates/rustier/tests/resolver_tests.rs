@@ -76,7 +76,7 @@ async fn requests_share_providers_but_isolate_roots_mirrors_and_failures() {
     );
     assert!(failed.is_err());
     assert_eq!(
-        listing.unwrap().versions().available,
+        listing.unwrap().versions().unwrap().available,
         [Version::new("1"), Version::new("2")]
     );
     assert_eq!(
