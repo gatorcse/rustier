@@ -13,6 +13,7 @@ use crate::cache_ext::{MetadataCache, with_logger};
 use crate::defaults::{default_mirror_conf_files, default_repositories};
 use crate::error::Error;
 use crate::repositories::RepositoryConfig;
+use crate::routing::Lookup;
 
 /// High-level async version-listing builder (`coursier.Versions`).
 #[derive(Clone)]
@@ -101,14 +102,21 @@ impl<C: MetadataCache> Versions<C> {
         self
     }
 
-    /// Queries all [`Self::final_repositories`] concurrently and returns per-repository outcomes.
+    /// Queries all eligible repositories concurrently and returns per-repository outcomes.
     pub async fn run_result(&self) -> Result<VersionsResult, Error> {
-        let repos = self.final_repositories()?;
+        let repos = self.sources.prepared()?;
         let logger = self.cache.metadata_logger();
         let results = with_logger(logger, None, async {
             let Some(module) = self.module.as_ref() else {
-                return Vec::new();
+                return Ok::<_, Error>(Vec::new());
             };
+            let repos =
+                repos
+                    .select(module, Lookup::Versions)
+                    .map_err(|denied| Error::VersionsLookup {
+                        module: Box::new(module.clone()),
+                        per_repository_errors: vec![denied.to_string()],
+                    })?;
             let futs = repos.iter().map(|repo| {
                 let repo = Arc::clone(repo);
                 let cache = &self.cache;
@@ -117,18 +125,18 @@ impl<C: MetadataCache> Versions<C> {
                     (repo, res)
                 }
             });
-            join_all(futs).await
+            Ok(join_all(futs).await)
         })
-        .await;
+        .await?;
 
         Ok(VersionsResult { results })
     }
 
-    /// Queries all [`Self::final_repositories`] and merges available versions.
+    /// Queries all eligible repositories and merges available versions.
     ///
     /// Returns [`Error::MissingModule`] if no module was configured via
     /// [`Self::with_module`], or [`Error::VersionsLookup`] if repositories were
-    /// queried and every repository failed.
+    /// queried and every repository failed, or a routing policy denied all sources.
     pub async fn run(&self) -> Result<CoreVersions, Error> {
         let Some(module) = self.module.as_ref() else {
             return Err(Error::MissingModule);

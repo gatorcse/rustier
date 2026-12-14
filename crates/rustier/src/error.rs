@@ -192,6 +192,12 @@ fn format_several(errors: &[ResolutionError]) -> String {
 #[non_exhaustive]
 #[derive(Clone, Debug, Error)]
 pub enum FetchError {
+    #[error("no eligible repository for {} publication {publication:?}", module.repr())]
+    NoEligibleSource {
+        module: Box<Module>,
+        publication: Box<rustier_core::Publication>,
+    },
+
     #[error("{}", format_downloading_artifacts(.errors))]
     DownloadingArtifacts {
         errors: Vec<(Artifact, ArtifactError)>,

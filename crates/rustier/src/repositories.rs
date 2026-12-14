@@ -7,6 +7,7 @@ use url::Url;
 
 use crate::MirrorError;
 use crate::mirror::{Mirror, MirrorConfFile};
+use crate::routing::{Prepared, RepositoryRouting};
 
 /// Maven Central (`https://repo1.maven.org/maven2`).
 #[must_use]
@@ -179,6 +180,7 @@ impl IntoRepository for Arc<dyn Repository> {
 
 #[derive(Clone)]
 pub(crate) struct RepositoryConfig {
+    pub(crate) routing: Option<RepositoryRouting>,
     pub(crate) repositories: Vec<Arc<dyn Repository>>,
     pub(crate) mirrors: Vec<Mirror>,
     pub(crate) mirror_conf_files: Vec<MirrorConfFile>,
@@ -187,6 +189,7 @@ pub(crate) struct RepositoryConfig {
 impl Default for RepositoryConfig {
     fn default() -> Self {
         Self {
+            routing: None,
             repositories: hard_coded_default_repositories(),
             mirrors: Vec::new(),
             mirror_conf_files: Vec::new(),
@@ -198,6 +201,7 @@ impl fmt::Debug for RepositoryConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let names: Vec<_> = self.repositories.iter().map(|r| r.repr()).collect();
         f.debug_struct("RepositoryConfig")
+            .field("routing", &self.routing)
             .field("repositories", &names)
             .field("mirrors", &self.mirrors)
             .field("mirror_conf_files", &self.mirror_conf_files)
@@ -214,8 +218,16 @@ impl RepositoryConfig {
         Ok(all)
     }
 
+    pub(crate) fn prepared(&self) -> Result<Prepared, MirrorError> {
+        Ok(Prepared::new(
+            &self.repositories,
+            &self.all_mirrors()?,
+            self.routing.as_ref(),
+        ))
+    }
+
     pub(crate) fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, MirrorError> {
-        Ok(Mirror::replace(&self.repositories, &self.all_mirrors()?))
+        Ok(self.prepared()?.candidates())
     }
 }
 
@@ -230,7 +242,29 @@ macro_rules! repository_methods {
             &mut self.$($field).+
         }
 
-        /// The configured repositories before mirror replacement.
+        /// Use a named repository catalog. Its policy takes precedence over
+        /// the ordinary repository list regardless of setter order. Configured
+        /// mirrors still apply. See [`crate::routing`] for an example.
+        #[must_use]
+        pub fn with_routing(mut self, routing: $crate::routing::RepositoryRouting) -> Self {
+            self.sources_mut().routing = Some(routing);
+            self
+        }
+
+        /// Returns the active named catalog, if supplied.
+        #[must_use]
+        pub fn routing(&self) -> Option<&$crate::routing::RepositoryRouting> {
+            self.sources().routing.as_ref()
+        }
+
+        /// Resume use of the ordinary repository list.
+        #[must_use]
+        pub fn without_routing(mut self) -> Self {
+            self.sources_mut().routing = None;
+            self
+        }
+
+        /// The ordinary repositories before mirror replacement, inactive during routing.
         #[must_use]
         pub fn repositories(&self) -> &[std::sync::Arc<dyn $crate::Repository>] {
             &self.sources().repositories
@@ -340,7 +374,7 @@ macro_rules! repository_methods {
             self.sources().all_mirrors()
         }
 
-        /// Applies the first matching mirror and preserves source order.
+        /// Returns candidates after applying the first matching mirror, before policy filtering.
         pub fn final_repositories(
             &self,
         ) -> Result<Vec<std::sync::Arc<dyn $crate::Repository>>, $crate::MirrorError> {

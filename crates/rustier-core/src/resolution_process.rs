@@ -197,6 +197,10 @@ struct PassArtifactFetch<'a> {
 }
 
 impl ArtifactFetch for PassArtifactFetch<'_> {
+    fn current_pass(&self) -> Option<usize> {
+        Some(self.pass)
+    }
+
     fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         self.inner.fetch_pass(self.pass, artifact)
     }
