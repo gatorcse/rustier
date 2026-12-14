@@ -393,6 +393,7 @@ impl SameVersion {
         let cant_force: BTreeSet<Module> = resolution
             .force_versions()
             .iter()
+            .chain(resolution.alignment_versions())
             .filter(|(m, vc)| conflict_modules.contains(*m) && *vc != &selected_constraint)
             .map(|(m, _)| m.clone())
             .collect();
@@ -504,6 +505,7 @@ impl DontBumpRootDependencies {
         let cant_force: BTreeMap<Module, VersionConstraint> = resolution
             .force_versions()
             .iter()
+            .chain(resolution.alignment_versions())
             .filter(|(m, vc)| modules.get(*m).is_some_and(|want| want != *vc))
             .map(|(m, vc)| (m.clone(), vc.clone()))
             .collect();

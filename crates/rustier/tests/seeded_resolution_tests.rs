@@ -222,6 +222,29 @@ async fn solve_inputs(root: &Resolve, inputs: rustier::ResolutionInputs) -> Reso
 }
 
 #[tokio::test]
+async fn alignment_prevents_incompatible_rule_retries() {
+    let (_dir, root) = repository(&child("1", false));
+    let child: rustier::Dependency = "demo:child:1".parse().unwrap();
+    let request = root.add_dependency("demo:child:2".parse().unwrap());
+    let resolved = solve_inputs(&request, request.inputs()).await;
+    let root = request.final_dependencies()[0].clone();
+    let view = resolved.subset(&[root.clone(), child.clone()]).unwrap();
+    assert!(view.force_versions().is_empty());
+    let same = rustier::SameVersion::from_modules([root.module, child.module]);
+    let conflict = same.check(&view).unwrap();
+    assert!(matches!(
+        *same.try_resolve(&view, &conflict).unwrap_err(),
+        rustier::UnsatisfiableRule::CantForceSameVersion { .. }
+    ));
+    let dont_bump = rustier::DontBumpRootDependencies::default();
+    let conflict = dont_bump.check(&view).unwrap();
+    assert!(matches!(
+        *dont_bump.try_resolve(&view, &conflict).unwrap_err(),
+        rustier::UnsatisfiableRule::CantForceRootDependencyVersions { .. }
+    ));
+}
+
+#[tokio::test]
 async fn concurrent_jdk_and_os_profiles_are_request_local() {
     let profile = format!(
         "<profiles><profile><id>native</id>
