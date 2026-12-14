@@ -112,7 +112,8 @@ async fn same_version_rule_explicit_and_glob() {
         .with_resolution_params(params_explicit.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res1, &params_explicit);
 
     let jackson_versions: BTreeSet<String> = [
@@ -139,7 +140,8 @@ async fn same_version_rule_explicit_and_glob() {
         .with_resolution_params(params_glob.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res2, &params_glob);
 }
 
@@ -267,7 +269,8 @@ async fn strict_rule_intervals_and_ignore_if_forced_version() {
         .with_resolution_params(params_ignored.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &params_ignored);
 
     let params_not_ignored = ResolutionParams::new()
@@ -420,7 +423,8 @@ async fn strict_via_reconciliation_and_semver_reconciliation() {
         .with_resolution_params(params_semver.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res_ok, &params_semver);
 }
 
@@ -441,7 +445,8 @@ async fn dont_bump_root_dependencies() {
         .with_resolution_params(params)
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(
         version_of(&res, &mod_("com.chuusai:shapeless_2.12")),
         Some("2.3.2".to_owned())
@@ -462,7 +467,8 @@ async fn dont_bump_root_dependencies() {
         .with_resolution_params(params_excl)
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(
         version_of(&res_excl, &mod_("com.chuusai:shapeless_2.12")),
         Some("2.3.2".to_owned())
@@ -482,9 +488,10 @@ async fn warn_rules_collect_warnings_without_failing() {
     let (res_always, warnings_always) = base_resolve()
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .with_resolution_params(params_always.clone())
-        .run_with_conflicts()
+        .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_parts();
     assert_resolution_clean(&res_always, &params_always);
     assert_eq!(
         warnings_always,
@@ -511,9 +518,10 @@ async fn warn_rules_collect_warnings_without_failing() {
             dep_("com.chuusai:shapeless_2.12:2.3.3"),
         ])
         .with_resolution_params(params_strict.clone())
-        .run_with_conflicts()
+        .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_parts();
     assert_resolution_clean(&res_strict, &params_strict);
     assert_eq!(warnings_strict.len(), 1);
     assert!(matches!(

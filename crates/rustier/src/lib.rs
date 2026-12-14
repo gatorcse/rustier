@@ -61,13 +61,13 @@
 //!     .add_repository(parse_repository("google")?)
 //!     .add_dependency(dep)
 //!     .run()
-//!     .await?;
+//!     .await?.into_files();
 //!
 //! let module: Module = "org.slf4j:slf4j-api".parse()?;
 //! let versions = Versions::from_env().with_module(module).run().await?;
 //! let env = CoursierEnv::from_env();
 //!
-//! println!("Downloaded {} artifacts, latest slf4j: {}", files.len(), versions.latest);
+//! println!("Downloaded {} artifacts, latest slf4j: {}", files.len(), versions.versions().latest);
 //! println!("Captured {} env warnings", env.warnings().len());
 //! # Ok(())
 //! # }
@@ -119,7 +119,7 @@ pub use parse::{
     parse_repositories, parse_repository, parse_rule, parse_rules, scala_binary_version,
 };
 pub use print::{Colors, RenderModuleVersionFn, TreeOptions, compatible_versions};
-pub use resolve::{BatchFetcher, Resolve};
+pub use resolve::{BatchFetcher, Resolve, ResolveResult};
 pub use resolver::Resolver;
 pub use rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleOutcome, RuleResolution, SameVersion, Strict,

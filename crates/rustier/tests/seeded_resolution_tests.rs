@@ -42,13 +42,14 @@ fn child(version: &str, optional: bool) -> String {
 
 #[allow(deprecated)] // Exercise the seed API while it remains available.
 async fn compare_with_cold(request: &Resolve, seed: &Resolution) {
-    let cold = request.run().await.unwrap();
+    let cold = request.run().await.unwrap().into_resolution();
     let seeded = request
         .clone()
         .with_initial_resolution(Some(seed.clone()))
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(seeded.retained_versions(), cold.retained_versions());
     assert_eq!(
         seeded.dependency_artifacts(None, true),
@@ -64,8 +65,8 @@ async fn compare_with_cold(request: &Resolve, seed: &Resolution) {
 }
 
 async fn compare_both_ways(a: &Resolve, b: &Resolve) {
-    let first = a.run().await.unwrap();
-    let second = b.run().await.unwrap();
+    let first = a.run().await.unwrap().into_resolution();
+    let second = b.run().await.unwrap().into_resolution();
     assert_ne!(first.retained_versions(), second.retained_versions());
     compare_with_cold(b, &first).await;
     compare_with_cold(a, &second).await;
@@ -163,7 +164,7 @@ fn absent_overrides_revert_to_defaults() {
 #[tokio::test]
 async fn warming_a_clone_does_not_change_the_original() {
     let (_dir, root) = repository(&child("1", true));
-    let original = root.run().await.unwrap();
+    let original = root.run().await.unwrap().into_resolution();
     let clone_inputs = original
         .inputs()
         .clone()
@@ -188,7 +189,7 @@ async fn warming_a_clone_does_not_change_the_original() {
 #[tokio::test]
 async fn reconfiguring_a_completed_clone_invalidates_memoized_edges() {
     let (_dir, root) = repository(&child("1", false));
-    let original = root.run().await.unwrap();
+    let original = root.run().await.unwrap().into_resolution();
     let dep = &original.ordered_dependencies(true)[0];
     let edges = |res: &Resolution| res.dependencies_of(dep, false, false, false).unwrap();
     assert_eq!(edges(&original).len(), 1);
@@ -242,10 +243,14 @@ async fn concurrent_jdk_and_os_profiles_are_request_local() {
         .clone()
         .add_dependency("demo:missing:1".parse().unwrap());
 
-    let cold = linux.run().await.unwrap();
+    let cold = linux.run().await.unwrap().into_resolution();
     assert_eq!(cold.retained_versions().len(), 2);
     let (a, b, c, err) = tokio::join!(linux.run(), older.run(), mac.run(), failing.run());
-    let (a, b, c) = (a.unwrap(), b.unwrap(), c.unwrap());
+    let (a, b, c) = (
+        a.unwrap().into_resolution(),
+        b.unwrap().into_resolution(),
+        c.unwrap().into_resolution(),
+    );
     assert_eq!(
         a.dependency_artifacts(None, true),
         cold.dependency_artifacts(None, true)
@@ -258,7 +263,7 @@ async fn concurrent_jdk_and_os_profiles_are_request_local() {
         c.inputs().os_info(),
         &rustier::os_info_for("macos", "x86_64")
     );
-    assert_eq!(linux.run().await.unwrap(), cold);
+    assert_eq!(linux.run().await.unwrap().into_resolution(), cold);
 }
 
 #[tokio::test]
@@ -266,10 +271,10 @@ async fn independent_classpaths_only_align_on_explicit_subset() {
     let (_dir, compile) = repository(&child("1", false));
     let added: rustier::Dependency = "demo:child:2".parse().unwrap();
     let test = compile.clone().add_dependency(added.clone());
-    let first = compile.run().await.unwrap();
+    let first = compile.run().await.unwrap().into_resolution();
     let (compile_res, test_res) = tokio::join!(compile.run(), test.run());
-    let compile_res = compile_res.unwrap();
-    let test_res = test_res.unwrap();
+    let compile_res = compile_res.unwrap().into_resolution();
+    let test_res = test_res.unwrap().into_resolution();
     assert_eq!(compile_res, first);
     assert_eq!(compile_res.retained_versions()[&added.module].as_str(), "1");
     assert_eq!(test_res.retained_versions()[&added.module].as_str(), "2");
@@ -293,7 +298,7 @@ async fn independent_classpaths_only_align_on_explicit_subset() {
     assert_eq!(retry.current().force_versions(), aligned.force_versions());
     let fresh = solve_inputs(&test, aligned.inputs().clone()).await;
     assert_eq!(fresh, test_res);
-    assert_eq!(compile.run().await.unwrap(), first);
+    assert_eq!(compile.run().await.unwrap().into_resolution(), first);
 }
 
 #[tokio::test]
@@ -314,7 +319,7 @@ async fn rule_retries_preserve_original_inputs_and_isolate_derived_forces() {
             )
         });
 
-    let result = request.run().await.unwrap();
+    let result = request.run().await.unwrap().into_resolution();
     assert_eq!(result.inputs().force_versions(), &[explicit.clone()].into());
     assert_eq!(result.force_versions()[&explicit.0], explicit.1);
     assert_eq!(result.retained_versions()[&child.module].as_str(), "2");

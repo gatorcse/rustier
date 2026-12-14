@@ -414,7 +414,8 @@ async fn offline_test_metadata_bfs_tie_breaking_forward_and_reverse() {
         ])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(forward),
         vec![
@@ -441,7 +442,8 @@ async fn offline_test_metadata_bfs_tie_breaking_forward_and_reverse() {
         ])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(reverse),
         vec![
@@ -475,7 +477,8 @@ async fn offline_test_metadata_boms_relocations_exclusions_and_profiles() {
         .add_dependencies([dep_("org.apache.logging.log4j:log4j-slf4j2-impl")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(log4j_bom_files),
         vec![
@@ -497,7 +500,8 @@ async fn offline_test_metadata_boms_relocations_exclusions_and_profiles() {
         .add_dependencies([dep_("com.fasterxml.jackson.core:jackson-databind")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(jackson_bom_files),
         vec![
@@ -511,7 +515,8 @@ async fn offline_test_metadata_boms_relocations_exclusions_and_profiles() {
         .add_dependencies([dep_("io.argonaut:argonaut_2.12:6.2.2")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(argonaut_full),
         vec![
@@ -531,14 +536,16 @@ async fn offline_test_metadata_boms_relocations_exclusions_and_profiles() {
         })
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(filenames(argonaut_excl), vec!["argonaut_2.12-6.2.2.jar"]);
 
     let bctsp = base_mock_fetch()
         .add_dependencies([dep_("bouncycastle:bctsp-jdk14:138")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(bctsp),
         vec![
@@ -552,7 +559,8 @@ async fn offline_test_metadata_boms_relocations_exclusions_and_profiles() {
         .add_dependencies([dep_("org.apache.commons:commons-io:1.3.2")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(filenames(commons_io), vec!["commons-io-1.3.2.jar"]);
 
     let brotli_mac_intel = base_mock_fetch()
@@ -560,7 +568,8 @@ async fn offline_test_metadata_boms_relocations_exclusions_and_profiles() {
         .map_resolution_params(|p| p.with_os_info(os_info_for("macos", "x86_64")))
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(brotli_mac_intel),
         vec![
@@ -574,7 +583,8 @@ async fn offline_test_metadata_boms_relocations_exclusions_and_profiles() {
         .add_dependencies([dep_("io.netty:netty-all:4.1.115.Final")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(netty),
         vec![
@@ -628,7 +638,8 @@ async fn offline_handmade_metadata_ordered_classpath() {
         .add_dependencies([dep])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(files),
         vec![
@@ -665,7 +676,8 @@ async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         .add_dependencies([dep_("com.ex:root-a:1.0.0"), dep_("com.ex:root-b:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(bfs_ab),
         vec![
@@ -684,7 +696,8 @@ async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         .add_dependencies([dep_("com.ex:root-b:1.0.0"), dep_("com.ex:root-a:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(bfs_ba),
         vec![
@@ -704,7 +717,8 @@ async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         .add_dependencies([dep_("com.ex:excl-root:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(excl_kept),
         vec![
@@ -724,7 +738,8 @@ async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         })
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(excl_removed),
         vec![
@@ -741,7 +756,8 @@ async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         .add_dependencies([dep_("com.ex:reloc-app:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(reloc),
         vec![
@@ -758,7 +774,8 @@ async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         .add_dependencies([dep_("com.ex:bom-app:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(bom),
         vec![
@@ -774,7 +791,8 @@ async fn offline_http_bfs_exclusions_relocations_and_boms_order() {
         .add_dependencies([dep_("com.ex:dm-app:1.0.0")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(dm),
         vec!["dm-app-1.0.0.jar", "mid-2-1.0.0.jar", "shared-1.0.0.jar"]
@@ -801,7 +819,8 @@ async fn offline_http_os_jdk_profiles_and_classifiers_order() {
         })
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(mac_jdk21),
         vec![
@@ -821,7 +840,8 @@ async fn offline_http_os_jdk_profiles_and_classifiers_order() {
         })
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(linux_jdk8),
         vec![
@@ -841,7 +861,8 @@ async fn offline_http_os_jdk_profiles_and_classifiers_order() {
         })
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(win_jdk21),
         vec![
@@ -863,7 +884,8 @@ async fn offline_http_os_jdk_profiles_and_classifiers_order() {
         })
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(
         filenames(main_and_sources),
         vec![

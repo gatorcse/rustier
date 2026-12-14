@@ -28,22 +28,26 @@ async fn classifier_selection_filters_existing_maven_publications_by_type() {
     let fetch = Fetch::with_cache(cache.clone())
         .with_repositories([Arc::new(MavenRepository::new(url.as_str())) as Arc<dyn Repository>])
         .add_dependency("demo:root:1".parse().unwrap());
-    let base = fetch.clone().run_result().await.unwrap();
+    let base = fetch.clone().run().await.unwrap();
     let paths = |names: &[&str]| {
         names
             .iter()
             .map(|name| module.join(name))
             .collect::<Vec<PathBuf>>()
     };
-    assert_eq!(base.files(), paths(&["root-1.jar"]));
-    let artifacts = Artifacts::with_cache(cache).with_resolution(base.resolution);
+    assert_eq!(
+        base.file_paths().collect::<Vec<_>>(),
+        paths(&["root-1.jar"])
+    );
+    let artifacts =
+        Artifacts::with_cache(cache).with_resolution(base.into_parts().0.into_resolution());
 
     for (classifier, ty, filename) in [
         (Classifier::tests(), Type::test_jar(), "root-1-tests.jar"),
         (Classifier::new("linux"), Type::jar(), "root-1-linux.jar"),
     ] {
         let selected = fetch.clone().add_classifier(classifier.clone());
-        assert!(selected.run().await.unwrap().is_empty());
+        assert!(selected.run().await.unwrap().into_files().is_empty());
         // Including main artifacts also restores the default jar and test-jar types.
         assert_eq!(
             selected
@@ -51,7 +55,8 @@ async fn classifier_selection_filters_existing_maven_publications_by_type() {
                 .with_main_artifacts(MainArtifacts::Include)
                 .run()
                 .await
-                .unwrap(),
+                .unwrap()
+                .into_files(),
             paths(&["root-1.jar", filename])
         );
         assert_eq!(
@@ -60,34 +65,40 @@ async fn classifier_selection_filters_existing_maven_publications_by_type() {
                 .add_artifact_type(ty.clone())
                 .run()
                 .await
-                .unwrap(),
+                .unwrap()
+                .into_files(),
             paths(&[filename])
         );
         assert_eq!(
-            selected.all_artifact_types().run().await.unwrap(),
+            selected
+                .all_artifact_types()
+                .run()
+                .await
+                .unwrap()
+                .into_files(),
             paths(&[filename])
         );
 
         let selected = artifacts.clone().add_classifier(classifier);
-        assert!(selected.run().await.unwrap().is_empty());
+        assert!(selected.run().await.unwrap().into_files().is_empty());
         assert_eq!(
             selected
                 .clone()
                 .add_artifact_type(ty)
-                .run_result()
+                .run()
                 .await
                 .unwrap()
-                .files(),
+                .into_files(),
             paths(&[filename])
         );
         assert_eq!(
             selected
                 .with_main_artifacts(MainArtifacts::Include)
                 .all_artifact_types()
-                .run_result()
+                .run()
                 .await
                 .unwrap()
-                .files(),
+                .into_files(),
             paths(&["root-1.jar", filename])
         );
     }
@@ -97,10 +108,13 @@ async fn classifier_selection_filters_existing_maven_publications_by_type() {
         (Classifier::javadoc(), "root-1-javadoc.jar"),
     ] {
         let selected = fetch.clone().add_classifier(classifier);
-        assert_eq!(selected.run().await.unwrap(), paths(&[filename]));
+        assert_eq!(
+            selected.run().await.unwrap().into_files(),
+            paths(&[filename])
+        );
         let with_main = selected.with_main_artifacts(MainArtifacts::Include);
         assert_eq!(
-            with_main.run().await.unwrap(),
+            with_main.run().await.unwrap().into_files(),
             paths(&["root-1.jar", filename])
         );
         // An explicit type list replaces the whole inferred set.
@@ -109,7 +123,8 @@ async fn classifier_selection_filters_existing_maven_publications_by_type() {
                 .add_artifact_type(Type::jar())
                 .run()
                 .await
-                .unwrap(),
+                .unwrap()
+                .into_files(),
             paths(&["root-1.jar"])
         );
     }

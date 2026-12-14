@@ -146,7 +146,8 @@ async fn each_project_uses_its_own_route_before_any_io() {
         .add_dependency("org:app:1".parse().unwrap())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(graph.retained_versions().len(), 2);
     let requests = cache.requests.lock().unwrap();
     assert_eq!(requests.len(), 4);
@@ -173,8 +174,8 @@ async fn concurrent_policies_retain_only_eligible_aliases_and_ignore_ineligible_
         .with_routing(routes.with_selector(|_, _| Selection::all().with_hint(SourceId::new("b"))));
     let (a, b) = tokio::join!(first.run(), second.run());
     let dep = &base.dependencies()[0];
-    let a = a.unwrap();
-    let b = b.unwrap();
+    let a = a.unwrap().into_resolution();
+    let b = b.unwrap().into_resolution();
     let origin = source_for(&a, dep).unwrap();
     assert_eq!(origin.id.as_str(), "b");
     assert_eq!(origin.aliases, [SourceId::new("b")]);
@@ -212,11 +213,11 @@ async fn versions_return_partial_success_for_distinct_access_contexts() {
     let result = Versions::with_cache(cache.clone())
         .with_routing(routes)
         .with_module("org:app".parse().unwrap())
-        .run_result()
+        .run()
         .await
         .unwrap();
-    assert_eq!(result.results.len(), 3);
-    let winner = &result.results[0].0;
+    assert_eq!(result.results().len(), 3);
+    let winner = &result.results()[0].0;
     assert!(winner.as_maven().is_some());
     assert!(winner.source_key().is_some());
     assert_eq!(result.versions().available.len(), 1);
@@ -276,11 +277,8 @@ async fn passes_preserve_order_and_alias_attribution_for_classifiers() {
         .with_main_artifacts(MainArtifacts::Include)
         .add_classifiers([Classifier::sources(), Classifier::new("missing")])
         .all_artifact_types();
-    let result = Fetch::from_parts(resolve, artifacts)
-        .run_result()
-        .await
-        .unwrap();
-    assert_eq!(result.files().len(), 2);
+    let result = Fetch::from_parts(resolve, artifacts).run().await.unwrap();
+    assert_eq!(result.into_files().len(), 2);
     let attempts = attempts.lock().unwrap();
     let metadata: Vec<_> = attempts
         .iter()
@@ -333,7 +331,8 @@ async fn deny_publication_without_contacting_the_origin() {
         .add_dependency("org:app:1".parse().unwrap())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     let artifacts = Artifacts::with_cache(cache.clone()).with_resolution(graph);
     let result = artifacts
         .add_transform_artifacts(|_| panic!("denied publication reached a transform"))
@@ -392,10 +391,18 @@ async fn debug_fetch_can_opt_in_to_central_without_changing_workspace_routes() {
                 .add_repository(MavenRepository::central())
         });
     let (graph, files) = tokio::join!(workspace.run(), debug.run());
-    let graph = graph.unwrap();
+    let graph = graph.unwrap().into_resolution();
     assert_eq!(source_for(&graph, &dep).unwrap().id.as_str(), "workspace");
-    assert_eq!(files.unwrap().len(), 1);
-    assert_eq!(resolver.resolve([dep.clone()]).run().await.unwrap(), graph);
+    assert_eq!(files.unwrap().file_paths().count(), 1);
+    assert_eq!(
+        resolver
+            .resolve([dep.clone()])
+            .run()
+            .await
+            .unwrap()
+            .into_resolution(),
+        graph
+    );
     assert!(resolver.versions(dep.module).routing().is_some());
     assert_eq!(resolver.final_repositories().unwrap().len(), 1);
     assert!(resolver.repositories().is_empty());
@@ -439,7 +446,8 @@ async fn optional_denials_and_artifact_transforms_preserve_publication_outcomes(
         })
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_files();
     assert_eq!(result.len(), 1);
     assert_eq!(cache.requests.lock().unwrap().len(), 2);
     assert_eq!(
@@ -498,11 +506,7 @@ async fn denied_metadata_reports_the_policy_without_io() {
     let dep: rustier::Dependency = "org:app:1".parse().unwrap();
     let err = resolver.resolve([dep.clone()]).run().await.unwrap_err();
     assert!(err.to_string().contains("routing policy"), "{err}");
-    let versions = resolver
-        .versions(dep.module)
-        .run_result()
-        .await
-        .unwrap_err();
+    let versions = resolver.versions(dep.module).run().await.unwrap_err();
     assert!(
         versions.to_string().contains("routing policy"),
         "{versions}"

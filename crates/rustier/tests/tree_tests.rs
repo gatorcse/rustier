@@ -82,7 +82,8 @@ async fn forward_reverse_and_deduplicated_trees() {
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
 
     let forward = print::dependency_tree(
         &res,
@@ -124,7 +125,8 @@ async fn print_conflicts_and_unknown_configs() {
         .add_dependencies([dep_("io.get-coursier:coursier-cli_2.12:1.1.0-M8")])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
 
     let conflicts = Conflict::find(&res, false, false);
     assert!(!conflicts.is_empty());

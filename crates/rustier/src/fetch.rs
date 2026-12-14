@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rustier_cache::FileCache;
@@ -17,7 +17,8 @@ use crate::blocking::block_on;
 use crate::cache_ext::{Cache, MetadataCache};
 use crate::error::Error;
 use crate::params::ResolutionParams;
-use crate::resolve::{BatchFetcher, Resolve};
+use crate::resolve::{BatchFetcher, Resolve, ResolveResult};
+use crate::rule::UnsatisfiedRule;
 
 /// High-level async dependency resolver + artifact fetcher (`coursier.Fetch`).
 #[derive(Clone)]
@@ -368,27 +369,16 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     }
 
     /// Resolves dependencies and downloads all matching artifacts, returning full details.
-    pub async fn run_result(&self) -> Result<FetchResult, Error> {
-        let resolution = self.resolve.run().await?;
-        let artifacts_result = self
+    pub async fn run(&self) -> Result<FetchResult, Error> {
+        let resolved = self.resolve.run().await?;
+        let artifacts = self
             .artifacts
-            .run_result_for(std::slice::from_ref(&resolution))
+            .run_for(std::slice::from_ref(resolved.resolution()))
             .await?;
         Ok(FetchResult {
-            resolution,
-            artifacts_result,
+            resolved,
+            artifacts,
         })
-    }
-
-    /// Resolves dependencies and downloads all matching artifact files.
-    pub async fn run(&self) -> Result<Vec<PathBuf>, Error> {
-        Ok(self.run_result().await?.files())
-    }
-
-    /// Blocking wrapper around [`Self::run_result`].
-    #[cfg(feature = "blocking")]
-    pub fn run_result_blocking(&self) -> Result<FetchResult, Error> {
-        block_on(self.run_result())
     }
 
     /// Blocking wrapper around [`Self::run`].
@@ -402,60 +392,59 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     ///
     ///     let files = Fetch::with_cache(cache)
     ///         .add_dependency(dep)
-    ///         .run_blocking()?;
+    ///         .run_blocking()?.into_files();
     ///
     ///     println!("Fetched {} files", files.len());
     ///     Ok(())
     /// }
     /// ```
     #[cfg(feature = "blocking")]
-    pub fn run_blocking(&self) -> Result<Vec<PathBuf>, Error> {
+    pub fn run_blocking(&self) -> Result<FetchResult, Error> {
         block_on(self.run())
     }
 }
 
-/// Detailed result returned by [`Fetch::run_result`].
-#[derive(Clone, Debug, Default)]
+/// A single resolution and the artifact downloads made from that graph.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct FetchResult {
-    pub resolution: Resolution,
-    pub artifacts_result: ArtifactsResult,
+    resolved: ResolveResult,
+    artifacts: ArtifactsResult,
 }
 
 impl FetchResult {
+    /// The graph used to select the artifacts.
     #[must_use]
-    pub fn full_detailed_artifacts(
-        &self,
-    ) -> &[(Dependency, Publication, Artifact, Option<PathBuf>)] {
-        &self.artifacts_result.full_detailed_artifacts
+    pub fn resolution(&self) -> &Resolution {
+        self.resolved.resolution()
     }
 
+    /// All non-fatal rule violations from this resolution.
     #[must_use]
-    pub fn full_extra_artifacts(&self) -> &[(Artifact, Option<PathBuf>)] {
-        &self.artifacts_result.full_extra_artifacts
+    pub fn warnings(&self) -> &[UnsatisfiedRule] {
+        self.resolved.warnings()
     }
 
+    /// Detailed publication and download results.
     #[must_use]
-    pub fn full_artifacts(&self) -> Vec<(Artifact, Option<PathBuf>)> {
-        self.artifacts_result.full_artifacts()
+    pub fn artifacts(&self) -> &ArtifactsResult {
+        &self.artifacts
     }
 
-    #[must_use]
-    pub fn artifacts(&self) -> Vec<(Artifact, PathBuf)> {
-        self.artifacts_result.artifacts()
+    /// Borrow distinct files in classpath order.
+    pub fn file_paths(&self) -> impl Iterator<Item = &Path> {
+        self.artifacts.file_paths()
     }
 
+    /// Take the distinct files in classpath order, discarding other details.
     #[must_use]
-    pub fn detailed_artifacts(&self) -> Vec<(Dependency, Publication, Artifact, PathBuf)> {
-        self.artifacts_result.detailed_artifacts()
+    pub fn into_files(self) -> Vec<PathBuf> {
+        self.artifacts.into_files()
     }
 
+    /// Take ownership of the resolution, including warnings, and its downloads.
     #[must_use]
-    pub fn extra_artifacts(&self) -> Vec<(Artifact, PathBuf)> {
-        self.artifacts_result.extra_artifacts()
-    }
-
-    #[must_use]
-    pub fn files(&self) -> Vec<PathBuf> {
-        self.artifacts_result.files()
+    pub fn into_parts(self) -> (ResolveResult, ArtifactsResult) {
+        (self.resolved, self.artifacts)
     }
 }

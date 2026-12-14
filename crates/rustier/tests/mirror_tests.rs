@@ -151,7 +151,8 @@ async fn resolve_with_maven_tree_and_conf_file_mirrors() {
             )])
             .run()
             .await
-            .unwrap();
+            .unwrap()
+            .into_resolution();
         assert_resolution_clean(&res, &ResolutionParams::new());
         let artifacts = res.artifacts_default();
         assert!(!artifacts.is_empty());
@@ -174,7 +175,8 @@ async fn resolve_with_maven_tree_and_conf_file_mirrors() {
         )])
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_resolution_clean(&res, &ResolutionParams::new());
     assert!(
         res.artifacts_default()
@@ -264,7 +266,8 @@ async fn resolve_mirror_error_and_unified_with_mirrors_behavior() {
     let versions_err = Versions::with_cache(MockCache::new())
         .no_mirrors()
         .add_mirror_conf_files([missing_required])
-        .result()
+        .with_module("demo:app".parse().unwrap())
+        .run()
         .await
         .expect_err("expected Error::Mirror");
     assert!(matches!(
@@ -380,18 +383,19 @@ async fn equally_named_custom_repositories_remain_independent() {
         .add_dependency(dep.clone())
         .run()
         .await
-        .unwrap();
+        .unwrap()
+        .into_resolution();
     assert_eq!(resolution.retained_versions()[&dep.module], version);
 
     let versions = Versions::with_cache(MockCache::new())
         .with_repositories(repos)
         .with_module(dep.module)
-        .run_result()
+        .run()
         .await
         .unwrap();
-    assert_eq!(versions.results.len(), 2);
-    assert!(versions.results[0].1.is_err());
-    assert!(versions.results[1].1.is_ok());
+    assert_eq!(versions.results().len(), 2);
+    assert!(versions.results()[0].1.is_err());
+    assert!(versions.results()[1].1.is_ok());
 }
 
 #[test]

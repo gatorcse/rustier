@@ -103,13 +103,15 @@ impl<C: MetadataCache> Versions<C> {
     }
 
     /// Queries all eligible repositories concurrently and returns per-repository outcomes.
-    pub async fn run_result(&self) -> Result<VersionsResult, Error> {
+    ///
+    /// Missing input and routing/configuration failures are errors. Once lookups
+    /// begin, even a failure at every source produces an inspectable result.
+    /// Check [`VersionsResult::all_failed`] before using the merged view.
+    pub async fn run(&self) -> Result<VersionsResult, Error> {
+        let module = self.module.as_ref().ok_or(Error::MissingModule)?;
         let repos = self.sources.prepared()?;
         let logger = self.cache.metadata_logger();
         let results = with_logger(logger, None, async {
-            let Some(module) = self.module.as_ref() else {
-                return Ok::<_, Error>(Vec::new());
-            };
             let repos =
                 repos
                     .select(module, Lookup::Versions)
@@ -125,67 +127,40 @@ impl<C: MetadataCache> Versions<C> {
                     (repo, res)
                 }
             });
-            Ok(join_all(futs).await)
+            Ok::<_, Error>(join_all(futs).await)
         })
         .await?;
 
         Ok(VersionsResult { results })
     }
 
-    /// Queries all eligible repositories and merges available versions.
-    ///
-    /// Returns [`Error::MissingModule`] if no module was configured via
-    /// [`Self::with_module`], or [`Error::VersionsLookup`] if repositories were
-    /// queried and every repository failed, or a routing policy denied all sources.
-    pub async fn run(&self) -> Result<CoreVersions, Error> {
-        let Some(module) = self.module.as_ref() else {
-            return Err(Error::MissingModule);
-        };
-        let res = self.run_result().await?;
-        if !res.results.is_empty() && res.results.iter().all(|(_, r)| r.is_err()) {
-            let per_repository_errors = res
-                .results
-                .into_iter()
-                .filter_map(|(repo, r)| r.err().map(|err| format!("{}: {err}", repo.repr())))
-                .collect();
-            return Err(Error::VersionsLookup {
-                module: Box::new(module.clone()),
-                per_repository_errors,
-            });
-        }
-        Ok(res.versions())
-    }
-
-    /// Alias for [`Self::run_result`].
-    pub async fn result(&self) -> Result<VersionsResult, Error> {
-        self.run_result().await
-    }
-
-    /// Alias for [`Self::run`].
-    pub async fn versions(&self) -> Result<CoreVersions, Error> {
-        self.run().await
-    }
-
-    /// Blocking wrapper around [`Self::run_result`].
-    #[cfg(feature = "blocking")]
-    pub fn run_result_blocking(&self) -> Result<VersionsResult, Error> {
-        block_on(self.run_result())
-    }
-
     /// Blocking wrapper around [`Self::run`].
     #[cfg(feature = "blocking")]
-    pub fn run_blocking(&self) -> Result<CoreVersions, Error> {
+    pub fn run_blocking(&self) -> Result<VersionsResult, Error> {
         block_on(self.run())
     }
 }
 
-/// Per-repository results returned by [`Versions::result`].
+/// Per-repository results returned by [`Versions::run`].
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct VersionsResult {
-    pub results: Vec<(Arc<dyn Repository>, Result<CoreVersions, RepositoryError>)>,
+    results: Vec<(Arc<dyn Repository>, Result<CoreVersions, RepositoryError>)>,
 }
 
 impl VersionsResult {
+    /// Per-repository successes and failures in lookup order.
+    #[must_use]
+    pub fn results(&self) -> &[(Arc<dyn Repository>, Result<CoreVersions, RepositoryError>)] {
+        &self.results
+    }
+
+    /// True if at least one lookup ran and none succeeded.
+    #[must_use]
+    pub fn all_failed(&self) -> bool {
+        !self.results.is_empty() && self.results.iter().all(|(_, result)| result.is_err())
+    }
+
     /// Merges all successful repository version listings into a single [`CoreVersions`].
     #[must_use]
     pub fn versions(&self) -> CoreVersions {

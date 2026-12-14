@@ -603,9 +603,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
 
     /// Runs dependency resolution and enforces configured rules, returning both the final
     /// [`Resolution`] and any rule warnings (`RuleResolution::Warn`).
-    pub async fn run_with_conflicts(
-        &self,
-    ) -> Result<(Resolution, Vec<UnsatisfiedRule>), ResolutionError>
+    pub async fn run(&self) -> Result<ResolveResult, ResolutionError>
     where
         C: Clone,
     {
@@ -636,7 +634,10 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         }
 
         Self::validate_all_rules(&res, &rules)?;
-        Ok((res, warnings))
+        Ok(ResolveResult {
+            resolution: res,
+            warnings,
+        })
     }
 
     fn validate_all_rules(
@@ -657,31 +658,46 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         Ok(())
     }
 
-    /// Runs dependency resolution and returns the resolved [`Resolution`].
-    pub async fn run(&self) -> Result<Resolution, ResolutionError>
-    where
-        C: Clone,
-    {
-        self.run_with_conflicts().await.map(|(res, _)| res)
-    }
-
-    /// Blocking wrapper around [`Self::run_with_conflicts`].
-    #[cfg(feature = "blocking")]
-    pub fn run_with_conflicts_blocking(
-        &self,
-    ) -> Result<(Resolution, Vec<UnsatisfiedRule>), ResolutionError>
-    where
-        C: Clone,
-    {
-        block_on(self.run_with_conflicts())
-    }
-
     /// Blocking wrapper around [`Self::run`].
     #[cfg(feature = "blocking")]
-    pub fn run_blocking(&self) -> Result<Resolution, ResolutionError>
+    pub fn run_blocking(&self) -> Result<ResolveResult, ResolutionError>
     where
         C: Clone,
     {
         block_on(self.run())
+    }
+}
+
+/// A completed graph and the warnings emitted while enforcing its rules.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct ResolveResult {
+    resolution: Resolution,
+    warnings: Vec<UnsatisfiedRule>,
+}
+
+impl ResolveResult {
+    /// The graph after all rule retries.
+    #[must_use]
+    pub fn resolution(&self) -> &Resolution {
+        &self.resolution
+    }
+
+    /// Rule violations configured as warnings, in evaluation order.
+    #[must_use]
+    pub fn warnings(&self) -> &[UnsatisfiedRule] {
+        &self.warnings
+    }
+
+    /// Take the graph for another operation, discarding any warnings.
+    #[must_use]
+    pub fn into_resolution(self) -> Resolution {
+        self.resolution
+    }
+
+    /// Take ownership of both the graph and its warnings.
+    #[must_use]
+    pub fn into_parts(self) -> (Resolution, Vec<UnsatisfiedRule>) {
+        (self.resolution, self.warnings)
     }
 }
