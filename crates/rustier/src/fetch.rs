@@ -85,6 +85,24 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
         Self { resolve, artifacts }
     }
 
+    /// Configures the resolution step while preserving the artifact builder.
+    #[must_use]
+    pub fn map_resolve<MC: MetadataCache + Clone + 'static>(
+        self,
+        configure: impl FnOnce(Resolve<RC>) -> Resolve<MC>,
+    ) -> Fetch<MC, AC> {
+        Fetch::from_parts(configure(self.resolve), self.artifacts)
+    }
+
+    /// Configures publication selection and downloads while preserving the resolver.
+    #[must_use]
+    pub fn map_artifacts<C: Cache>(
+        self,
+        configure: impl FnOnce(Artifacts<AC>) -> Artifacts<C>,
+    ) -> Fetch<RC, C> {
+        Fetch::from_parts(self.resolve, configure(self.artifacts))
+    }
+
     #[must_use]
     pub fn resolve_builder(&self) -> &Resolve<RC> {
         &self.resolve
@@ -177,10 +195,17 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     #[must_use]
     pub fn with_repositories<I>(mut self, repositories: I) -> Self
     where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
+        I: IntoIterator,
+        I::Item: crate::repositories::IntoRepository,
     {
         self.resolve = self.resolve.with_repositories(repositories);
         self
+    }
+
+    /// Clears all configured repositories.
+    #[must_use]
+    pub fn no_repositories(self) -> Self {
+        self.map_resolve(Resolve::no_repositories)
     }
 
     #[must_use]
@@ -192,7 +217,8 @@ impl<RC: MetadataCache + Clone + 'static, AC: Cache> Fetch<RC, AC> {
     #[must_use]
     pub fn add_repositories<I>(mut self, repositories: I) -> Self
     where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
+        I: IntoIterator,
+        I::Item: crate::repositories::IntoRepository,
     {
         self.resolve = self.resolve.add_repositories(repositories);
         self

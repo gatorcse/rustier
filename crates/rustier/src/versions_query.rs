@@ -11,29 +11,23 @@ use rustier_versions::Version;
 use crate::blocking::block_on;
 use crate::cache_ext::{MetadataCache, with_logger};
 use crate::defaults::{default_mirror_conf_files, default_repositories};
-use crate::error::{Error, MirrorError};
-use crate::mirror::{Mirror, MirrorConfFile};
-use crate::repositories;
+use crate::error::Error;
+use crate::repositories::RepositoryConfig;
 
 /// High-level async version-listing builder (`coursier.Versions`).
 #[derive(Clone)]
 pub struct Versions<C = FileCache> {
     cache: C,
     module: Option<Module>,
-    repositories: Vec<Arc<dyn Repository>>,
-    mirror_conf_files: Vec<MirrorConfFile>,
-    mirrors: Vec<Mirror>,
+    sources: RepositoryConfig,
 }
 
 impl<C: fmt::Debug> fmt::Debug for Versions<C> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let repos: Vec<String> = self.repositories.iter().map(|r| r.repr()).collect();
         f.debug_struct("Versions")
             .field("cache", &self.cache)
             .field("module", &self.module)
-            .field("repositories", &repos)
-            .field("mirror_conf_files", &self.mirror_conf_files)
-            .field("mirrors", &self.mirrors)
+            .field("sources", &self.sources)
             .finish()
     }
 }
@@ -69,12 +63,14 @@ impl<C: MetadataCache> Versions<C> {
     /// (Maven Central only and no ambient mirror config files).
     #[must_use]
     pub fn with_cache(cache: C) -> Self {
+        Self::with_sources(cache, RepositoryConfig::default())
+    }
+
+    pub(crate) fn with_sources(cache: C, sources: RepositoryConfig) -> Self {
         Self {
             cache,
             module: None,
-            repositories: repositories::hard_coded_default_repositories(),
-            mirror_conf_files: Vec::new(),
-            mirrors: Vec::new(),
+            sources,
         }
     }
 
@@ -88,29 +84,14 @@ impl<C: MetadataCache> Versions<C> {
         self.module.as_ref()
     }
 
-    #[must_use]
-    pub fn repositories(&self) -> &[Arc<dyn Repository>] {
-        &self.repositories
-    }
-
-    #[must_use]
-    pub fn mirrors(&self) -> &[Mirror] {
-        &self.mirrors
-    }
-
-    #[must_use]
-    pub fn mirror_conf_files(&self) -> &[MirrorConfFile] {
-        &self.mirror_conf_files
-    }
+    crate::repositories::repository_methods!();
 
     #[must_use]
     pub fn with_new_cache<C2: MetadataCache>(self, cache: C2) -> Versions<C2> {
         Versions {
             cache,
             module: self.module,
-            repositories: self.repositories,
-            mirror_conf_files: self.mirror_conf_files,
-            mirrors: self.mirrors,
+            sources: self.sources,
         }
     }
 
@@ -118,95 +99,6 @@ impl<C: MetadataCache> Versions<C> {
     pub fn with_module(mut self, module: Module) -> Self {
         self.module = Some(module);
         self
-    }
-
-    #[must_use]
-    pub fn with_repositories<I>(mut self, repositories: I) -> Self
-    where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
-    {
-        self.repositories = repositories.into_iter().collect();
-        self
-    }
-
-    #[must_use]
-    pub fn add_repository(mut self, repository: impl Repository + 'static) -> Self {
-        self.repositories.push(Arc::new(repository));
-        self
-    }
-
-    #[must_use]
-    pub fn add_repositories<I>(mut self, repositories: I) -> Self
-    where
-        I: IntoIterator<Item = Arc<dyn Repository>>,
-    {
-        self.repositories.extend(repositories);
-        self
-    }
-
-    #[must_use]
-    pub fn no_mirrors(mut self) -> Self {
-        self.mirrors.clear();
-        self.mirror_conf_files.clear();
-        self
-    }
-
-    #[must_use]
-    pub fn with_mirrors<I>(mut self, mirrors: I) -> Self
-    where
-        I: IntoIterator<Item = Mirror>,
-    {
-        self.mirrors = mirrors.into_iter().collect();
-        self.mirror_conf_files.clear();
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirror(mut self, mirror: Mirror) -> Self {
-        self.mirrors.push(mirror);
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirrors<I>(mut self, mirrors: I) -> Self
-    where
-        I: IntoIterator<Item = Mirror>,
-    {
-        self.mirrors.extend(mirrors);
-        self
-    }
-
-    #[must_use]
-    pub fn with_mirror_conf_files<I>(mut self, files: I) -> Self
-    where
-        I: IntoIterator<Item = MirrorConfFile>,
-    {
-        self.mirror_conf_files = files.into_iter().collect();
-        self
-    }
-
-    #[must_use]
-    pub fn add_mirror_conf_files<I>(mut self, files: I) -> Self
-    where
-        I: IntoIterator<Item = MirrorConfFile>,
-    {
-        self.mirror_conf_files.extend(files);
-        self
-    }
-
-    /// Loads all configured mirrors (direct mirrors followed by [`Self::mirror_conf_files`]).
-    pub fn all_mirrors(&self) -> Result<Vec<Mirror>, MirrorError> {
-        let mut all = self.mirrors.clone();
-        for file in &self.mirror_conf_files {
-            all.extend(file.mirrors()?);
-        }
-        Ok(all)
-    }
-
-    /// Returns repositories with mirrors applied.
-    pub fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, MirrorError> {
-        let mirrors = self.all_mirrors()?;
-        Ok(Mirror::replace(&self.repositories, &mirrors))
     }
 
     /// Queries all [`Self::final_repositories`] concurrently and returns per-repository outcomes.

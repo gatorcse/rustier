@@ -1,8 +1,12 @@
+use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
 use rustier_core::{MAVEN_CENTRAL_URL, MavenRepository, Repository};
 use url::Url;
+
+use crate::MirrorError;
+use crate::mirror::{Mirror, MirrorConfFile};
 
 /// Maven Central (`https://repo1.maven.org/maven2`).
 #[must_use]
@@ -142,3 +146,199 @@ pub fn maven2_local() -> MavenRepository {
         .map_or_else(|| Path::new(".").to_path_buf(), std::path::PathBuf::from);
     maven2_local_at(&home)
 }
+
+/// An owned Maven repository or a shared repository handle.
+///
+/// Use concrete repositories for a homogeneous list such as
+/// `[repositories::central(), repositories::google()]`. Use
+/// `Vec<Arc<dyn Repository>>` for a mixture of implementations.
+/// An empty untyped list cannot determine the element type. Use
+/// [`Resolver::no_repositories`](crate::Resolver::no_repositories) instead.
+pub trait IntoRepository {
+    /// Converts the input to a shared repository handle.
+    fn into_repository(self) -> Arc<dyn Repository>;
+}
+
+impl IntoRepository for MavenRepository {
+    fn into_repository(self) -> Arc<dyn Repository> {
+        Arc::new(self)
+    }
+}
+
+impl<R: Repository + 'static> IntoRepository for Arc<R> {
+    fn into_repository(self) -> Arc<dyn Repository> {
+        self
+    }
+}
+
+impl IntoRepository for Arc<dyn Repository> {
+    fn into_repository(self) -> Arc<dyn Repository> {
+        self
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct RepositoryConfig {
+    pub(crate) repositories: Vec<Arc<dyn Repository>>,
+    pub(crate) mirrors: Vec<Mirror>,
+    pub(crate) mirror_conf_files: Vec<MirrorConfFile>,
+}
+
+impl Default for RepositoryConfig {
+    fn default() -> Self {
+        Self {
+            repositories: hard_coded_default_repositories(),
+            mirrors: Vec::new(),
+            mirror_conf_files: Vec::new(),
+        }
+    }
+}
+
+impl fmt::Debug for RepositoryConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names: Vec<_> = self.repositories.iter().map(|r| r.repr()).collect();
+        f.debug_struct("RepositoryConfig")
+            .field("repositories", &names)
+            .field("mirrors", &self.mirrors)
+            .field("mirror_conf_files", &self.mirror_conf_files)
+            .finish()
+    }
+}
+
+impl RepositoryConfig {
+    pub(crate) fn all_mirrors(&self) -> Result<Vec<Mirror>, MirrorError> {
+        let mut all = self.mirrors.clone();
+        for file in &self.mirror_conf_files {
+            all.extend(file.mirrors()?);
+        }
+        Ok(all)
+    }
+
+    pub(crate) fn final_repositories(&self) -> Result<Vec<Arc<dyn Repository>>, MirrorError> {
+        Ok(Mirror::replace(&self.repositories, &self.all_mirrors()?))
+    }
+}
+
+// Keep the fluent API inherent on each builder. Callers need no extension trait.
+macro_rules! repository_methods {
+    () => {
+        /// The configured repositories before mirror replacement.
+        #[must_use]
+        pub fn repositories(&self) -> &[std::sync::Arc<dyn $crate::Repository>] {
+            &self.sources.repositories
+        }
+
+        /// Replaces the repository list in declaration order.
+        /// Accepts Maven repositories or shared handles. See [`Self::no_repositories`]
+        /// for an empty list.
+        #[must_use]
+        pub fn with_repositories(
+            mut self,
+            repos: impl IntoIterator<Item = impl $crate::repositories::IntoRepository>,
+        ) -> Self {
+            self.sources.repositories.clear();
+            self.add_repositories(repos)
+        }
+
+        /// Clears the repository list without changing any mirrors.
+        #[must_use]
+        pub fn no_repositories(mut self) -> Self {
+            self.sources.repositories.clear();
+            self
+        }
+
+        /// Appends one concrete repository.
+        #[must_use]
+        pub fn add_repository(mut self, repo: impl $crate::Repository + 'static) -> Self {
+            self.sources.repositories.push(std::sync::Arc::new(repo));
+            self
+        }
+
+        /// Appends repositories in declaration order.
+        #[must_use]
+        pub fn add_repositories(
+            mut self,
+            repos: impl IntoIterator<Item = impl $crate::repositories::IntoRepository>,
+        ) -> Self {
+            self.sources.repositories.extend(
+                repos
+                    .into_iter()
+                    .map($crate::repositories::IntoRepository::into_repository),
+            );
+            self
+        }
+
+        /// Direct mirrors, before loading any configuration files.
+        #[must_use]
+        pub fn mirrors(&self) -> &[$crate::Mirror] {
+            &self.sources.mirrors
+        }
+
+        /// Clears both direct mirrors and mirror files.
+        #[must_use]
+        pub fn no_mirrors(self) -> Self {
+            self.with_mirrors([])
+        }
+
+        /// Replaces direct mirrors and clears mirror files.
+        #[must_use]
+        pub fn with_mirrors(mut self, mirrors: impl IntoIterator<Item = $crate::Mirror>) -> Self {
+            self.sources.mirrors = mirrors.into_iter().collect();
+            self.sources.mirror_conf_files.clear();
+            self
+        }
+
+        /// Appends a direct mirror.
+        #[must_use]
+        pub fn add_mirror(self, mirror: $crate::Mirror) -> Self {
+            self.add_mirrors([mirror])
+        }
+
+        /// Appends direct mirrors in declaration order.
+        #[must_use]
+        pub fn add_mirrors(mut self, mirrors: impl IntoIterator<Item = $crate::Mirror>) -> Self {
+            self.sources.mirrors.extend(mirrors);
+            self
+        }
+
+        /// Mirror files loaded after direct mirrors.
+        #[must_use]
+        pub fn mirror_conf_files(&self) -> &[$crate::MirrorConfFile] {
+            &self.sources.mirror_conf_files
+        }
+
+        /// Replaces mirror files, retaining direct mirrors.
+        #[must_use]
+        pub fn with_mirror_conf_files(
+            mut self,
+            files: impl IntoIterator<Item = $crate::MirrorConfFile>,
+        ) -> Self {
+            self.sources.mirror_conf_files = files.into_iter().collect();
+            self
+        }
+
+        /// Appends mirror files in declaration order.
+        #[must_use]
+        pub fn add_mirror_conf_files(
+            mut self,
+            files: impl IntoIterator<Item = $crate::MirrorConfFile>,
+        ) -> Self {
+            self.sources.mirror_conf_files.extend(files);
+            self
+        }
+
+        /// Loads direct mirrors followed by the configured files.
+        pub fn all_mirrors(&self) -> Result<Vec<$crate::Mirror>, $crate::MirrorError> {
+            self.sources.all_mirrors()
+        }
+
+        /// Applies the first matching mirror and preserves source order.
+        pub fn final_repositories(
+            &self,
+        ) -> Result<Vec<std::sync::Arc<dyn $crate::Repository>>, $crate::MirrorError> {
+            self.sources.final_repositories()
+        }
+    };
+}
+
+pub(crate) use repository_methods;

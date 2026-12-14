@@ -134,6 +134,15 @@ impl CoursierEnv {
             .map_resolution_params(|p| self.apply_params(p))
     }
 
+    /// Reuses this environment snapshot across independent operations.
+    #[must_use]
+    pub fn resolver(&self) -> crate::Resolver {
+        crate::Resolver::with_cache(self.file_cache())
+            .with_repositories(self.repositories.clone())
+            .with_mirror_conf_files(self.mirror_conf_files.clone())
+            .with_resolution_params(self.apply_params(ResolutionParams::new()))
+    }
+
     /// Constructs a [`Resolve`] builder configured from this environment snapshot.
     #[must_use]
     pub fn resolve(&self) -> Resolve<FileCache> {

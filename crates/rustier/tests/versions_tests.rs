@@ -151,7 +151,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
     // All repositories fail -> run() returns Error::VersionsLookup, while run_result() returns per-repo errors.
     let all_fail_builder = Versions::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(Vec::new())
+        .no_repositories()
         .add_repository(parse_repository(&bad_url).unwrap())
         .with_module(module.clone());
     let lookup_err = all_fail_builder.run().await.unwrap_err();
@@ -172,7 +172,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
     // One repo fails + one succeeds -> run() merges successful results into ModuleVersions.
     let partial: ModuleVersions = Versions::with_cache(cache.clone())
         .no_mirrors()
-        .with_repositories(Vec::new())
+        .no_repositories()
         .add_repository(parse_repository(&bad_url).unwrap())
         .add_repository(parse_repository(&good_url).unwrap())
         .with_module(module.clone())
@@ -184,7 +184,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
     // Singular add_mirror rewrites repository root on Versions.
     let mirrored_err = Versions::with_cache(cache)
         .no_mirrors()
-        .with_repositories(Vec::new())
+        .no_repositories()
         .add_repository(parse_repository(&good_url).unwrap())
         .add_mirror(Mirror::Tree(TreeMirror::new(mirror_target, vec![good_url])))
         .with_module(module)
