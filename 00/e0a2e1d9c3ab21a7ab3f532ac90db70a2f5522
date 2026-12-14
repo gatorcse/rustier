@@ -1,0 +1,37 @@
+crates/rustier/tests/common/mod.rs
+  s_9b6a4db0fcb5c4::t_9c14f00d7c8eeb 21,29,39,49,56,60,78,99-105,109,122,127,132,226,249,256,272-273,279,374,383
+crates/rustier/src/lib.rs
+  s_9b6a4db0fcb5c4::t_9c14f00d7c8eeb 1,8-24,157
+crates/rustier-cache/src/lib.rs
+  s_9b6a4db0fcb5c4::t_0cca2e2a0e83a8 1
+crates/rustier-cache/src/locks.rs
+  s_9b6a4db0fcb5c4::t_788980e20bda2f 137-140,215-218,282-285
+crates/rustier-cache/src/throttle.rs
+  s_9b6a4db0fcb5c4::t_e0465c4eed0b6f 14-17
+crates/rustier-cache/tests/common/mod.rs
+  s_9b6a4db0fcb5c4::t_88d929e9c2ba10 22-25,29,37,48,57,66,75,82,89,102,115-116,122,228,232,236,243,276-281,319,323,327,331,337
+crates/rustier-core/src/lib.rs
+  s_9b6a4db0fcb5c4::t_477d4406a830f8 1,89
+crates/rustier-core/tests/common/mod.rs
+  s_9b6a4db0fcb5c4::t_4e9c54e2d3e786 5
+crates/rustier-versions/src/lib.rs
+  s_9b6a4db0fcb5c4::t_07f8df7d579b54 1
+crates/rustier/tests/facade_tests.rs
+  s_9b6a4db0fcb5c4::t_e056ba35acdd7a 1-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "00e0a2e1d9c3ab21a7ab3f532ac90db70a2f5522",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
