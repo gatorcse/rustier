@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use futures_util::future::join_all;
-use rustier_cache::FileCache;
+use rustier_cache::{ArtifactError, FileCache};
 use rustier_core::{
     Artifact, Classifier, Dependency, Project, Publication, Resolution, Type, default_types,
 };
@@ -721,8 +721,12 @@ impl Transfer {
                 .and_then(|a| a.result.as_ref().err())
                 .expect("each scheduled transfer has a terminal result")
                 .clone();
+            // Optional local misses used to be NotFound. A stale copy
+            // still fails the caller's explicit freshness policy.
             if err.is_not_found() {
                 FileOutcome::Absent(err)
+            } else if artifact.optional && matches!(err, ArtifactError::OfflineMiss { .. }) {
+                FileOutcome::Omitted(Omission::OfflineMiss(err))
             } else if artifact.optional && err.is_forbidden() {
                 FileOutcome::Omitted(Omission::Forbidden(err))
             } else {
@@ -827,7 +831,11 @@ async fn transfer(
                             Ok(())
                         }
                         Err(err) => {
-                            if artifacts[i].optional && (err.is_not_found() || err.is_forbidden()) {
+                            if artifacts[i].optional
+                                && (err.is_not_found()
+                                    || err.is_forbidden()
+                                    || matches!(err, ArtifactError::OfflineMiss { .. }))
+                            {
                                 ignored.push(i);
                             } else {
                                 remaining.push(i);

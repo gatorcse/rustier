@@ -224,8 +224,12 @@ async fn resolve_latest_variants_and_interval_errors() {
             ..
         } => {
             assert_eq!(*module, mod_("com.chuusai:shapeless_2.10"));
-            assert!(per_repository_errors.iter().any(|line| line.trim()
-                == "not found: No version for latest.release available in [2.3.0,2.3.3)"));
+            assert!(
+                per_repository_errors
+                    .iter()
+                    .any(|failure| failure.error.to_string().trim()
+                        == "not found: No version for latest.release available in [2.3.0,2.3.3)")
+            );
         }
         other => panic!("unexpected error: {other:?}"),
     }

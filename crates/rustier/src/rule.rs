@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use rustier_core::{Conflict, Conflicted, Dependency, Module, Resolution, ResolutionProcess};
 use rustier_versions::{ModuleMatcher, ModuleMatchers, Version, VersionConstraint};
@@ -65,7 +66,7 @@ impl Rule {
         match rule_resolution {
             RuleResolution::Fail => Err(Box::new(ResolutionError::UnsatisfiableRule(Box::new(
                 UnsatisfiableRule::StrictRule {
-                    resolution: Box::new(resolution.clone()),
+                    resolution: Arc::new(resolution.clone()),
                     rule: self.clone(),
                     conflict,
                 },
@@ -127,7 +128,7 @@ impl AlwaysFail {
             Ok(ResolutionProcess::retry(resolution, []))
         } else {
             Err(Box::new(UnsatisfiableRule::NopityNope {
-                resolution: Box::new(resolution.clone()),
+                resolution: Arc::new(resolution.clone()),
                 rule: *self,
                 conflict: Box::new(conflict.clone()),
             }))
@@ -247,7 +248,7 @@ impl Strict {
         conflict: &UnsatisfiedRule,
     ) -> Result<ResolutionProcess, Box<UnsatisfiableRule>> {
         Err(Box::new(UnsatisfiableRule::StrictUnsatisfiable {
-            resolution: Box::new(resolution.clone()),
+            resolution: Arc::new(resolution.clone()),
             rule: self.clone(),
             conflict: Box::new(conflict.clone()),
         }))
@@ -380,7 +381,7 @@ impl SameVersion {
             UnsatisfiedRule::SameVersionConflict { modules, .. } => modules,
             _ => {
                 return Err(Box::new(UnsatisfiableRule::CantForceSameVersion {
-                    resolution: Box::new(resolution.clone()),
+                    resolution: Arc::new(resolution.clone()),
                     rule: self.clone(),
                     modules: BTreeSet::new(),
                     version: selected_version,
@@ -405,7 +406,7 @@ impl SameVersion {
             ))
         } else {
             Err(Box::new(UnsatisfiableRule::CantForceSameVersion {
-                resolution: Box::new(resolution.clone()),
+                resolution: Arc::new(resolution.clone()),
                 rule: self.clone(),
                 modules: cant_force,
                 version: selected_version,
@@ -486,7 +487,7 @@ impl DontBumpRootDependencies {
             _ => {
                 return Err(Box::new(
                     UnsatisfiableRule::CantForceRootDependencyVersions {
-                        resolution: Box::new(resolution.clone()),
+                        resolution: Arc::new(resolution.clone()),
                         rule: self.clone(),
                         cant_bump: BTreeMap::new(),
                         conflict: Box::new(conflict.clone()),
@@ -512,7 +513,7 @@ impl DontBumpRootDependencies {
         } else {
             Err(Box::new(
                 UnsatisfiableRule::CantForceRootDependencyVersions {
-                    resolution: Box::new(resolution.clone()),
+                    resolution: Arc::new(resolution.clone()),
                     rule: self.clone(),
                     cant_bump: cant_force,
                     conflict: Box::new(conflict.clone()),
@@ -614,29 +615,29 @@ impl std::error::Error for UnsatisfiedRule {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UnsatisfiableRule {
     StrictRule {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         rule: Rule,
         conflict: UnsatisfiedRule,
     },
     NopityNope {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         rule: AlwaysFail,
         conflict: Box<UnsatisfiedRule>,
     },
     StrictUnsatisfiable {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         rule: Strict,
         conflict: Box<UnsatisfiedRule>,
     },
     CantForceSameVersion {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         rule: SameVersion,
         modules: BTreeSet<Module>,
         version: Version,
         conflict: Box<UnsatisfiedRule>,
     },
     CantForceRootDependencyVersions {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         rule: DontBumpRootDependencies,
         cant_bump: BTreeMap<Module, VersionConstraint>,
         conflict: Box<UnsatisfiedRule>,

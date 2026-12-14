@@ -1,3 +1,4 @@
+use rustier_core::diagnostic_location;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -247,7 +248,11 @@ pub(crate) async fn send_with_redirects_and_auth(
             .send()
             .await
             .map_err(|e| {
-                ArtifactError::transient_download_error(format!("Caught {e} while fetching {url}"))
+                ArtifactError::transient_download_error(format!(
+                    "Caught {} while fetching {}",
+                    e.without_url(),
+                    diagnostic_location(&url)
+                ))
             })?;
 
         let status = resp.status();
@@ -273,7 +278,8 @@ pub(crate) async fn send_with_redirects_and_auth(
                 .and_then(|base| base.join(loc_hdr))
                 .map_err(|e| {
                     ArtifactError::download_error(format!(
-                        "Invalid redirect target '{loc_hdr}' from {url}: {e}"
+                        "Invalid redirect target from {}: {e}",
+                        diagnostic_location(&url)
                     ))
                 })?
                 .to_string();
@@ -285,9 +291,12 @@ pub(crate) async fn send_with_redirects_and_auth(
                 cfg.follow_https_to_http,
             ) {
                 return Err(ArtifactError::HttpError {
-                    url,
+                    url: diagnostic_location(&url),
                     response_code: status.as_u16(),
-                    reason: format!("redirect to {target_url} refused by policy"),
+                    reason: format!(
+                        "redirect to {} refused by policy",
+                        diagnostic_location(&target_url)
+                    ),
                 });
             }
 
@@ -297,7 +306,7 @@ pub(crate) async fn send_with_redirects_and_auth(
             {
                 return Err(ArtifactError::download_error(format!(
                     "Too many redirections for {} (more than {redirection_count} redirections)",
-                    cfg.url
+                    diagnostic_location(cfg.url)
                 )));
             }
 
@@ -360,7 +369,7 @@ pub(crate) async fn send_with_redirects_and_auth(
                 {
                     return Err(ArtifactError::download_error(format!(
                         "Too many redirections for {} (more than {redirection_count} redirections)",
-                        cfg.url
+                        diagnostic_location(cfg.url)
                     )));
                 }
                 auth = next_auth;
@@ -432,7 +441,7 @@ pub(crate) fn file_mtime_millis(path: &Path) -> Option<u64> {
 
 pub(crate) fn held_off_error(url: &str, left: Duration) -> ArtifactError {
     ArtifactError::RetryableHttpError {
-        url: url.to_owned(),
+        url: diagnostic_location(url),
         response_code: 429,
         retry_after: Some(left),
     }
@@ -510,7 +519,7 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
                 params.logger.rate_limited(params.url, delay);
             }
             return Err(ArtifactError::RetryableHttpError {
-                url: params.url.to_owned(),
+                url: diagnostic_location(params.url),
                 response_code: 429,
                 retry_after,
             });
@@ -519,13 +528,14 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
         match status {
             404 => {
                 return Err(ArtifactError::NotFound {
-                    file: params.url.to_owned(),
+                    file: diagnostic_location(params.url),
                     permanent: Some(true),
+                    http_status: Some(status),
                 });
             }
             403 => {
                 return Err(ArtifactError::Forbidden {
-                    file: params.url.to_owned(),
+                    file: diagnostic_location(params.url),
                 });
             }
             401 => {
@@ -536,31 +546,31 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
                     .and_then(|v| v.to_str().ok())
                     .and_then(parse_www_authenticate_realm);
                 return Err(ArtifactError::Unauthorized {
-                    file: params.url.to_owned(),
+                    file: diagnostic_location(params.url),
                     realm,
                 });
             }
             203 if params.reject_non_authoritative => {
                 return Err(ArtifactError::NonAuthoritative {
-                    url: params.url.to_owned(),
+                    url: diagnostic_location(params.url),
                 });
             }
             408 => {
                 return Err(ArtifactError::RequestTimeout {
-                    url: params.url.to_owned(),
+                    url: diagnostic_location(params.url),
                     retry_after,
                 });
             }
             code if (500..600).contains(&code) => {
                 return Err(ArtifactError::InternalServerError {
-                    url: params.url.to_owned(),
+                    url: diagnostic_location(params.url),
                     response_code: code,
                     retry_after,
                 });
             }
             _ if !prep.response.status().is_success() => {
                 return Err(ArtifactError::HttpError {
-                    url: prep.final_url,
+                    url: diagnostic_location(&prep.final_url),
                     response_code: status,
                     reason: prep
                         .response
@@ -744,6 +754,7 @@ fn do_download_local_file_sync(
         return Err(ArtifactError::NotFound {
             file: url.to_owned(),
             permanent: Some(true),
+            http_status: None,
         });
     }
 
@@ -860,7 +871,9 @@ async fn stream_response_to_file(
                 drop(tx);
                 let _ = writer_handle.await;
                 return Err(ArtifactError::transient_download_error(format!(
-                    "Stream error while downloading {url}: {e}"
+                    "Stream error while downloading {}: {}",
+                    diagnostic_location(url),
+                    e.without_url()
                 )));
             }
         };

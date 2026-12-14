@@ -15,7 +15,7 @@ use crate::dependency::{
     BomDependency, Dependency, DependencyManagementKey, DependencyManagementValues, Overrides,
 };
 use crate::dependency_set::DependencySet;
-use crate::error::DependencyError;
+use crate::error::{DependencyError, MetadataOperation, RepositoryFailure};
 use crate::orders::{actual_configuration, parent_configurations};
 use crate::property::{LayeredProperties, PropertyExpr, PropertyValueLookup, apply_substitution};
 use crate::repository::ArtifactSourceRef;
@@ -795,7 +795,7 @@ struct AttemptState {
     force_versions: HashMap<Module, VersionConstraint>,
     conflicts: HashSet<Dependency>,
     project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
-    error_cache: HashMap<ModuleVersionConstraint, Vec<String>>,
+    error_cache: HashMap<ModuleVersionConstraint, Vec<RepositoryFailure>>,
     final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
     final_dependencies_cache0: Mutex<HashMap<Dependency, Vec<Dependency>>>,
 }
@@ -940,7 +940,7 @@ impl Resolution {
 
     /// Returns cached per-module metadata fetch errors keyed by `(Module, VersionConstraint)`.
     #[must_use]
-    pub fn error_cache(&self) -> &HashMap<ModuleVersionConstraint, Vec<String>> {
+    pub fn error_cache(&self) -> &HashMap<ModuleVersionConstraint, Vec<RepositoryFailure>> {
         &self.state.error_cache
     }
 
@@ -966,7 +966,7 @@ impl Resolution {
     /// Mutates `error_cache` in place after flushing interior caches.
     pub(crate) fn add_to_error_cache_mut<I>(&mut self, entries: I)
     where
-        I: IntoIterator<Item = (ModuleVersionConstraint, Vec<String>)>,
+        I: IntoIterator<Item = (ModuleVersionConstraint, Vec<RepositoryFailure>)>,
     {
         self.state.error_cache.extend(entries);
         self.flush_final_dependencies_cache();
@@ -2078,21 +2078,31 @@ impl Resolution {
 
     /// Returns all metadata fetch errors and transitive resolution errors (e.g., parent cycles).
     #[must_use]
-    pub fn errors(&self) -> Vec<(ModuleVersionConstraint, Vec<String>)> {
-        let mut out: Vec<(ModuleVersionConstraint, Vec<String>)> = self
+    pub fn errors(&self) -> Vec<(ModuleVersionConstraint, Vec<RepositoryFailure>)> {
+        let mut out: Vec<(ModuleVersionConstraint, Vec<RepositoryFailure>)> = self
             .state
             .error_cache
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (dep, err) in self.transitive_dependencies_and_errors().0 {
-            out.push((dep.module_version_constraint(), vec![err.to_string()]));
+            out.push((
+                dep.module_version_constraint(),
+                vec![RepositoryFailure::new(MetadataOperation::Graph, err.into())],
+            ));
         }
         out.sort_by(|a, b| {
             a.0.0
                 .cmp(&b.0.0)
                 .then_with(|| a.0.1.as_str().cmp(b.0.1.as_str()))
-                .then_with(|| a.1.cmp(&b.1))
+                // Several dependency contexts can fail for the same coordinate.
+                // Keep the previous lexical tie-break without sorting attempts
+                // inside an individual lookup or formatting unrelated errors.
+                .then_with(|| {
+                    a.1.iter()
+                        .map(|failure| failure.error.diagnostic())
+                        .cmp(b.1.iter().map(|failure| failure.error.diagnostic()))
+                })
         });
         out
     }
@@ -2216,7 +2226,7 @@ impl Resolution {
     #[must_use]
     pub fn add_to_error_cache<I>(&self, entries: I) -> Self
     where
-        I: IntoIterator<Item = (ModuleVersionConstraint, Vec<String>)>,
+        I: IntoIterator<Item = (ModuleVersionConstraint, Vec<RepositoryFailure>)>,
     {
         let mut next = self.clone();
         next.add_to_error_cache_mut(entries);

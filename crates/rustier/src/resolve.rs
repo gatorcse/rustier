@@ -529,15 +529,21 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         resolution: &Resolution,
         params: &ResolutionParams,
     ) -> Result<(), ResolutionError> {
+        let done = resolution.is_done();
+        let failures = resolution.errors();
+        if done && failures.is_empty() && resolution.conflicts().is_empty() {
+            return Ok(());
+        }
+        let snapshot = Arc::new(resolution.clone());
         let mut errors = Vec::new();
-        if !resolution.is_done() {
+        if !done {
             errors.push(ResolutionError::MaximumIterationReached {
-                resolution: Box::new(resolution.clone()),
+                resolution: Arc::clone(&snapshot),
             });
         }
-        for ((module, version_constraint), per_repo_errors) in resolution.errors() {
+        for ((module, version_constraint), per_repo_errors) in failures {
             errors.push(ResolutionError::CantDownloadModule {
-                resolution: Box::new(resolution.clone()),
+                resolution: Arc::clone(&snapshot),
                 module: Box::new(module),
                 version_constraint: Box::new(version_constraint),
                 per_repository_errors: per_repo_errors,
@@ -545,16 +551,12 @@ impl<C: MetadataCache + 'static> Resolve<C> {
         }
         if !resolution.conflicts().is_empty() {
             errors.push(ResolutionError::ConflictingDependencies {
-                resolution: Box::new(resolution.clone()),
+                resolution: Arc::clone(&snapshot),
                 conflicts: resolution.conflicts().iter().cloned().collect(),
                 render_module_version: params.render_module_version().cloned(),
             });
         }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(ResolutionError::from_errors(errors))
-        }
+        Err(ResolutionError::from_errors(errors))
     }
 
     fn build_fetcher(&self, repos: Prepared) -> BatchFetcher
@@ -576,7 +578,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
                                 ResolutionProcess::fetch_one(&repos, &module, &constraint, &cache)
                                     .await
                             }
-                            Err(denied) => Err(vec![denied]),
+                            Err(denied) => Err(vec![denied.into()]),
                         };
                         ((module, constraint), outcome)
                     }
@@ -611,7 +613,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
             .sources
             .prepared()
             .map_err(|source| ResolutionError::MirrorError {
-                resolution: Box::new(self.initial_resolution()),
+                resolution: Arc::new(self.initial_resolution()),
                 source,
             })?;
         let fetcher = self.build_fetcher(repos);
@@ -650,7 +652,7 @@ impl<C: MetadataCache + 'static> Resolve<C> {
             }
             if let Some(conflict) = rule.check(res) {
                 return Err(ResolutionError::UnsatisfiedRule {
-                    resolution: Box::new(res.clone()),
+                    resolution: Arc::new(res.clone()),
                     conflict: Box::new(conflict),
                 });
             }

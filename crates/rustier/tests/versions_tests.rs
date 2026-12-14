@@ -155,7 +155,7 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
     assert!(raw_res.all_failed());
     assert!(raw_res.versions().is_none());
     assert_eq!(raw_res.results().len(), 1);
-    assert!(raw_res.results()[0].1.is_err());
+    assert!(raw_res.results()[0].result.is_err());
 
     // One repo fails + one succeeds -> run() merges successful results into ModuleVersions.
     let partial = Versions::with_cache(cache.clone())
@@ -168,8 +168,8 @@ async fn versions_run_errors_partial_merge_and_singular_builders() {
         .await
         .unwrap();
     assert!(!partial.all_failed());
-    assert!(partial.results()[0].1.is_err());
-    assert!(partial.results()[1].1.is_ok());
+    assert!(partial.results()[0].result.is_err());
+    assert!(partial.results()[1].result.is_ok());
     assert_eq!(
         partial.versions().unwrap().available,
         vec![Version::new("2.0.0")]

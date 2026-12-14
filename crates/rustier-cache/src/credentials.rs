@@ -262,6 +262,7 @@ impl FileCredentials {
             Err(ArtifactError::NotFound {
                 file: self.path.display().to_string(),
                 permanent: Some(true),
+                http_status: None,
             })
         }
     }

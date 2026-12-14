@@ -119,7 +119,10 @@ async fn metadata_passes_visit_each_repository_before_retrying() {
         panic!("unexpected resolution error: {error:?}");
     };
     assert_eq!(
-        per_repository_errors,
+        per_repository_errors
+            .iter()
+            .map(|failure| failure.error.to_string())
+            .collect::<Vec<_>>(),
         [
             "not found: 1 https://example.org/first/demo/missing/1/missing-1.pom",
             "not found: 1 https://example.org/second/demo/missing/1/missing-1.pom",
@@ -204,6 +207,13 @@ async fn successful_empty_listing_is_distinct_from_a_failed_lookup() {
         .unwrap();
     assert!(!result.all_failed());
     assert_eq!(result.results().len(), 1);
-    assert!(result.results()[0].1.as_ref().unwrap().available.is_empty());
+    assert!(
+        result.results()[0]
+            .result
+            .as_ref()
+            .unwrap()
+            .available
+            .is_empty()
+    );
     assert!(result.versions().unwrap().available.is_empty());
 }

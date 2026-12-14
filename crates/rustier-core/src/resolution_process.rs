@@ -5,7 +5,7 @@ use std::sync::Arc;
 use rustier_versions::{Latest, Version, VersionConstraint};
 
 use crate::definitions::{Artifact, Module, Project};
-use crate::error::RepositoryError;
+use crate::error::{MetadataOperation, RepositoryError, RepositoryFailure, diagnostic_location};
 use crate::repository::{ArtifactFetch, ArtifactSourceRef, BoxFuture, Repository, block_on_ready};
 use crate::resolution::{ModuleVersionConstraint, Resolution, ResolutionInputs};
 
@@ -15,7 +15,7 @@ pub const DEFAULT_MAX_ITERATIONS: usize = 100;
 /// Metadata fetch result batch keyed by `(Module, VersionConstraint)`.
 pub type FetchResult = Vec<(
     ModuleVersionConstraint,
-    Result<(ArtifactSourceRef, Project), Vec<RepositoryError>>,
+    Result<(ArtifactSourceRef, Project), Vec<RepositoryFailure>>,
 )>;
 
 /// Step-by-step sans-IO resolution state machine.
@@ -113,9 +113,7 @@ impl ResolutionProcess {
         for (mod_ver, outcome) in results {
             match outcome {
                 Ok(found) => successes.push((mod_ver, found)),
-                Err(errs) => {
-                    errors.push((mod_ver, errs.into_iter().map(|e| e.to_string()).collect()))
-                }
+                Err(errs) => errors.push((mod_ver, errs)),
             }
         }
 
@@ -169,7 +167,7 @@ impl ResolutionProcess {
         module: &'a Module,
         constraint: &'a VersionConstraint,
         fetch: &'a dyn ArtifactFetch,
-    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), Vec<RepositoryError>>> {
+    ) -> BoxFuture<'a, Result<(ArtifactSourceRef, Project), Vec<RepositoryFailure>>> {
         Box::pin(async move {
             if constraint.latest() == Some(Latest::Integration) {
                 return fetch_one_latest_integration(repositories, module, constraint, fetch).await;
@@ -177,10 +175,13 @@ impl ResolutionProcess {
 
             let passes = fetch.fetch_passes();
             if passes == 0 {
-                return Err(vec![RepositoryError::Other(format!(
-                    "No fetch passes configured for {}",
-                    module.repr()
-                ))]);
+                return Err(vec![
+                    RepositoryError::Other(format!(
+                        "No fetch passes configured for {}",
+                        module.repr()
+                    ))
+                    .into(),
+                ]);
             }
 
             let mut last_errors = Vec::new();
@@ -193,7 +194,8 @@ impl ResolutionProcess {
                         .await
                     {
                         Ok(found) => return Ok(found),
-                        Err(err) => errors.push(err),
+                        Err(err) => errors
+                            .push(RepositoryFailure::from(err).at(repo.source_match(), Some(pass))),
                     }
                 }
                 last_errors = errors;
@@ -237,7 +239,7 @@ async fn fetch_one_latest_integration(
     module: &Module,
     constraint: &VersionConstraint,
     fetch: &dyn ArtifactFetch,
-) -> Result<(ArtifactSourceRef, Project), Vec<RepositoryError>> {
+) -> Result<(ArtifactSourceRef, Project), Vec<RepositoryFailure>> {
     let mut lookups = Vec::with_capacity(repositories.len());
     for repo in repositories {
         lookups.push(repo.fetch_versions(module, fetch).await);
@@ -260,8 +262,13 @@ async fn fetch_one_latest_integration(
                 Ok(fetched) => RepositoryError::NotFound(format!(
                     "No latest {} version found in {}",
                     Latest::Integration.as_str(),
-                    fetched.url
+                    diagnostic_location(&fetched.url)
                 )),
+            })
+            .zip(repositories)
+            .map(|(error, repo)| {
+                RepositoryFailure::new(MetadataOperation::Versions, error)
+                    .at(repo.source_match(), fetch.current_pass())
             })
             .collect();
         return Err(errs);
@@ -281,7 +288,7 @@ async fn fetch_one_latest_integration(
                     None => RepositoryError::NotFound(format!(
                         "No latest {} version found in {}",
                         Latest::Integration.as_str(),
-                        fetched.url
+                        diagnostic_location(&fetched.url)
                     )),
                     Some(v0) => {
                         if v0.as_str() == selected_ver.as_str() {
@@ -289,7 +296,7 @@ async fn fetch_one_latest_integration(
                                 "Latest {} {} from {} not in {}",
                                 Latest::Integration.as_str(),
                                 v0.as_str(),
-                                fetched.url,
+                                diagnostic_location(&fetched.url),
                                 constraint.interval().repr()
                             ))
                         } else {
@@ -297,11 +304,16 @@ async fn fetch_one_latest_integration(
                                 "Latest {} {} from {} not retained",
                                 Latest::Integration.as_str(),
                                 v0.as_str(),
-                                fetched.url
+                                diagnostic_location(&fetched.url)
                             ))
                         }
                     }
                 },
+            })
+            .zip(repositories)
+            .map(|(error, repo)| {
+                RepositoryFailure::new(MetadataOperation::Versions, error)
+                    .at(repo.source_match(), fetch.current_pass())
             })
             .collect();
         return Err(errs);
@@ -323,15 +335,23 @@ async fn fetch_one_latest_integration(
     let err = last_err.unwrap_or_else(|| {
         RepositoryError::Other(format!("No fetch passes configured for {}", module.repr()))
     });
-    Err((0..repositories.len())
-        .map(|i| {
-            if i == selected_repo_idx {
-                err.clone()
-            } else {
-                RepositoryError::Other(String::new())
-            }
+    // Only the selected repository attempted the POM. Retain real discovery
+    // failures without manufacturing empty errors for successful listings.
+    let mut failures: Vec<_> = lookups
+        .into_iter()
+        .zip(repositories)
+        .filter_map(|(lookup, repo)| {
+            lookup.err().map(|error| {
+                RepositoryFailure::new(MetadataOperation::Versions, error)
+                    .at(repo.source_match(), fetch.current_pass())
+            })
         })
-        .collect())
+        .collect();
+    failures.push(RepositoryFailure::from(err).at(
+        repositories[selected_repo_idx].source_match(),
+        passes.checked_sub(1),
+    ));
+    Err(failures)
 }
 
 fn add_ready_loop(

@@ -202,6 +202,15 @@ where
 
 /// Abstract dependency metadata repository.
 pub trait Repository: ArtifactSource {
+    /// Logical attribution for metadata results. Routed repositories override
+    /// this with their configured identity and all eligible mirror aliases.
+    fn source_match(&self) -> crate::SourceMatch {
+        let name = self
+            .as_maven()
+            .map_or_else(|| self.repr(), |maven| maven.root_url().to_owned());
+        crate::SourceMatch::new(crate::SourceId::new(crate::diagnostic_location(&name)))
+    }
+
     /// Returns the Maven configuration used for mirror matching, if supported.
     /// This is independent of [`ArtifactSource::source_key`].
     fn as_maven(&self) -> Option<&crate::maven::MavenRepository> {
@@ -286,23 +295,17 @@ async fn from_interval<R: Repository + ?Sized>(
         )));
     }
 
-    let mut last_err = None;
-    let mut messages = Vec::with_capacity(candidates.len());
+    let mut errors = Vec::with_capacity(candidates.len());
     for version in candidates {
         match repo.find(module, &version, fetch).await {
             Ok(found) => return Ok(found),
-            Err(err) => {
-                messages.push(err.to_string());
-                last_err = Some(err);
-            }
+            Err(err) => errors.push((version, err)),
         }
     }
-    if messages.len() == 1
-        && let Some(err) = last_err
-    {
-        Err(err)
+    if errors.len() == 1 {
+        Err(errors.pop().expect("one candidate error").1)
     } else {
-        Err(RepositoryError::Other(messages.join("\n")))
+        Err(RepositoryError::Candidates(errors))
     }
 }
 

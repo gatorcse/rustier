@@ -154,6 +154,7 @@ impl MockCache {
             return Err(ArtifactError::NotFound {
                 file: url.to_owned(),
                 permanent: Some(true),
+                http_status: None,
             });
         }
 
@@ -187,6 +188,7 @@ impl MockCache {
         Err(ArtifactError::NotFound {
             file: url.to_owned(),
             permanent: Some(true),
+            http_status: None,
         })
     }
 }
