@@ -1,0 +1,27 @@
+crates/rustier/src/resolve.rs
+  s_9b6a4db0fcb5c4::t_475d63132b143c 310-316,318-320,382,390-394,396,401-410
+  s_9b6a4db0fcb5c4::t_45294bea143be7 317,395,613
+crates/rustier/tests/seeded_resolution_tests.rs
+  s_9b6a4db0fcb5c4::t_dab65176d641e6 1-40,42-104,106-125,127-198
+  s_9b6a4db0fcb5c4::t_475d63132b143c 41,105,126
+CHANGELOG.md
+  s_9b6a4db0fcb5c4::t_9b79e8327f6887 15
+crates/rustier-core/src/resolution.rs
+  s_9b6a4db0fcb5c4::t_d147c5f40cb802 779,796-812,871,913,973,991,997,1003,1009,1021,1030,1038,1075,1084-1085,1110,1166,1834-1839,1877,2300
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5ecb247db06d566e35c3bbd67e740eb0ef6c2dd4",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
