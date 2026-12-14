@@ -5,9 +5,9 @@ use std::time::Duration;
 
 use url::Url;
 
-use crate::clock::Clock;
-#[cfg(any(test, feature = "test-util"))]
-use crate::clock::SystemClock;
+use crate::clock::{Clock, SystemClock};
+
+pub(crate) const DEFAULT_MAX_HTTP_RETRY_AFTER: Duration = Duration::from_secs(5);
 
 /// Whether a host is currently clear for requests or under a rate-limit hold-off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +24,13 @@ struct HostState {
     too_long: bool,
 }
 
-/// Per-host rate-limit tracker honoring `429 Too Many Requests` and `Retry-After`.
+/// Per-origin backoff for `429 Too Many Requests` and `Retry-After`.
+///
+/// Requests share a pause when the URL scheme, host and port match. Use
+/// [`crate::FileCache::with_host_throttle`] to share this state across caches.
+/// [`Default`] uses the system clock and doubles the delay from one second up
+/// to one minute. A server delay above five seconds fails the request promptly
+/// while keeping the pause active for that origin.
 #[derive(Debug)]
 pub struct HostThrottle {
     enabled: bool,
@@ -36,8 +42,27 @@ pub struct HostThrottle {
     states: Mutex<HashMap<String, HostState>>,
 }
 
+impl Default for HostThrottle {
+    fn default() -> Self {
+        Self::for_cache(Some(DEFAULT_MAX_HTTP_RETRY_AFTER), Arc::new(SystemClock))
+    }
+}
+
 impl HostThrottle {
-    /// Creates a host throttle with Coursier's default parameters (`1s` initial, `1m` max, `2.0x` backoff).
+    pub(crate) fn for_cache(max_retry_after: Option<Duration>, clock: Arc<dyn Clock>) -> Self {
+        Self::new(
+            Duration::from_secs(1),
+            Some(Duration::from_secs(60)),
+            2.0,
+            max_retry_after,
+            clock,
+        )
+    }
+
+    /// Creates an independent throttle with an explicit backoff policy and clock.
+    ///
+    /// `max_delay` caps the computed backoff. `max_retry_after` limits the server
+    /// delay a request will wait for. Pass `None` to omit either limit.
     #[must_use]
     pub fn new(
         initial_delay: Duration,
@@ -57,43 +82,17 @@ impl HostThrottle {
         }
     }
 
-    /// Creates an isolated [`HostThrottle`] using the system clock and standard defaults.
-    #[cfg(any(test, feature = "test-util"))]
-    #[must_use]
-    pub fn with_defaults() -> Self {
-        Self::new(
-            Duration::from_secs(1),
-            Some(Duration::from_secs(60)),
-            2.0,
-            Some(Duration::from_secs(5)),
-            Arc::new(SystemClock),
-        )
-    }
-
-    /// Creates a no-op throttle that never holds requests off.
-    #[cfg(any(test, feature = "test-util"))]
-    #[must_use]
-    pub fn nop() -> Self {
-        Self {
-            enabled: false,
-            initial_delay: Duration::ZERO,
-            max_delay: None,
-            delay_multiplier: 1.0,
-            max_retry_after: None,
-            clock: Arc::new(SystemClock),
-            states: Mutex::new(HashMap::new()),
-        }
-    }
-
     /// Returns `true` if host throttling is enabled.
     #[must_use]
-    pub const fn is_enabled(&self) -> bool {
+    pub(crate) const fn enabled(&self) -> bool {
         self.enabled
     }
 
-    /// Records a `429` response for `url`'s host. Returns `Some(delay)` if this response
-    /// initiated the pause, or `None` if a pause was already active.
-    pub fn rate_limited(&self, url: &str, retry_after: Option<Duration>) -> Option<Duration> {
+    pub(crate) fn record_rate_limit(
+        &self,
+        url: &str,
+        retry_after: Option<Duration>,
+    ) -> Option<Duration> {
         if !self.enabled {
             return None;
         }
@@ -128,9 +127,7 @@ impl HostThrottle {
         }
     }
 
-    /// Returns whether requests to `url`'s host should proceed or wait.
-    #[must_use]
-    pub fn hold_off(&self, url: &str) -> HoldOff {
+    pub(crate) fn check(&self, url: &str) -> HoldOff {
         if !self.enabled {
             return HoldOff::Clear;
         }
@@ -155,7 +152,7 @@ impl HostThrottle {
     }
 
     /// Resets backoff delay after a normal non-throttled response from `url`'s host.
-    pub fn succeeded(&self, url: &str) {
+    pub(crate) fn record_success(&self, url: &str) {
         if !self.enabled {
             return;
         }
@@ -167,6 +164,52 @@ impl HostThrottle {
             state.delay = self.initial_delay;
             state.too_long = false;
         }
+    }
+}
+
+#[cfg(any(test, feature = "test-util"))]
+impl HostThrottle {
+    /// Creates an isolated [`HostThrottle`] using the system clock and standard defaults.
+    #[must_use]
+    pub fn with_defaults() -> Self {
+        Self::default()
+    }
+
+    /// Creates a no-op throttle that never holds requests off.
+    #[must_use]
+    pub fn nop() -> Self {
+        Self {
+            enabled: false,
+            initial_delay: Duration::ZERO,
+            max_delay: None,
+            delay_multiplier: 1.0,
+            max_retry_after: None,
+            clock: Arc::new(SystemClock),
+            states: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Records a `429` response for `url`'s host. Returns `Some(delay)` if this response
+    /// initiated the pause, or `None` if a pause was already active.
+    pub fn rate_limited(&self, url: &str, retry_after: Option<Duration>) -> Option<Duration> {
+        self.record_rate_limit(url, retry_after)
+    }
+
+    /// Returns whether requests to `url`'s host should proceed or wait.
+    #[must_use]
+    pub fn hold_off(&self, url: &str) -> HoldOff {
+        self.check(url)
+    }
+
+    /// Returns whether this throttle enforces pauses.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled()
+    }
+
+    /// Simulates a successful response to reset the backoff for this origin.
+    pub fn succeeded(&self, url: &str) {
+        self.record_success(url);
     }
 }
 

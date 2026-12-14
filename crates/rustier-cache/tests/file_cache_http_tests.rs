@@ -5,9 +5,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{MockResponse, MockServer, RecordingLogger};
-use rustier_cache::test_util::{HoldOff, HostThrottle};
+use rustier_cache::test_util::HoldOff;
 use rustier_cache::{
-    ArtifactError, CachePolicy, DirectCredentials, FileCache, FixedClock, SystemClock,
+    ArtifactError, CachePolicy, DirectCredentials, FileCache, FixedClock, HostThrottle, SystemClock,
 };
 use rustier_core::{Artifact, Authentication};
 
@@ -456,4 +456,77 @@ async fn host_throttle_backoff_does_not_reset_on_error_responses() {
             Duration::from_millis(10),
         ]
     );
+}
+
+#[tokio::test]
+async fn shared_throttle_holds_only_the_rate_limited_origin_until_its_deadline() {
+    let server = MockServer::start(|req| match req.path.as_str() {
+        "/limited" => MockResponse::status(429, Vec::new()).with_header("Retry-After", "3"),
+        _ => MockResponse::ok(req.header("user-agent").unwrap_or("").as_bytes()),
+    })
+    .await;
+    let other = MockServer::start(|_| MockResponse::ok(b"other")).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = |name: &str| {
+        FileCache::with_location(tmp.path().join(name))
+            .with_checksums([])
+            .with_cache_policies([CachePolicy::FetchMissing])
+            .with_user_agent(name)
+            // Fail fast while held so the test needs no wall-clock sleeps.
+            .with_max_throttle_wait(Some(Duration::ZERO))
+    };
+    let clock = Arc::new(FixedClock::from_epoch_millis(0));
+    let throttle = Arc::new(HostThrottle::new(
+        Duration::from_secs(1),
+        None,
+        2.0,
+        None,
+        clock.clone(),
+    ));
+    let a = cache("a").with_host_throttle(Arc::clone(&throttle));
+    let b = cache("b").with_host_throttle(throttle);
+    let b = b
+        .clone()
+        .with_clock(SystemClock)
+        .with_max_http_retry_after(Some(Duration::ZERO))
+        .with_concurrent_downloads(1);
+    let limited = Artifact::new(format!("{}/limited", server.base_url));
+    let sibling = Artifact::new(format!("{}/sibling", server.base_url));
+    let elsewhere = Artifact::new(format!("{}/available", other.base_url));
+
+    assert!(matches!(
+        a.file(&limited).await,
+        Err(ArtifactError::RetryableHttpError {
+            response_code: 429,
+            ..
+        })
+    ));
+    clock.advance(Duration::from_secs(2));
+    let held = b.file(&sibling).await.unwrap_err();
+    assert!(matches!(
+        held,
+        ArtifactError::RetryableHttpError {
+            response_code: 429,
+            retry_after: Some(left),
+            ..
+        } if left == Duration::from_secs(1)
+    ));
+    assert_eq!(server.count("GET", "/sibling"), 0);
+
+    let independent = cache("independent");
+    assert_eq!(
+        std::fs::read(independent.file(&sibling).await.unwrap()).unwrap(),
+        b"independent"
+    );
+    assert_eq!(
+        std::fs::read(b.file(&elsewhere).await.unwrap()).unwrap(),
+        b"other"
+    );
+
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        std::fs::read(b.file(&sibling).await.unwrap()).unwrap(),
+        b"b"
+    );
+    assert_eq!(server.count("GET", "/sibling"), 2);
 }

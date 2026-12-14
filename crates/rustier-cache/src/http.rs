@@ -464,7 +464,7 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
         return do_download_local_file(params).await;
     }
 
-    match params.host_throttle.hold_off(params.url) {
+    match params.host_throttle.check(params.url) {
         HoldOff::Clear => {}
         HoldOff::Wait(left) | HoldOff::TooLong(left) => {
             return Err(held_off_error(params.url, left));
@@ -503,7 +503,10 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
         let retry_after = extract_retry_after(prep.response.headers(), now_millis);
 
         if status == 429 {
-            if let Some(delay) = params.host_throttle.rate_limited(params.url, retry_after) {
+            if let Some(delay) = params
+                .host_throttle
+                .record_rate_limit(params.url, retry_after)
+            {
                 params.logger.rate_limited(params.url, delay);
             }
             return Err(ArtifactError::RetryableHttpError {
@@ -570,7 +573,7 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
             _ => {}
         }
 
-        params.host_throttle.succeeded(params.url);
+        params.host_throttle.record_success(params.url);
 
         let gzip = is_gzip_encoded(prep.response.headers());
         if prep.partial_download && gzip {
