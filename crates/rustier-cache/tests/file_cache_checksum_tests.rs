@@ -97,7 +97,12 @@ async fn header_checksum_and_optional_none_fallback_and_expected_checksum() {
         .with_cache_policies(vec![CachePolicy::FetchMissing]);
     let missing_art = Artifact::new(&missing_url).with_default_checksums();
     let err = strict_cache.file(&missing_art).await.unwrap_err();
-    assert!(matches!(err, ArtifactError::ChecksumErrors { .. }));
+    let ArtifactError::ChecksumErrors { errors } = err else {
+        panic!("expected checksum failure");
+    };
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].0, "SHA-1");
+    assert_eq!(errors[0].1.http_status(), Some(404));
 
     let lenient_cache = FileCache::with_location(tmp.path().join("cache3"))
         .with_checksums(vec![Some(ChecksumAlgorithm::Sha1), None])

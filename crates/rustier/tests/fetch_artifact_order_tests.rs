@@ -39,6 +39,7 @@ impl Cache for TestCache {
                 return Err(ArtifactError::NotFound {
                     file: url.clone(),
                     permanent: Some(true),
+                    http_status: None,
                 });
             }
             let cache = if self.miss_first_a {

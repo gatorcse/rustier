@@ -124,6 +124,8 @@ pub enum Omission {
     NoEligibleSource,
     /// The selected project source cannot derive the requested publication.
     UnsupportedPublication,
+    /// The optional artifact was not in the local cache. Remote availability is unknown.
+    OfflineMiss(ArtifactError),
     /// The optional artifact was forbidden by the repository.
     Forbidden(ArtifactError),
 }
@@ -151,7 +153,9 @@ impl FileOutcome {
     #[must_use]
     pub fn error(&self) -> Option<&ArtifactError> {
         match self {
-            Self::Omitted(Omission::Forbidden(e)) | Self::Absent(e) | Self::Failed(e) => Some(e),
+            Self::Omitted(Omission::Forbidden(e) | Omission::OfflineMiss(e))
+            | Self::Absent(e)
+            | Self::Failed(e) => Some(e),
             _ => None,
         }
     }

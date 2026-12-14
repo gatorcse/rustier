@@ -50,21 +50,7 @@ use crate::repositories::IntoRepository;
 mod publication;
 pub(crate) use publication::{PublicationRoutes, route_publication};
 
-/// Caller-supplied logical name, independent of URL, credentials and mirror settings.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub struct SourceId(Arc<str>);
-
-impl SourceId {
-    #[must_use]
-    pub fn new(name: impl Into<Arc<str>>) -> Self {
-        Self(name.into())
-    }
-
-    #[must_use]
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
+pub use rustier_core::{SourceId, SourceMatch};
 
 /// The operation being routed. A project lookup includes its nested metadata requests.
 #[derive(Debug, Clone, Copy)]
@@ -107,14 +93,6 @@ impl Selection {
         self.hint = Some(hint);
         self
     }
-}
-
-/// The source receiving credit and all its eligible aliases in policy order.
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-#[non_exhaustive]
-pub struct SourceMatch {
-    pub id: SourceId,
-    pub aliases: Vec<SourceId>,
 }
 
 /// Outcome of an actual routed operation, including failed lookups preceding a success.
@@ -238,10 +216,7 @@ impl RepositoryRouting {
                 .or_insert_with(|| {
                     groups.push(Group {
                         repo: repo.clone(),
-                        source: SourceMatch {
-                            id: id.clone(),
-                            aliases: Vec::new(),
-                        },
+                        source: SourceMatch::new(id.clone()),
                     });
                     groups.len() - 1
                 });
@@ -354,6 +329,10 @@ impl RoutedRepository {
 }
 
 impl Repository for RoutedRepository {
+    fn source_match(&self) -> SourceMatch {
+        self.group.source.clone()
+    }
+
     fn as_maven(&self) -> Option<&rustier_core::MavenRepository> {
         self.group.repo.as_maven()
     }
@@ -400,7 +379,9 @@ impl Repository for RoutedRepository {
             let result = self.group.repo.fetch_versions(module, fetch).await;
             if let Some(observer) = &self.routing.observer {
                 observer(Attempt::Versions {
-                    pass: fetch.current_pass(),
+                    pass: fetch
+                        .current_pass()
+                        .or_else(|| result.as_ref().err().and_then(RepositoryError::pass)),
                     module: module.clone(),
                     source: self.group.source.clone(),
                     result: result
@@ -502,10 +483,7 @@ impl Prepared {
             Self::Routed(routes) => {
                 let repos = routes.repositories(module, lookup);
                 if repos.is_empty() {
-                    return Err(RepositoryError::Other(format!(
-                        "routing policy selected no eligible repository for {}",
-                        module.repr()
-                    )));
+                    return Err(RepositoryError::NoEligibleSource(module.repr()));
                 }
                 Ok(repos)
             }

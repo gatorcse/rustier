@@ -7,7 +7,7 @@ use crate::definitions::{
     SnapshotVersioning, Type,
 };
 use crate::dependency::Dependency;
-use crate::error::RepositoryError;
+use crate::error::{DependencyError, PomError, RepositoryError, diagnostic_location};
 use crate::maven::attributes::{
     classifier_extension_default_type_opt, type_default_classifier, type_extension,
 };
@@ -27,12 +27,13 @@ fn validate_module_version(
     version: Option<&Version>,
 ) -> Result<(), RepositoryError> {
     validate_coordinate(module.organization.as_str(), "organization")
-        .map_err(|e| RepositoryError::Other(e.to_string()))?;
+        .map_err(|e| RepositoryError::Graph(DependencyError::InvalidCoordinate(e.to_string())))?;
     validate_coordinate(module.name.as_str(), "module name")
-        .map_err(|e| RepositoryError::Other(e.to_string()))?;
+        .map_err(|e| RepositoryError::Graph(DependencyError::InvalidCoordinate(e.to_string())))?;
     if let Some(v) = version {
-        validate_coordinate(v.as_str(), "version")
-            .map_err(|e| RepositoryError::Other(e.to_string()))?;
+        validate_coordinate(v.as_str(), "version").map_err(|e| {
+            RepositoryError::Graph(DependencyError::InvalidCoordinate(e.to_string()))
+        })?;
     }
     Ok(())
 }
@@ -181,8 +182,10 @@ impl MavenRepository {
         let pom_artifact = self.project_artifact(&path, version);
         let url = pom_artifact.url.clone();
         let content = fetch.fetch(pom_artifact).await?;
-        let mut proj = parse_pom(&content)
-            .map_err(|err| RepositoryError::Other(format!("{err} (while parsing {url})")))?;
+        let mut proj = parse_pom(&content).map_err(|err| RepositoryError::Parse {
+            location: diagnostic_location(&url),
+            source: err,
+        })?;
         if proj.version != *version {
             proj.actual_version = Some(version.clone());
         }
@@ -196,12 +199,9 @@ impl MavenRepository {
         fetch: &dyn ArtifactFetch,
     ) -> Result<SnapshotVersioning, RepositoryError> {
         let artifact = self.actual_snapshot_versioning_artifact(module, version);
+        let url = artifact.url.clone();
         let content = fetch.fetch(artifact).await?;
-        let node = parse_xml(&content)?;
-        if node.label() != "metadata" {
-            return Err(RepositoryError::NotFound("Metadata not found".to_owned()));
-        }
-        Ok(parse_snapshot_versioning_node(&node)?)
+        parse_metadata(&content, &url, parse_snapshot_versioning_node)
     }
 
     async fn versions_via_metadata(
@@ -212,11 +212,7 @@ impl MavenRepository {
         let artifact = self.versions_artifact(module);
         let url = artifact.url.clone();
         let content = fetch.fetch(artifact).await?;
-        let node = parse_xml(&content)?;
-        if node.label() != "metadata" {
-            return Err(RepositoryError::NotFound("Metadata not found".to_owned()));
-        }
-        let versions = parse_versions_node(&node)?;
+        let versions = parse_metadata(&content, &url, parse_versions_node)?;
         Ok(FetchedVersions { versions, url })
     }
 
@@ -246,7 +242,8 @@ impl MavenRepository {
         }
         if dirs.is_empty() {
             return Err(RepositoryError::NotFound(format!(
-                "No versions found at {listing_url}"
+                "No versions found at {}",
+                diagnostic_location(&listing_url)
             )));
         }
 
@@ -276,6 +273,24 @@ impl MavenRepository {
             url: listing_url,
         })
     }
+}
+
+fn parse_metadata<T>(
+    content: &str,
+    url: &str,
+    parse: impl FnOnce(&crate::maven::xml::XmlNode) -> Result<T, PomError>,
+) -> Result<T, RepositoryError> {
+    let parse_error = |source| RepositoryError::Parse {
+        location: diagnostic_location(url),
+        source,
+    };
+    let node = parse_xml(content).map_err(parse_error)?;
+    if node.label() != "metadata" {
+        return Err(parse_error(PomError::Xml(
+            "Expected a metadata element".into(),
+        )));
+    }
+    parse(&node).map_err(parse_error)
 }
 
 impl ArtifactSource for MavenRepository {

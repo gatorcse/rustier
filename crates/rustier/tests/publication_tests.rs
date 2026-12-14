@@ -51,6 +51,7 @@ impl Cache for Provider {
                 Err(ArtifactError::NotFound {
                     file,
                     permanent: Some(true),
+                    http_status: Some(404),
                 })
             } else if file.ends_with("b-1-sources.jar") {
                 Err(ArtifactError::RequestTimeout {

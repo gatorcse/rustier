@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use reqwest::header::{CONTENT_ENCODING, CONTENT_LENGTH};
 use reqwest::{Client, Method, StatusCode};
+use rustier_core::diagnostic_location;
 use rustier_core::{Artifact, ArtifactFetch, Authentication, BoxFuture, RepositoryError};
 use sha2::{Digest, Sha256};
 use tokio::sync::{OnceCell, Semaphore};
@@ -844,7 +845,7 @@ impl FileCache {
         Err(last_err.unwrap_or_else(|| {
             ArtifactError::download_error(format!(
                 "No cache policies configured for {}",
-                artifact.url
+                diagnostic_location(&artifact.url)
             ))
         }))
     }
@@ -929,7 +930,7 @@ impl FileCache {
 
         let effective = self.effective_checksums();
         let mut selected: Option<Option<String>> = None;
-        let mut errors: Vec<(String, String)> = Vec::new();
+        let mut errors = Vec::new();
 
         for item in &effective {
             match item {
@@ -945,15 +946,21 @@ impl FileCache {
                         }
                     }
                     Some(Err(e)) => {
-                        errors.push((c.clone(), e.to_string()));
+                        errors.push((c.clone(), e.clone()));
                     }
                     None => {
                         let fallback_url = format!(
                             "{}.{}",
-                            artifact.url,
+                            diagnostic_location(&artifact.url),
                             c.to_ascii_lowercase().replace('-', "")
                         );
-                        errors.push((c.clone(), format!("{fallback_url} not downloaded")));
+                        errors.push((
+                            c.clone(),
+                            ArtifactError::ChecksumNotFound {
+                                sum_type: c.clone(),
+                                file: fallback_url,
+                            },
+                        ));
                     }
                 },
             }
@@ -1333,7 +1340,7 @@ impl FileCache {
                                 self.logger
                                     .checking_updates_result(url, current_last_mod, None);
                                 Err(ArtifactError::RetryableHttpError {
-                                    url: url.to_owned(),
+                                    url: diagnostic_location(url),
                                     response_code: 429,
                                     retry_after,
                                 })
@@ -1342,7 +1349,7 @@ impl FileCache {
                                 self.logger
                                     .checking_updates_result(url, current_last_mod, None);
                                 Err(ArtifactError::RequestTimeout {
-                                    url: url.to_owned(),
+                                    url: diagnostic_location(url),
                                     retry_after,
                                 })
                             }
@@ -1350,7 +1357,7 @@ impl FileCache {
                                 self.logger
                                     .checking_updates_result(url, current_last_mod, None);
                                 Err(ArtifactError::InternalServerError {
-                                    url: url.to_owned(),
+                                    url: diagnostic_location(url),
                                     response_code: code,
                                     retry_after,
                                 })
@@ -1359,7 +1366,7 @@ impl FileCache {
                                 self.logger
                                     .checking_updates_result(url, current_last_mod, None);
                                 Err(ArtifactError::NonAuthoritative {
-                                    url: url.to_owned(),
+                                    url: diagnostic_location(url),
                                 })
                             }
                             _ if prep.response.status().is_success() => {
@@ -1521,7 +1528,7 @@ impl FileCache {
     ) -> Result<PathBuf, ArtifactError> {
         if artifact.changing && !policy.accepts_changing_artifacts() {
             return Err(ArtifactError::ForbiddenChangingArtifact {
-                url: url.to_owned(),
+                url: diagnostic_location(url),
             });
         }
 
@@ -1542,6 +1549,7 @@ impl FileCache {
                 Err(ArtifactError::NotFound {
                     file: file.display().to_string(),
                     permanent: None,
+                    http_status: None,
                 })
             };
         }
@@ -1553,17 +1561,15 @@ impl FileCache {
                     self.logger.found_locally(url);
                     Ok(file)
                 } else {
-                    Err(ArtifactError::NotFound {
-                        file: file.display().to_string(),
-                        permanent: None,
+                    Err(ArtifactError::OfflineMiss {
+                        file: diagnostic_location(url),
                     })
                 }
             }
             CachePolicy::LocalOnlyIfValid => {
                 if !file.exists() {
-                    return Err(ArtifactError::NotFound {
-                        file: file.display().to_string(),
-                        permanent: None,
+                    return Err(ArtifactError::OfflineMiss {
+                        file: diagnostic_location(url),
                     });
                 }
                 let needs_update = self
@@ -1580,9 +1586,8 @@ impl FileCache {
             }
             CachePolicy::LocalUpdateChanging | CachePolicy::LocalUpdate => {
                 if !file.exists() {
-                    return Err(ArtifactError::NotFound {
-                        file: file.display().to_string(),
-                        permanent: None,
+                    return Err(ArtifactError::OfflineMiss {
+                        file: diagnostic_location(url),
                     });
                 }
                 let needs_update = self
@@ -1693,6 +1698,7 @@ impl FileCache {
             Err(ArtifactError::NotFound {
                 file: nf_file,
                 permanent: Some(true),
+                http_status,
             }) => {
                 if cache_errors0 {
                     Self::write_error_file_async(err_path, self.clock.now_millis()).await;
@@ -1700,13 +1706,15 @@ impl FileCache {
                 Err(ArtifactError::NotFound {
                     file: nf_file,
                     permanent: Some(true),
+                    http_status,
                 })
             }
             Err(err @ (ArtifactError::DownloadError { .. } | ArtifactError::Io { .. })) => {
                 if ref_file.as_deref().is_some_and(Path::exists) && err_path.exists() {
                     Err(ArtifactError::NotFound {
-                        file: url.to_owned(),
+                        file: diagnostic_location(url),
                         permanent: Some(true),
+                        http_status: None,
                     })
                 } else {
                     Self::remove_file_async(err_path).await;
@@ -2021,24 +2029,39 @@ impl FileCache {
     /// Fetches textual metadata (POM, `maven-metadata.xml`, or directory listing / `/.links`)
     /// using configured cache policies.
     pub async fn fetch_text(&self, artifact: &Artifact) -> Result<String, ArtifactError> {
-        let (artifact1, links, all_creds) = self.prepare_fetch_text(artifact).await?;
+        self.fetch_text_with_pass(artifact)
+            .await
+            .map_err(|(_, error)| *error)
+    }
 
-        let mut last_err: Option<ArtifactError> = None;
-        for &policy in &self.cache_policies {
+    async fn fetch_text_with_pass(
+        &self,
+        artifact: &Artifact,
+    ) -> Result<String, (Option<usize>, Box<ArtifactError>)> {
+        let (artifact1, links, all_creds) = self
+            .prepare_fetch_text(artifact)
+            .await
+            .map_err(|error| (None, Box::new(error)))?;
+        let mut last_err = None;
+        for (pass, &policy) in self.cache_policies.iter().enumerate() {
             match self
                 .fetch_text_per_policy_internal(&artifact1, links, policy, &all_creds)
                 .await
             {
                 Ok(text) => return Ok(text),
-                Err(err) => last_err = Some(err),
+                Err(err) => last_err = Some((Some(pass), err)),
             }
         }
-        Err(last_err.unwrap_or_else(|| {
-            ArtifactError::download_error(format!(
-                "No cache policies configured for {}",
-                artifact.url
-            ))
-        }))
+        let (pass, error) = last_err.unwrap_or_else(|| {
+            (
+                None,
+                ArtifactError::download_error(format!(
+                    "No cache policies configured for {}",
+                    diagnostic_location(&artifact.url)
+                )),
+            )
+        });
+        Err((pass, Box::new(error)))
     }
 
     /// Fetches textual metadata (POM, `maven-metadata.xml`, or directory listing / `/.links`)
@@ -2067,9 +2090,8 @@ impl FileCache {
         let url = artifact.url.clone();
         tokio::task::spawn_blocking(move || -> Result<String, ArtifactError> {
             if !f.exists() {
-                return Err(ArtifactError::NotFound {
-                    file: f.display().to_string(),
-                    permanent: None,
+                return Err(ArtifactError::OfflineMiss {
+                    file: diagnostic_location(&url),
                 });
             }
 
@@ -2079,9 +2101,8 @@ impl FileCache {
                 }
                 let dir_file = f.join(".directory");
                 if !dir_file.exists() {
-                    return Err(ArtifactError::NotFound {
-                        file: dir_file.display().to_string(),
-                        permanent: None,
+                    return Err(ArtifactError::OfflineMiss {
+                        file: diagnostic_location(&url),
                     });
                 }
                 if dir_file.is_dir() {
@@ -2144,20 +2165,12 @@ impl FileCache {
     }
 }
 
-fn artifact_error_to_repo_error(err: ArtifactError) -> RepositoryError {
-    if err.is_not_found() {
-        RepositoryError::NotFound(err.to_string())
-    } else {
-        RepositoryError::Transport(err.to_string())
-    }
-}
-
 impl ArtifactFetch for FileCache {
     fn fetch<'a>(&'a self, artifact: Artifact) -> BoxFuture<'a, Result<String, RepositoryError>> {
         Box::pin(async move {
-            self.fetch_text(&artifact)
+            self.fetch_text_with_pass(&artifact)
                 .await
-                .map_err(artifact_error_to_repo_error)
+                .map_err(|(pass, source)| RepositoryError::Transfer { pass, source })
         })
     }
 
@@ -2175,12 +2188,15 @@ impl ArtifactFetch for FileCache {
                 return Err(RepositoryError::Other(format!(
                     "Invalid cache policy pass {pass} (configured policies: {}) for {}",
                     self.cache_policies.len(),
-                    artifact.url
+                    diagnostic_location(&artifact.url)
                 )));
             };
             self.fetch_text_per_policy(&artifact, policy)
                 .await
-                .map_err(artifact_error_to_repo_error)
+                .map_err(|error| RepositoryError::Transfer {
+                    pass: Some(pass),
+                    source: Box::new(error),
+                })
         })
     }
 }
@@ -2249,8 +2265,8 @@ fn check_side_artifact_sync(
         Ok(())
     } else {
         Err(ArtifactError::MissingOtherArtifactCheck {
-            main_url: main_url.to_owned(),
-            other_url,
+            main_url: diagnostic_location(main_url),
+            other_url: diagnostic_location(&other_url),
         })
     }
 }
@@ -2286,13 +2302,15 @@ fn check_error_file_sync(
     if valid {
         if has_ref {
             Err(ArtifactError::NotFound {
-                file: url.to_owned(),
+                file: diagnostic_location(url),
                 permanent: Some(true),
+                http_status: None,
             })
         } else {
             Err(ArtifactError::NotFound {
-                file: url.to_owned(),
+                file: diagnostic_location(url),
                 permanent: None,
+                http_status: None,
             })
         }
     } else {

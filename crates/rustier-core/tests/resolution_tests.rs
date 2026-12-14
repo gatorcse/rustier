@@ -8,11 +8,12 @@ use rustier_core::parse::parse_dependency;
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
     Activation, ActivationOs, Artifact, ArtifactFetch, ArtifactSource, ArtifactSourceRef,
-    BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency, DependencyFilterFn,
-    DependencyManagementKey, DependencyManagementValues, LayeredProperties, Module, ModuleName,
-    Organization, Overrides, Profile, Project, PropertyExpr, PropertyValueLookup, Repository,
-    RepositoryError, Resolution, ResolutionInputs, ResolutionProcess, SyncArtifactFetch,
-    TestRepository, project_properties, resolve_properties_map,
+    BomDependency, BoxFuture, Classifier, Configuration, Conflict, Dependency, DependencyError,
+    DependencyFilterFn, DependencyManagementKey, DependencyManagementValues, LayeredProperties,
+    MetadataOperation, Module, ModuleName, Organization, Overrides, Profile, Project, PropertyExpr,
+    PropertyValueLookup, Repository, RepositoryError, RepositoryFailure, Resolution,
+    ResolutionInputs, ResolutionProcess, SyncArtifactFetch, TestRepository, project_properties,
+    resolve_properties_map,
 };
 
 fn mod_(s: &str) -> Module {
@@ -599,7 +600,10 @@ fn not_found() {
     let mut err_cache = HashMap::new();
     err_cache.insert(
         dep.module_version_constraint(),
-        vec!["not found: Not found".to_owned()],
+        vec![
+            RepositoryFailure::from(RepositoryError::NotFound("Not found".into()))
+                .at(build_test_repo().source_match(), Some(0)),
+        ],
     );
     let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
@@ -625,7 +629,10 @@ fn missing_pom() {
         res.errors(),
         vec![(
             (mod_("acme:missing-pom"), vc("1.0.0")),
-            vec!["not found: Not found".to_owned()]
+            vec![
+                RepositoryFailure::from(RepositoryError::NotFound("Not found".into()))
+                    .at(build_test_repo().source_match(), Some(0))
+            ]
         )]
     );
 }
@@ -638,10 +645,13 @@ fn parent_cycle() {
         let errors = res.errors();
         let err_keys: Vec<_> = errors.iter().map(|(k, _)| k.clone()).collect();
         assert_eq!(err_keys, vec![dep.module_version_constraint()]);
-        let messages: Vec<&String> = errors.iter().flat_map(|(_, ms)| ms.iter()).collect();
-        assert_eq!(messages.len(), 1);
-        assert!(messages[0].contains("Cycle in parent POMs"));
-        assert!(messages[0].contains(&mod_(cycle_mod).repr()));
+        let failures = &errors[0].1;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].operation, MetadataOperation::Graph);
+        let RepositoryError::Graph(DependencyError::ParentCycle(chain)) = &failures[0].error else {
+            panic!("Expected a parent cycle");
+        };
+        assert!(chain.iter().any(|(module, _)| module == &mod_(cycle_mod)));
     };
 
     check("acme:self-parent:1.0", "acme:self-parent");
@@ -1577,7 +1587,10 @@ fn property_substituted_invalid_coordinates_are_rejected() {
         assert!(done.is_done());
         let errs = done.errors();
         assert!(!errs.is_empty());
-        assert!(errs[0].1[0].contains("Invalid coordinate"));
+        assert!(matches!(
+            &errs[0].1[0].error,
+            RepositoryError::Graph(DependencyError::InvalidCoordinate(_))
+        ));
     }
 
     // MavenRepository validates coordinates before touching ArtifactFetch.
@@ -1676,11 +1689,11 @@ fn errors_and_dependency_artifacts_non_classpath_order_are_deterministic() {
     let res = res.add_to_error_cache([
         (
             (mod_("com.example:err-z"), vc("1.0")),
-            vec!["missing z".to_owned()],
+            vec!["missing z".into()],
         ),
         (
             (mod_("com.example:err-a"), vc("1.0")),
-            vec!["missing a".to_owned()],
+            vec!["missing a".into()],
         ),
     ]);
 
@@ -1857,7 +1870,7 @@ fn fetch_one_returns_last_pass_errors_on_total_failure() {
     .expect_err("all passes should fail");
 
     assert_eq!(
-        errs,
+        errs.iter().map(|f| f.error.clone()).collect::<Vec<_>>(),
         vec![
             RepositoryError::Other("pass-1 repo1 error".to_owned()),
             RepositoryError::Other("pass-1 repo2 error".to_owned()),
@@ -1956,9 +1969,9 @@ fn fetch_one_latest_integration_discovers_across_repos_and_fetches_pom_multipass
     .expect_err("all POM passes failed");
     assert_eq!(
         errs,
-        vec![
-            RepositoryError::Other(String::new()),
-            RepositoryError::Other("pom pass-1 failed".to_owned()),
+        [
+            RepositoryFailure::from(RepositoryError::Other("pom pass-1 failed".to_owned()))
+                .at(repos[1].source_match(), Some(1))
         ]
     );
 }
@@ -1993,7 +2006,10 @@ fn fetch_one_handles_zero_passes_gracefully() {
     ))
     .expect_err("0 passes should fail gracefully for latest.integration");
     assert_eq!(err_latest.len(), 2);
-    assert!(!err_latest[0].to_string().is_empty());
-    assert_eq!(err_latest[1], RepositoryError::Other(String::new()));
+    assert_eq!(err_latest[0].operation, MetadataOperation::Versions);
+    assert_eq!(err_latest[0].source, Some(repos[1].source_match()));
+    assert_eq!(err_latest[1].operation, MetadataOperation::Project);
+    assert_eq!(err_latest[1].source, Some(repos[0].source_match()));
+    assert_eq!(err_latest[1].pass, None);
     assert!(zero_fetcher.calls().is_empty());
 }

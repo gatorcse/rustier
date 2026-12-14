@@ -3,7 +3,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rustier_core::{Dependency, Module, Resolution};
+use rustier_core::{Dependency, Module, RepositoryFailure, Resolution};
 use rustier_versions::VersionConstraint;
 use thiserror::Error;
 
@@ -15,19 +15,19 @@ use crate::rule::{UnsatisfiableRule, UnsatisfiedRule};
 #[derive(Clone, Error)]
 pub enum ResolutionError {
     #[error("Maximum number of iterations reached")]
-    MaximumIterationReached { resolution: Box<Resolution> },
+    MaximumIterationReached { resolution: Arc<Resolution> },
 
     #[error("{}", format_cant_download(.module, .version_constraint, .per_repository_errors))]
     CantDownloadModule {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         module: Box<Module>,
         version_constraint: Box<VersionConstraint>,
-        per_repository_errors: Vec<String>,
+        per_repository_errors: Vec<RepositoryFailure>,
     },
 
     #[error("{}", print::conflicting_dependencies_error_message(.resolution, .render_module_version.as_ref(), &Colors::get(false)))]
     ConflictingDependencies {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         conflicts: HashSet<Dependency>,
         render_module_version: Option<RenderModuleVersionFn>,
     },
@@ -37,14 +37,14 @@ pub enum ResolutionError {
 
     #[error("{conflict}")]
     UnsatisfiedRule {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         #[source]
         conflict: Box<UnsatisfiedRule>,
     },
 
     #[error("Mirror configuration error: {source}")]
     MirrorError {
-        resolution: Box<Resolution>,
+        resolution: Arc<Resolution>,
         #[source]
         source: MirrorError,
     },
@@ -160,7 +160,7 @@ impl ResolutionError {
 fn format_cant_download(
     module: &Module,
     version_constraint: &VersionConstraint,
-    per_repository_errors: &[String],
+    per_repository_errors: &[RepositoryFailure],
 ) -> String {
     let ver = if version_constraint.as_str().is_empty() {
         "\"\""
@@ -168,15 +168,19 @@ fn format_cant_download(
         version_constraint.as_str()
     };
     let mut out = format!("Error downloading {}:{ver}", module.repr());
-    if !per_repository_errors.is_empty() {
-        out.push('\n');
-        let indented: Vec<String> = per_repository_errors
-            .iter()
-            .map(|e| format!("  {}", e.replace('\n', "\n  ")))
-            .collect();
-        out.push_str(&indented.join("\n"));
-    }
+    append_failures(&mut out, per_repository_errors);
     out
+}
+
+fn append_failures(out: &mut String, failures: &[RepositoryFailure]) {
+    for failure in failures {
+        out.push_str("\n  ");
+        if let Some(source) = &failure.source {
+            out.push_str(source.id.as_str());
+            out.push_str(": ");
+        }
+        out.push_str(&failure.error.diagnostic().replace('\n', "\n  "));
+    }
 }
 
 fn format_several(errors: &[ResolutionError]) -> String {
@@ -380,16 +384,9 @@ impl ParseError {
     }
 }
 
-fn format_versions_lookup(module: &Module, per_repository_errors: &[String]) -> String {
+fn format_versions_lookup(module: &Module, per_repository_errors: &[RepositoryFailure]) -> String {
     let mut out = format!("Error fetching versions for {}", module.repr());
-    if !per_repository_errors.is_empty() {
-        out.push('\n');
-        let indented: Vec<String> = per_repository_errors
-            .iter()
-            .map(|e| format!("  {}", e.replace('\n', "\n  ")))
-            .collect();
-        out.push_str(&indented.join("\n"));
-    }
+    append_failures(&mut out, per_repository_errors);
     out
 }
 
@@ -410,7 +407,7 @@ pub enum Error {
     #[error("{}", format_versions_lookup(.module, .per_repository_errors))]
     VersionsLookup {
         module: Box<Module>,
-        per_repository_errors: Vec<String>,
+        per_repository_errors: Vec<RepositoryFailure>,
     },
     #[error("{0}")]
     Other(String),

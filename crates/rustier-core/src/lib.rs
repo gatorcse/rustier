@@ -57,6 +57,7 @@
 //! ```
 
 mod activation;
+mod artifact_error;
 mod definitions;
 mod dependency;
 mod dependency_set;
@@ -76,6 +77,7 @@ mod versions;
 pub use rustier_versions as versions_lib;
 
 pub use activation::{Activation, ActivationOs, JdkActivation};
+pub use artifact_error::ArtifactError;
 pub use definitions::{
     Artifact, Attributes, Authentication, Classifier, Configuration, Developer, Extension, Info,
     License, Module, ModuleName, Organization, Profile, Project, Publication, Scm, SnapshotVersion,
@@ -85,7 +87,10 @@ pub use dependency::{
     BomDependency, Dependency, DependencyManagementKey, DependencyManagementValues, Overrides,
 };
 pub use dependency_set::DependencySet;
-pub use error::{CoreError, DependencyError, ParseError, PomError, RepositoryError};
+pub use error::{
+    CoreError, DependencyError, MetadataOperation, ParseError, PomError, RepositoryError,
+    RepositoryFailure, SourceId, SourceMatch, diagnostic_location,
+};
 pub use exclusions::{ExclusionData, MinimizedExclusions};
 pub use graph::{
     Conflict, Conflicted, DependencyTreeNode, ReverseModuleTree, ReverseModuleTreeNode,

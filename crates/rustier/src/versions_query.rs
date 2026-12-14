@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use futures_util::future::join_all;
 use rustier_cache::FileCache;
-use rustier_core::{Module, Repository, RepositoryError, Versions as CoreVersions};
+use rustier_core::{
+    MetadataOperation, Module, Repository, RepositoryError, RepositoryFailure, SourceMatch,
+    Versions as CoreVersions,
+};
 use rustier_versions::Version;
 
 #[cfg(feature = "blocking")]
@@ -117,14 +120,25 @@ impl<C: MetadataCache> Versions<C> {
                     .select(module, Lookup::Versions)
                     .map_err(|denied| Error::VersionsLookup {
                         module: Box::new(module.clone()),
-                        per_repository_errors: vec![denied.to_string()],
+                        per_repository_errors: vec![RepositoryFailure::new(
+                            MetadataOperation::Versions,
+                            denied,
+                        )],
                     })?;
             let futs = repos.iter().map(|repo| {
                 let repo = Arc::clone(repo);
                 let cache = &self.cache;
                 async move {
                     let res = repo.fetch_versions(module, cache).await.map(|f| f.versions);
-                    (repo, res)
+                    VersionLookup {
+                        module: module.clone(),
+                        source: repo.source_match(),
+                        repository: repo,
+                        pass: cache
+                            .current_pass()
+                            .or_else(|| res.as_ref().err().and_then(RepositoryError::pass)),
+                        result: res,
+                    }
                 }
             });
             Ok::<_, Error>(join_all(futs).await)
@@ -141,26 +155,48 @@ impl<C: MetadataCache> Versions<C> {
     }
 }
 
-type RepositoryVersions = (Arc<dyn Repository>, Result<CoreVersions, RepositoryError>);
+/// A version listing keyed by module and logical source, including eligible aliases.
+/// The original repository remains available for repository-specific inspection.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct VersionLookup {
+    pub module: Module,
+    pub source: SourceMatch,
+    pub repository: Arc<dyn Repository>,
+    /// Zero-based policy pass when the metadata provider reports one.
+    pub pass: Option<usize>,
+    pub result: Result<CoreVersions, RepositoryError>,
+}
+
+impl fmt::Debug for VersionLookup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VersionLookup")
+            .field("module", &self.module)
+            .field("source", &self.source)
+            .field("pass", &self.pass)
+            .field("result", &self.result)
+            .finish_non_exhaustive()
+    }
+}
 
 /// Per-repository results returned by [`Versions::run`].
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct VersionsResult {
-    results: Vec<RepositoryVersions>,
+    results: Vec<VersionLookup>,
 }
 
 impl VersionsResult {
     /// Per-repository successes and failures in lookup order.
     #[must_use]
-    pub fn results(&self) -> &[RepositoryVersions] {
+    pub fn results(&self) -> &[VersionLookup] {
         &self.results
     }
 
     /// True if at least one lookup ran and none succeeded.
     #[must_use]
     pub fn all_failed(&self) -> bool {
-        !self.results.is_empty() && self.results.iter().all(|(_, result)| result.is_err())
+        !self.results.is_empty() && self.results.iter().all(|lookup| lookup.result.is_err())
     }
 
     /// Merges successful listings. Returns `None` if every lookup failed.
@@ -174,7 +210,7 @@ impl VersionsResult {
         let successful: Vec<&CoreVersions> = self
             .results
             .iter()
-            .filter_map(|(_, r)| r.as_ref().ok())
+            .filter_map(|lookup| lookup.result.as_ref().ok())
             .collect();
         Some(merge_versions(&successful))
     }

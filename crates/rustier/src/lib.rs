@@ -138,7 +138,7 @@ pub use rule::{
     UnsatisfiableRule, UnsatisfiedRule,
 };
 pub use tree::{Tree, TreeRenderOptions};
-pub use versions_query::{Versions, VersionsResult};
+pub use versions_query::{VersionLookup, Versions, VersionsResult};
 
 pub use rustier_cache::{
     CacheLogger, CachePolicy, CertificateInput, ChecksumAlgorithm, FileCache, NopLogger,
@@ -146,9 +146,9 @@ pub use rustier_cache::{
 };
 pub use rustier_core::{
     Artifact, BomDependency, Classifier, Configuration, Conflict, Conflicted, Dependency,
-    DependencyTreeNode, Extension, FetchedVersions, MavenRepository, Module, ModuleName,
-    Organization, Project, Publication, Repository, RepositoryError, Resolution, ResolutionInputs,
-    ReverseModuleTree, Type, Versions as ModuleVersions,
+    DependencyTreeNode, Extension, FetchedVersions, MavenRepository, MetadataOperation, Module,
+    ModuleName, Organization, Project, Publication, Repository, RepositoryError, RepositoryFailure,
+    Resolution, ResolutionInputs, ReverseModuleTree, Type, Versions as ModuleVersions,
 };
 pub use rustier_versions::{
     ConstraintReconciliation, ModuleMatcher, ModuleMatchers, Version, VersionConstraint,

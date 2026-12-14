@@ -394,8 +394,8 @@ async fn equally_named_custom_repositories_remain_independent() {
         .await
         .unwrap();
     assert_eq!(versions.results().len(), 2);
-    assert!(versions.results()[0].1.is_err());
-    assert!(versions.results()[1].1.is_ok());
+    assert!(versions.results()[0].result.is_err());
+    assert!(versions.results()[1].result.is_ok());
 }
 
 #[test]

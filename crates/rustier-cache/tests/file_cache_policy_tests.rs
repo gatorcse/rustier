@@ -26,6 +26,7 @@ enum RemoteState {
 enum ExpectedOutcome {
     Content(&'static str),
     NotFound,
+    OfflineMiss,
     TooOld,
     Forbidden,
 }
@@ -114,8 +115,20 @@ async fn check_matrix(
         }
         ExpectedOutcome::NotFound => {
             assert!(
-                matches!(res, Err(ArtifactError::NotFound { .. })),
+                matches!(
+                    res,
+                    Err(ArtifactError::NotFound {
+                        http_status: Some(404),
+                        ..
+                    })
+                ),
                 "expected NotFound, got {res:?}"
+            );
+        }
+        ExpectedOutcome::OfflineMiss => {
+            assert!(
+                matches!(res, Err(ArtifactError::OfflineMiss { .. })),
+                "expected OfflineMiss, got {res:?}"
             );
         }
         ExpectedOutcome::TooOld => {
@@ -143,7 +156,7 @@ async fn policy_matrix_covers_all_12_policies() {
         LocalState::Absent,
         RemoteState::Same,
         &[],
-        ExpectedOutcome::NotFound,
+        ExpectedOutcome::OfflineMiss,
     )
     .await;
     check_matrix(
@@ -172,7 +185,7 @@ async fn policy_matrix_covers_all_12_policies() {
         LocalState::Absent,
         RemoteState::Same,
         &[],
-        ExpectedOutcome::NotFound,
+        ExpectedOutcome::OfflineMiss,
     )
     .await;
     check_matrix(
@@ -211,7 +224,7 @@ async fn policy_matrix_covers_all_12_policies() {
         LocalState::Absent,
         RemoteState::Same,
         &[],
-        ExpectedOutcome::NotFound,
+        ExpectedOutcome::OfflineMiss,
     )
     .await;
     check_matrix(
@@ -258,7 +271,7 @@ async fn policy_matrix_covers_all_12_policies() {
         LocalState::Absent,
         RemoteState::Same,
         &[],
-        ExpectedOutcome::NotFound,
+        ExpectedOutcome::OfflineMiss,
     )
     .await;
     check_matrix(
@@ -477,7 +490,7 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
     assert_eq!(custom_cache.cache_policies(), custom_policies.as_slice());
     assert_eq!(custom_cache.fetch_passes(), 2);
 
-    // 1. Local miss under LocalOnly -> NotFound { permanent: None }
+    // 1. Local miss under LocalOnly -> OfflineMiss
     let ok_url = format!("{}/repo/ok.pom", server.base_url);
     let mut ok_art = Artifact::new(&ok_url);
     ok_art.changing = true;
@@ -486,14 +499,8 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
         .await
         .expect_err("expected local miss");
     assert!(
-        matches!(
-            err_local_miss,
-            ArtifactError::NotFound {
-                permanent: None,
-                ..
-            }
-        ),
-        "expected NotFound {{ permanent: None }}, got {err_local_miss:?}"
+        matches!(err_local_miss, ArtifactError::OfflineMiss { .. }),
+        "expected OfflineMiss, got {err_local_miss:?}"
     );
     assert!(server.requests().is_empty());
 
@@ -566,13 +573,7 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
         .fetch_text_per_policy(&links_art, CachePolicy::LocalOnly)
         .await
         .expect_err("expected local miss before download");
-    assert!(matches!(
-        err_links_local,
-        ArtifactError::NotFound {
-            permanent: None,
-            ..
-        }
-    ));
+    assert!(matches!(err_links_local, ArtifactError::OfflineMiss { .. }));
 
     let links_text = cache
         .fetch_text_per_policy(&links_art, CachePolicy::FetchMissing)
@@ -580,7 +581,7 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
         .expect("/.links fetch should parse directory listing");
     assert_eq!(links_text, "1.0/\n2.0/");
 
-    // Cached directory entry without a `.directory` file maps to NotFound { permanent: None }.
+    // Cached directory entry without a `.directory` file maps to OfflineMiss.
     let raw_dir_url = format!("{}/repo/raw-dir", server.base_url);
     let raw_dir_path = cache.local_file(&raw_dir_url, None).unwrap();
     std::fs::create_dir_all(&raw_dir_path).unwrap();
@@ -589,14 +590,8 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
         .await
         .expect_err("missing .directory should error");
     assert!(
-        matches!(
-            err_missing_dot_dir,
-            ArtifactError::NotFound {
-                permanent: None,
-                ..
-            }
-        ),
-        "expected NotFound {{ permanent: None }}, got {err_missing_dot_dir:?}"
+        matches!(err_missing_dot_dir, ArtifactError::OfflineMiss { .. }),
+        "expected OfflineMiss, got {err_missing_dot_dir:?}"
     );
 
     // 6. Local file:// directory with /.links
@@ -640,4 +635,51 @@ async fn cache_policies_and_fetch_text_per_policy_preserve_typed_errors_and_link
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn metadata_transfers_preserve_policy_and_status_without_url_credentials() {
+    let server = MockServer::start(|request| match request.path.as_str() {
+        "/busy.pom" => MockResponse::status(503, "busy").with_header("Retry-After", "1"),
+        "/missing.pom" => MockResponse::not_found(),
+        _ => MockResponse::status(403, "forbidden"),
+    })
+    .await;
+    let tmp = tempfile::tempdir().unwrap();
+    let cache = FileCache::with_location(tmp.path().join("cache"))
+        .with_checksums([])
+        .with_retry(0)
+        .with_cache_policies(vec![CachePolicy::LocalOnly, CachePolicy::FetchMissing]);
+    let pom = Artifact::new(format!("{}/app.pom?token=secret", server.base_url));
+    let cold = cache.fetch_pass(0, pom.clone()).await.unwrap_err();
+    assert_eq!(cold.pass(), Some(0));
+    assert!(cold.transfer().unwrap().is_offline_miss());
+    assert!(!cold.transfer().unwrap().is_not_found());
+    assert!(!cold.diagnostic().contains("secret"));
+    assert!(server.requests().is_empty());
+    let denied = cache.fetch(pom).await.unwrap_err();
+    assert_eq!(denied.pass(), Some(1));
+    assert_eq!(denied.transfer().unwrap().http_status(), Some(403));
+    assert!(!format!("{denied:?}").contains("secret"));
+
+    let missing = cache
+        .fetch(Artifact::new(format!("{}/missing.pom", server.base_url)))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.pass(), Some(1));
+    let missing = missing.transfer().unwrap();
+    assert!(missing.is_not_found());
+    assert!(!missing.is_offline_miss());
+    assert_eq!(missing.http_status(), Some(404));
+
+    let busy = cache
+        .fetch(Artifact::new(format!("{}/busy.pom", server.base_url)))
+        .await
+        .unwrap_err();
+    assert_eq!(busy.pass(), Some(1));
+    assert!(
+        matches!(busy.transfer(), Some(ArtifactError::InternalServerError {
+        response_code: 503, retry_after: Some(delay), ..
+    }) if *delay == Duration::from_secs(1))
+    );
 }
