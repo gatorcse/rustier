@@ -10,7 +10,7 @@ use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
     ActivationOs, Artifact, ArtifactFetch, BoxFuture, Classifier, Configuration, Conflict,
     Dependency, DependencyMapFn, Module, ModuleName, Organization, Publication, Repository,
-    RepositoryError, Resolution, ResolutionProcess, Type, override_full_suffix,
+    RepositoryError, Resolution, ResolutionInputs, ResolutionProcess, Type, override_full_suffix,
     override_scala_module,
 };
 
@@ -141,7 +141,7 @@ fn resolve_with_opts(deps: Vec<Dependency>, opts: &ResolveOpts) -> Resolution {
             .collect::<BTreeMap<String, bool>>()
     });
 
-    let res = Resolution::new()
+    let res = ResolutionInputs::new()
         .with_root_dependencies(deps)
         .with_user_activations(user_activations)
         .with_map_dependencies(opts.map_dependencies.clone())
@@ -165,9 +165,9 @@ fn resolve_with_opts(deps: Vec<Dependency>, opts: &ResolveOpts) -> Resolution {
         done.errors()
     );
     assert!(
-        done.conflicts.is_empty(),
+        done.conflicts().is_empty(),
         "Unexpected resolution conflicts: {:?}",
-        done.conflicts
+        done.conflicts()
     );
     assert!(done.is_done(), "Resolution did not reach fixpoint");
     done
@@ -359,7 +359,7 @@ fn logback() {
         .clear_caches()
         .clear_dependency_overrides();
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -379,7 +379,7 @@ fn asm() {
         .clear_caches()
         .clear_dependency_overrides();
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies(
             [
@@ -403,7 +403,7 @@ fn joda_version_interval() {
         .1;
     assert_eq!(proj.version.as_str(), "2.8");
 
-    let expected = Resolution::new()
+    let expected = ResolutionInputs::new()
         .with_root_dependencies(vec![dep.clone()])
         .with_dependencies([dep.with_default_configuration()].into());
     assert_eq!(res0.clear_caches(), expected);

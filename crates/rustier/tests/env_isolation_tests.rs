@@ -240,9 +240,9 @@ async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_u
             .resolution_params()
             .use_system_jdk_version()
     );
-    let replaced_init = replaced_resolve.initial_resolution();
-    assert_eq!(replaced_init.os_info, ActivationOs::empty());
-    assert!(replaced_init.jdk_version.is_none());
+    let replaced_init = replaced_resolve.inputs();
+    assert_eq!(replaced_init.os_info(), &ActivationOs::empty());
+    assert!(replaced_init.jdk_version().is_none());
     let replaced_res = replaced_resolve
         .with_repositories(vec![Arc::clone(&repo)])
         .add_dependencies([dep_("com.example:app:1.0.0")])
@@ -269,9 +269,9 @@ async fn with_cache_constructors_ignore_hostile_env_and_keep_standalone_params_u
     assert!(resolve.mirrors().is_empty());
     assert!(!resolve.resolution_params().use_system_os_info());
     assert!(!resolve.resolution_params().use_system_jdk_version());
-    let init_res = resolve.initial_resolution();
-    assert_eq!(init_res.os_info, ActivationOs::empty());
-    assert!(init_res.jdk_version.is_none());
+    let init_res = resolve.inputs();
+    assert_eq!(init_res.os_info(), &ActivationOs::empty());
+    assert!(init_res.jdk_version().is_none());
     assert!(resolve.all_mirrors().unwrap().is_empty());
 
     let versions = Versions::with_cache(cache.clone());
@@ -384,9 +384,9 @@ async fn new_constructors_read_env_vars_and_system_activation() {
     assert_eq!(resolve.mirror_conf_files().len(), 1);
     assert!(resolve.resolution_params().use_system_os_info());
     assert!(resolve.resolution_params().use_system_jdk_version());
-    let init_res = resolve.initial_resolution();
-    assert_eq!(init_res.os_info, system_os_info());
-    assert_eq!(init_res.jdk_version, Some(Version::new("17.0.5")));
+    let init_res = resolve.inputs();
+    assert_eq!(init_res.os_info(), &system_os_info());
+    assert_eq!(init_res.jdk_version(), Some(&Version::new("17.0.5")));
 
     let res = resolve
         .add_dependencies([dep_("com.example:app:1.0.0")])

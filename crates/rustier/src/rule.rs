@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::str::FromStr;
 
-use rustier_core::{Conflict, Conflicted, Dependency, Module, Resolution};
+use rustier_core::{Conflict, Conflicted, Dependency, Module, Resolution, ResolutionProcess};
 use rustier_versions::{ModuleMatcher, ModuleMatchers, Version, VersionConstraint};
 
 use crate::error::{ParseError, ResolutionError};
@@ -39,12 +39,12 @@ impl Rule {
         }
     }
 
-    /// Attempts to update `resolution` to satisfy `conflict`.
+    /// Creates an isolated retry with the force decisions needed to satisfy `conflict`.
     pub fn try_resolve(
         &self,
         resolution: &Resolution,
         conflict: &UnsatisfiedRule,
-    ) -> Result<Resolution, Box<UnsatisfiableRule>> {
+    ) -> Result<ResolutionProcess, Box<UnsatisfiableRule>> {
         match self {
             Self::AlwaysFail(r) => r.try_resolve(resolution, conflict),
             Self::Strict(r) => r.try_resolve(resolution, conflict),
@@ -98,7 +98,7 @@ impl Rule {
 pub enum RuleOutcome {
     Satisfied,
     Warned(UnsatisfiedRule),
-    Retry(Box<Resolution>),
+    Retry(Box<ResolutionProcess>),
 }
 
 /// Test rule that always fails (`coursier.params.rule.AlwaysFail`).
@@ -122,9 +122,9 @@ impl AlwaysFail {
         &self,
         resolution: &Resolution,
         conflict: &UnsatisfiedRule,
-    ) -> Result<Resolution, Box<UnsatisfiableRule>> {
+    ) -> Result<ResolutionProcess, Box<UnsatisfiableRule>> {
         if self.do_try_resolve {
-            Ok(resolution.clone())
+            Ok(ResolutionProcess::retry(resolution, []))
         } else {
             Err(Box::new(UnsatisfiableRule::NopityNope {
                 resolution: Box::new(resolution.clone()),
@@ -197,7 +197,7 @@ impl Strict {
                 let c = conflicted.conflict();
                 let ignore = self.ignore_if_forced_version
                     && resolution
-                        .force_versions
+                        .force_versions()
                         .get(&c.module)
                         .is_some_and(|forced| {
                             let validate_interval = forced.interval().contains(&c.version);
@@ -245,7 +245,7 @@ impl Strict {
         &self,
         resolution: &Resolution,
         conflict: &UnsatisfiedRule,
-    ) -> Result<Resolution, Box<UnsatisfiableRule>> {
+    ) -> Result<ResolutionProcess, Box<UnsatisfiableRule>> {
         Err(Box::new(UnsatisfiableRule::StrictUnsatisfiable {
             resolution: Box::new(resolution.clone()),
             rule: self.clone(),
@@ -336,7 +336,7 @@ impl SameVersion {
         let mut modules = BTreeSet::new();
         let mut versions = HashSet::new();
 
-        for dep in resolution.dependency_set.set() {
+        for dep in resolution.dependencies() {
             if self.matches_module(&dep.module)
                 && let Some(ver) = retained.get(&dep.module)
             {
@@ -360,10 +360,10 @@ impl SameVersion {
         &self,
         resolution: &Resolution,
         conflict: &UnsatisfiedRule,
-    ) -> Result<Resolution, Box<UnsatisfiableRule>> {
+    ) -> Result<ResolutionProcess, Box<UnsatisfiableRule>> {
         let retained = resolution.retained_versions_loose();
         let mut versions: Vec<Version> = Vec::new();
-        for dep in resolution.dependency_set.set() {
+        for dep in resolution.dependencies() {
             if self.matches_module(&dep.module)
                 && let Some(ver) = retained.get(&dep.module)
             {
@@ -372,7 +372,7 @@ impl SameVersion {
         }
 
         let Some(selected_version) = versions.into_iter().max() else {
-            return Ok(resolution.clone());
+            return Ok(ResolutionProcess::retry(resolution, []));
         };
         let selected_constraint = VersionConstraint::from_version(selected_version.clone());
 
@@ -390,19 +390,19 @@ impl SameVersion {
         };
 
         let cant_force: BTreeSet<Module> = resolution
-            .force_versions
+            .force_versions()
             .iter()
             .filter(|(m, vc)| conflict_modules.contains(*m) && *vc != &selected_constraint)
             .map(|(m, _)| m.clone())
             .collect();
 
         if cant_force.is_empty() {
-            let mut next = resolution.clone();
-            for m in conflict_modules {
-                next.force_versions
-                    .insert(m.clone(), selected_constraint.clone());
-            }
-            Ok(next)
+            Ok(ResolutionProcess::retry(
+                resolution,
+                conflict_modules
+                    .iter()
+                    .map(|m| (m.clone(), selected_constraint.clone())),
+            ))
         } else {
             Err(Box::new(UnsatisfiableRule::CantForceSameVersion {
                 resolution: Box::new(resolution.clone()),
@@ -441,7 +441,7 @@ impl DontBumpRootDependencies {
         let retained = resolution.retained_versions_loose();
         let mut bumped: Vec<(Dependency, String)> = Vec::new();
 
-        for root_dep in &resolution.root_dependencies {
+        for root_dep in resolution.root_dependencies() {
             if root_dep.version_constraint.as_str().is_empty()
                 || !self.matchers.matches_with_attributes(
                     root_dep.module.organization.as_str(),
@@ -477,7 +477,7 @@ impl DontBumpRootDependencies {
         &self,
         resolution: &Resolution,
         conflict: &UnsatisfiedRule,
-    ) -> Result<Resolution, Box<UnsatisfiableRule>> {
+    ) -> Result<ResolutionProcess, Box<UnsatisfiableRule>> {
         let bumped = match conflict {
             UnsatisfiedRule::BumpedRootDependencies {
                 bumped_root_dependencies,
@@ -501,18 +501,14 @@ impl DontBumpRootDependencies {
         }
 
         let cant_force: BTreeMap<Module, VersionConstraint> = resolution
-            .force_versions
+            .force_versions()
             .iter()
             .filter(|(m, vc)| modules.get(*m).is_some_and(|want| want != *vc))
             .map(|(m, vc)| (m.clone(), vc.clone()))
             .collect();
 
         if cant_force.is_empty() {
-            let mut next = resolution.clone();
-            for (m, vc) in modules {
-                next.force_versions.insert(m, vc);
-            }
-            Ok(next)
+            Ok(ResolutionProcess::retry(resolution, modules))
         } else {
             Err(Box::new(
                 UnsatisfiableRule::CantForceRootDependencyVersions {

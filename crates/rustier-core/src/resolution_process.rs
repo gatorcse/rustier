@@ -7,7 +7,7 @@ use rustier_versions::{Latest, Version, VersionConstraint};
 use crate::definitions::{Artifact, Module, Project};
 use crate::error::RepositoryError;
 use crate::repository::{ArtifactFetch, ArtifactSourceRef, BoxFuture, Repository, block_on_ready};
-use crate::resolution::{ModuleVersionConstraint, Resolution};
+use crate::resolution::{ModuleVersionConstraint, Resolution, ResolutionInputs};
 
 /// Default iteration cap for [`ResolutionProcess::run_async`] and [`ResolutionProcess::run_sync`].
 pub const DEFAULT_MAX_ITERATIONS: usize = 100;
@@ -20,7 +20,12 @@ pub type FetchResult = Vec<(
 
 /// Step-by-step sans-IO resolution state machine.
 #[derive(Clone, Debug)]
-pub enum ResolutionProcess {
+pub struct ResolutionProcess(Step);
+
+// Keep the pending projects and the graph they belong to together. Callers
+// drive transitions through next_with_results and advance.
+#[derive(Clone, Debug)]
+enum Step {
     /// Resolution reached a fixpoint (either clean or with recorded errors/conflicts).
     Done(Resolution),
     /// Metadata for `missing` modules must be fetched before continuing.
@@ -34,50 +39,77 @@ pub enum ResolutionProcess {
 }
 
 impl ResolutionProcess {
-    /// Starts a [`ResolutionProcess`] from `resolution`, fast-forwarding any work
-    /// that does not require fetching missing metadata.
+    /// Starts a fresh solve from the supplied inputs. No metadata I/O is performed here.
     #[must_use]
-    pub fn new(resolution: Resolution) -> Self {
-        let resolution0 = resolution.next_if_no_missing();
-        let mut missing: Vec<ModuleVersionConstraint> =
-            resolution0.missing_from_cache().into_iter().collect();
+    pub fn new(inputs: ResolutionInputs) -> Self {
+        Self::advance_graph(Resolution::empty(inputs))
+    }
+
+    /// Starts a new attempt for a rule with additional force decisions.
+    /// Reuse the same metadata provider to share raw I/O across attempts.
+    #[must_use]
+    pub fn retry(
+        previous: &Resolution,
+        forces: impl IntoIterator<Item = ModuleVersionConstraint>,
+    ) -> Self {
+        Self::advance_graph(previous.retry(forces))
+    }
+
+    fn advance_graph(resolution: Resolution) -> Self {
+        let current = resolution.next_if_no_missing();
+        let mut missing: Vec<_> = current.missing_from_cache().into_iter().collect();
         if missing.is_empty() {
-            Self::Done(resolution0)
+            Self(Step::Done(current))
         } else {
             missing.sort_by(|(m1, v1), (m2, v2)| {
                 m1.cmp(m2).then_with(|| v1.as_str().cmp(v2.as_str()))
             });
-            Self::Missing {
+            Self(Step::Missing {
                 missing,
-                current: resolution0,
+                current,
                 pending: Vec::new(),
-            }
+            })
         }
     }
 
-    /// Returns the current [`Resolution`] snapshot.
+    /// Returns the current graph for inspection, including partial results.
     #[must_use]
     pub fn current(&self) -> &Resolution {
-        match self {
-            Self::Done(r) | Self::Continue(r) | Self::Missing { current: r, .. } => r,
+        match &self.0 {
+            Step::Done(r) | Step::Continue(r) | Step::Missing { current: r, .. } => r,
         }
     }
 
-    /// Feeds fetched metadata `results` into a [`ResolutionProcess::Missing`] state,
-    /// returning either the next [`ResolutionProcess::Missing`] (for missing parent POMs
-    /// or imported BOMs) or [`ResolutionProcess::Continue`].
+    /// Returns whether the solver has reached a fixpoint, possibly with errors.
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        matches!(self.0, Step::Done(_))
+    }
+
+    /// Ordered metadata requests awaiting [`Self::next_with_results`]. When
+    /// empty and not done, call [`Self::advance`] to perform pure solver work.
+    #[must_use]
+    pub fn missing(&self) -> &[ModuleVersionConstraint] {
+        match &self.0 {
+            Step::Missing { missing, .. } => missing,
+            _ => &[],
+        }
+    }
+
+    /// Feeds fetched metadata to the current request, including parent and BOM lookups.
     #[must_use]
     pub fn next_with_results(self, results: FetchResult) -> Self {
-        let (current, pending) = match self {
-            Self::Missing {
-                current, pending, ..
-            } => (current, pending),
-            other => return other,
+        let Step::Missing {
+            mut current,
+            pending,
+            ..
+        } = self.0
+        else {
+            return self;
         };
 
-        let mut errors: Vec<(ModuleVersionConstraint, Vec<String>)> = Vec::new();
-        let mut successes: Vec<(ModuleVersionConstraint, (ArtifactSourceRef, Project))> = pending;
-
+        let mut errors = Vec::new();
+        let mut successes = pending;
         for (mod_ver, outcome) in results {
             match outcome {
                 Ok(found) => successes.push((mod_ver, found)),
@@ -87,20 +119,17 @@ impl ResolutionProcess {
             }
         }
 
-        let mut current0 = current;
-        current0.add_to_error_cache_mut(errors);
-        add_ready_loop(current0, successes)
+        current.add_to_error_cache_mut(errors);
+        Self(add_ready_loop(current, successes))
     }
 
-    /// Advances [`ResolutionProcess::Continue`] states until reaching [`Done`](Self::Done)
-    /// or [`Missing`](Self::Missing).
+    /// Runs pure transitions until done or waiting for metadata.
     #[must_use]
     pub fn advance(self) -> Self {
-        let mut state = self;
-        while let Self::Continue(res) = state {
-            state = Self::new(res);
+        match self.0 {
+            Step::Continue(res) => Self::advance_graph(res),
+            _ => self,
         }
-        state
     }
 
     /// Drives the resolution process to completion using an asynchronous metadata batch fetcher.
@@ -110,21 +139,18 @@ impl ResolutionProcess {
         Fut: Future<Output = FetchResult>,
     {
         let mut state = self;
-        let mut remaining = max_iterations;
-        loop {
-            if remaining == 0 {
-                return state.current().clone();
-            }
-            remaining -= 1;
-
-            match state {
-                Self::Done(res) => return res,
-                Self::Continue(res) => state = Self::new(res).advance(),
-                Self::Missing { ref missing, .. } => {
+        for _ in 0..max_iterations {
+            match state.0 {
+                Step::Done(res) => return res,
+                Step::Continue(res) => state = Self::advance_graph(res),
+                Step::Missing { ref missing, .. } => {
                     let results = fetch_all_async(missing, &mut fetch).await;
                     state = state.next_with_results(results);
                 }
             }
+        }
+        match state.0 {
+            Step::Done(r) | Step::Continue(r) | Step::Missing { current: r, .. } => r,
         }
     }
 
@@ -311,16 +337,16 @@ async fn fetch_one_latest_integration(
 fn add_ready_loop(
     mut res: Resolution,
     successes: Vec<(ModuleVersionConstraint, (ArtifactSourceRef, Project))>,
-) -> ResolutionProcess {
+) -> Step {
     loop {
         let remaining_successes: Vec<_> = successes
             .iter()
-            .filter(|(mod_ver, _)| !res.project_cache.contains_key(mod_ver))
+            .filter(|(mod_ver, _)| !res.project_cache().contains_key(mod_ver))
             .cloned()
             .collect();
 
         if remaining_successes.is_empty() {
-            return ResolutionProcess::Continue(res);
+            return Step::Continue(res);
         }
 
         let dep_mgmt_missing0: Vec<_> = remaining_successes
@@ -364,7 +390,7 @@ fn add_ready_loop(
         let mut missing_vec: Vec<ModuleVersionConstraint> = dep_mgmt_missing.into_iter().collect();
         missing_vec
             .sort_by(|(m1, v1), (m2, v2)| m1.cmp(m2).then_with(|| v1.as_str().cmp(v2.as_str())));
-        return ResolutionProcess::Missing {
+        return Step::Missing {
             missing: missing_vec,
             current: res,
             pending: remaining_successes,

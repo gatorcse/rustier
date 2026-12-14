@@ -270,7 +270,7 @@ pub fn dependency_tree(resolution: &Resolution, options: &TreeOptions) -> String
         let roots0 = options
             .roots
             .as_deref()
-            .unwrap_or(&resolution.root_dependencies);
+            .unwrap_or(resolution.root_dependencies());
         let t = DependencyTreeNode::roots_from(resolution, roots0, options.print_exclusions);
         let retained_map = resolution.retained_versions_loose();
         let tree = Tree::new(t, |node: &DependencyTreeNode| {
@@ -411,7 +411,7 @@ pub fn conflicting_dependencies_error_message(
     };
 
     let mut roots: Vec<Module> = resolution
-        .conflicts
+        .conflicts()
         .iter()
         .map(|d| d.module.clone())
         .collect::<HashSet<_>>()
