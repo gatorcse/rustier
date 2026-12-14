@@ -1,9 +1,26 @@
-#![deny(unnameable_types)]
+#![deny(unnameable_types, unreachable_pub)]
 
 //! High-level async Maven dependency resolution and artifact fetching library
 //! ported from Coursier (`Versions`, `Resolve`, `Fetch`, `Artifacts`).
 //!
 //! Start with [`Resolver`] to share caches and repository settings across independent requests.
+//!
+//! # Choosing imports
+//!
+//! Import the operation builders, results and domain types from `rustier`. For example,
+//! [`FetchResult`] carries a [`Resolution`] and an [`ArtifactsResult`]. Download
+//! outcomes are available through [`ArtifactRecord`] and [`FileOutcome`].
+//! For callbacks, store [`ExtraArtifactsFn`], [`TransformArtifactsFn`],
+//! [`TreeChildrenFn`] or [`RenderModuleVersionFn`] alongside the builder.
+//!
+//! For advanced integrations use the public modules below.
+//!
+//! - [`routing`] for logical source identities and selection policy.
+//! - [`core`] for the Maven model, dependency filters and [`core::ResolutionProcess`].
+//!   A [`BatchFetcher`] returns [`core::FetchResult`], the solver's metadata batch.
+//!   [`FetchResult`] at the crate root is the high-level download result.
+//! - [`cache`] for transfer errors, credentials, throttling and transport options.
+//! - [`versions`] for version parsing, intervals and reconciliation.
 //!
 //! # Deterministic vs. Process Environment Builders
 //!
@@ -137,7 +154,7 @@ pub use rule::{
     AlwaysFail, DontBumpRootDependencies, Rule, RuleOutcome, RuleResolution, SameVersion, Strict,
     UnsatisfiableRule, UnsatisfiedRule,
 };
-pub use tree::{Tree, TreeRenderOptions};
+pub use tree::{Tree, TreeChildrenFn, TreeRenderOptions};
 pub use versions_query::{VersionLookup, Versions, VersionsResult};
 
 pub use rustier_cache::{

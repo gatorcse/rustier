@@ -134,6 +134,10 @@ pub(crate) fn with_structure_lock<T>(
 
 /// Async wrapper around `with_structure_lock` that runs the blocking lock acquisition and
 /// closure on Tokio's blocking thread pool.
+#[cfg_attr(
+    not(any(test, feature = "test-util")),
+    expect(unreachable_pub, reason = "Only re-exported through test_util")
+)]
 pub async fn with_structure_lock_async<T, F>(cache_dir: PathBuf, f: F) -> Result<T, ArtifactError>
 where
     T: Send + 'static,
@@ -208,6 +212,10 @@ fn acquire_structure_lock_file_once(cache_dir: &Path) -> Result<File, ArtifactEr
 /// Exclusive cross-process OS lock guard over `<target>.lock`, unlinking the lock file under the
 /// cache structure lock before releasing its OS lock.
 #[derive(Debug)]
+#[cfg_attr(
+    not(any(test, feature = "test-util")),
+    expect(unreachable_pub, reason = "Only re-exported through test_util")
+)]
 pub struct FileLockGuard {
     cache_dir: PathBuf,
     lock_key: PathBuf,
@@ -271,6 +279,10 @@ impl FileLockGuard {
     }
 
     /// Releases `<target>.lock` on Tokio's blocking thread pool.
+    #[cfg_attr(
+        not(any(test, feature = "test-util")),
+        expect(unreachable_pub, reason = "Only re-exported through test_util")
+    )]
     pub async fn release(mut self) {
         let Some(cleanup) = self.take_cleanup() else {
             return;

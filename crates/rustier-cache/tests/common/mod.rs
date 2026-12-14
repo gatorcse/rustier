@@ -19,14 +19,14 @@ use rustier_cache::CacheLogger;
 use rustier_core::Artifact;
 
 #[derive(Clone, Debug)]
-pub struct RecordedRequest {
-    pub method: String,
-    pub path: String,
-    pub headers: BTreeMap<String, String>,
+pub(crate) struct RecordedRequest {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    pub(crate) headers: BTreeMap<String, String>,
 }
 
 impl RecordedRequest {
-    pub fn header(&self, name: &str) -> Option<&str> {
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .get(&name.to_ascii_lowercase())
             .map(String::as_str)
@@ -34,7 +34,7 @@ impl RecordedRequest {
 }
 
 #[derive(Clone, Debug)]
-pub enum MockResponse {
+pub(crate) enum MockResponse {
     Full {
         status: u16,
         headers: Vec<(String, String)>,
@@ -45,7 +45,7 @@ pub enum MockResponse {
 }
 
 impl MockResponse {
-    pub fn ok(body: impl Into<Vec<u8>>) -> Self {
+    pub(crate) fn ok(body: impl Into<Vec<u8>>) -> Self {
         Self::Full {
             status: 200,
             headers: Vec::new(),
@@ -54,7 +54,7 @@ impl MockResponse {
         }
     }
 
-    pub fn not_found() -> Self {
+    pub(crate) fn not_found() -> Self {
         Self::Full {
             status: 404,
             headers: Vec::new(),
@@ -63,7 +63,7 @@ impl MockResponse {
         }
     }
 
-    pub fn status(status: u16, body: impl Into<Vec<u8>>) -> Self {
+    pub(crate) fn status(status: u16, body: impl Into<Vec<u8>>) -> Self {
         Self::Full {
             status,
             headers: Vec::new(),
@@ -72,21 +72,21 @@ impl MockResponse {
         }
     }
 
-    pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+    pub(crate) fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         if let Self::Full { headers, .. } = &mut self {
             headers.push((name.into(), value.into()));
         }
         self
     }
 
-    pub fn with_delay(mut self, delay: Duration) -> Self {
+    pub(crate) fn with_delay(mut self, delay: Duration) -> Self {
         if let Self::Full { delay: d, .. } = &mut self {
             *d = Some(delay);
         }
         self
     }
 
-    pub fn truncated_chunked(body: &[u8], truncate_at: usize) -> Self {
+    pub(crate) fn truncated_chunked(body: &[u8], truncate_at: usize) -> Self {
         let prefix = &body[..truncate_at.min(body.len())];
         let mut raw = Vec::new();
         raw.extend_from_slice(
@@ -99,7 +99,7 @@ impl MockResponse {
         Self::RawBytes(raw)
     }
 
-    pub fn partial_content(full_body: &[u8], start: usize) -> Self {
+    pub(crate) fn partial_content(full_body: &[u8], start: usize) -> Self {
         let slice = &full_body[start.min(full_body.len())..];
         let end = full_body.len().saturating_sub(1);
         let content_range = format!("bytes {start}-{end}/{}", full_body.len());
@@ -112,14 +112,14 @@ impl MockResponse {
     }
 }
 
-pub struct MockServer {
-    pub base_url: String,
+pub(crate) struct MockServer {
+    pub(crate) base_url: String,
     log: Arc<Mutex<Vec<RecordedRequest>>>,
     task: JoinHandle<()>,
 }
 
 impl MockServer {
-    pub async fn start<F>(handler: F) -> Self
+    pub(crate) async fn start<F>(handler: F) -> Self
     where
         F: Fn(&RecordedRequest) -> MockResponse + Send + Sync + 'static,
     {
@@ -225,22 +225,22 @@ impl MockServer {
         }
     }
 
-    pub fn requests(&self) -> Vec<RecordedRequest> {
+    pub(crate) fn requests(&self) -> Vec<RecordedRequest> {
         self.log.lock().unwrap().clone()
     }
 
-    pub fn methods(&self) -> Vec<String> {
+    pub(crate) fn methods(&self) -> Vec<String> {
         self.requests().into_iter().map(|r| r.method).collect()
     }
 
-    pub fn count(&self, method: &str, path: &str) -> usize {
+    pub(crate) fn count(&self, method: &str, path: &str) -> usize {
         self.requests()
             .iter()
             .filter(|r| r.method == method && r.path == path)
             .count()
     }
 
-    pub fn reset(&self) {
+    pub(crate) fn reset(&self) {
         self.log.lock().unwrap().clear();
     }
 }
@@ -273,12 +273,12 @@ fn status_reason(code: u16) -> &'static str {
 }
 
 #[derive(Default, Debug)]
-pub struct RecordingLogger {
-    pub removed_urls: Mutex<Vec<String>>,
-    pub watched_urls: Mutex<Vec<String>>,
-    pub found_locally: Mutex<Vec<String>>,
-    pub checking_updates: Mutex<Vec<String>>,
-    pub rate_limited: Mutex<Vec<(String, Duration)>>,
+pub(crate) struct RecordingLogger {
+    pub(crate) removed_urls: Mutex<Vec<String>>,
+    pub(crate) watched_urls: Mutex<Vec<String>>,
+    pub(crate) found_locally: Mutex<Vec<String>>,
+    pub(crate) checking_updates: Mutex<Vec<String>>,
+    pub(crate) rate_limited: Mutex<Vec<(String, Duration)>>,
 }
 
 impl CacheLogger for RecordingLogger {
@@ -316,25 +316,25 @@ impl CacheLogger for RecordingLogger {
     }
 }
 
-pub fn sha1_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha1_hex(bytes: &[u8]) -> String {
     rustier_cache::digest_hex(&Sha1::digest(bytes))
 }
 
-pub fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     rustier_cache::digest_hex(&Sha256::digest(bytes))
 }
 
-pub fn md5_hex(bytes: &[u8]) -> String {
+pub(crate) fn md5_hex(bytes: &[u8]) -> String {
     rustier_cache::digest_hex(&Md5::digest(bytes))
 }
 
-pub fn gzip_bytes(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn gzip_bytes(bytes: &[u8]) -> Vec<u8> {
     let mut enc = GzEncoder::new(Vec::new(), Compression::default());
     enc.write_all(bytes).unwrap();
     enc.finish().unwrap()
 }
 
-pub fn dir_layout(dir: &Path) -> Vec<String> {
+pub(crate) fn dir_layout(dir: &Path) -> Vec<String> {
     if !dir.exists() {
         return Vec::new();
     }
