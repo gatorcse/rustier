@@ -177,3 +177,24 @@ fn repository_inputs_and_mirror_precedence_are_consistent() {
             .is_empty()
     );
 }
+
+#[test]
+fn customizing_environment_defaults_preserves_activation_inputs() {
+    let env = rustier::CoursierEnv::from_env();
+    let resolver = env
+        .resolver()
+        .map_resolution_params(|p| p.with_keep_optional_dependencies(true));
+    let resolve = resolver.resolve([]);
+    let fetch = resolver.fetch([]);
+    for params in [
+        resolver.resolution_params(),
+        resolve.resolution_params(),
+        fetch.resolution_params(),
+    ] {
+        assert_eq!(params.os_info(), Some(env.os_info()));
+        assert_eq!(params.jdk_version(), env.jdk_version());
+        assert!(params.keep_optional_dependencies());
+        assert!(!params.use_system_os_info());
+        assert!(!params.use_system_jdk_version());
+    }
+}

@@ -81,7 +81,24 @@ impl<MC: MetadataCache, AC: Cache> Resolver<MC, AC> {
 
     crate::repositories::repository_methods!();
 
-    /// Sets the resolution defaults, including profile, platform and JDK inputs.
+    /// Returns the defaults inherited by new resolution and fetch requests.
+    #[must_use]
+    pub fn resolution_params(&self) -> &ResolutionParams {
+        &self.params
+    }
+
+    /// Modifies the existing defaults, retaining any unchanged OS and JDK settings.
+    #[must_use]
+    pub fn map_resolution_params(
+        mut self,
+        configure: impl FnOnce(ResolutionParams) -> ResolutionParams,
+    ) -> Self {
+        self.params = configure(self.params);
+        self
+    }
+
+    /// Replaces all resolution defaults, including any captured OS and JDK inputs.
+    /// Use [`Self::map_resolution_params`] to change just one option.
     #[must_use]
     pub fn with_resolution_params(mut self, params: ResolutionParams) -> Self {
         self.params = params;
