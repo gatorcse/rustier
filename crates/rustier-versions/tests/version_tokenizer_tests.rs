@@ -12,19 +12,16 @@ fn check(str_val: &str, expected: &[Item]) {
 
 #[test]
 fn trait_impls_version_and_biguint() {
-    use std::borrow::Borrow;
-
     let v: Version = "1.2.3".parse().unwrap();
     let s: &str = v.as_ref();
-    let b: &str = v.borrow();
     assert_eq!(s, "1.2.3");
-    assert_eq!(b, "1.2.3");
+    assert_eq!(v.as_str(), "1.2.3");
     assert_eq!(Version::default(), Version::zero());
     assert!("bad version".parse::<Version>().is_err());
 
     let n = BigUint::from(42u32);
     assert_eq!(<BigUint as AsRef<str>>::as_ref(&n), "42");
-    assert_eq!(<BigUint as Borrow<str>>::borrow(&n), "42");
+    assert_eq!(n.as_str(), "42");
 }
 
 #[test]

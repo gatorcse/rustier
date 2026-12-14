@@ -1,4 +1,3 @@
-use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -20,7 +19,8 @@ pub enum Separator {
 ///
 /// A tag is either a known qualifier (with a dedicated precedence level) or a
 /// plain literal (ordered case-insensitively after all qualifiers and before
-/// non-zero numeric items).
+/// non-zero numeric items). [`Ord`] breaks ties by original spelling, while
+/// [`Tag::compare_tag`] preserves Coursier equivalence.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Tag {
     value: String,
@@ -133,6 +133,7 @@ impl Tag {
 impl Ord for Tag {
     fn cmp(&self, other: &Self) -> Ordering {
         self.compare_tag(other)
+            .then_with(|| self.value.cmp(&other.value))
     }
 }
 
@@ -143,6 +144,9 @@ impl PartialOrd for Tag {
 }
 
 /// Individual component of a parsed [`Version`].
+///
+/// [`Ord`] distinguishes different representations. Use [`Version::list_compare`]
+/// for Coursier comparison of item sequences.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
     Number(i32),
@@ -249,10 +253,9 @@ impl Item {
             _ => None,
         }
     }
-}
 
-impl Ord for Item {
-    fn cmp(&self, other: &Self) -> Ordering {
+    // Version comparison must skip equivalent tokens so later items decide precedence.
+    fn compare_semantic(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Self::Number(a), Self::Number(b)) => a.cmp(b),
             (Self::BigNumber(a), Self::BigNumber(b)) => a.cmp(b),
@@ -276,6 +279,20 @@ impl Ord for Item {
                 .cmp(&other.compare_to_empty())
                 .then_with(|| self.order().cmp(&other.order())),
         }
+    }
+}
+
+impl Ord for Item {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.compare_semantic(other)
+            .then_with(|| match (self, other) {
+                (Self::Tag(a), Self::Tag(b)) => a.value().cmp(b.value()),
+                (Self::BuildMetadata(a), Self::BuildMetadata(b)) => a.cmp(b),
+                (Self::Number(_), Self::BigNumber(_)) => Ordering::Less,
+                (Self::BigNumber(_), Self::Number(_)) => Ordering::Greater,
+                // In particular, the empty tag precedes both numeric zero variants.
+                _ => self.order().cmp(&other.order()),
+            })
     }
 }
 
@@ -450,6 +467,15 @@ impl Tokenizer {
 /// Use [`Version::compare_semantic`] for interval membership and version
 /// reconciliation, where equivalent spellings such as `1.0`, `1.0.0`, `1.0.Final`,
 /// and `1.0+meta` compare equal.
+///
+/// Use a typed key for collection lookups because `Version` and `str` have
+/// different orderings. `as_str()` and `AsRef<str>` provide string access.
+///
+/// ```compile_fail
+/// use rustier_versions::Version;
+/// let set = std::collections::BTreeSet::<Version>::new();
+/// set.contains("10");
+/// ```
 #[derive(Clone)]
 pub struct Version {
     repr: String,
@@ -652,7 +678,7 @@ impl Version {
                     Ordering::Equal
                 };
             } else {
-                let rel = first[idx].cmp(second[idx]);
+                let rel = first[idx].compare_semantic(second[idx]);
                 if rel != Ordering::Equal {
                     return rel;
                 }
@@ -726,12 +752,6 @@ impl Default for Version {
 
 impl AsRef<str> for Version {
     fn as_ref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl Borrow<str> for Version {
-    fn borrow(&self) -> &str {
         self.as_str()
     }
 }

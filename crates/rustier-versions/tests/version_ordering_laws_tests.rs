@@ -1,8 +1,10 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use rustier_versions::{Version, VersionConstraint, VersionInterval};
+use rustier_versions::{
+    BigUint, ConstraintReconciliation, Item, Tag, Version, VersionConstraint, VersionInterval,
+};
 
 const SEED: u64 = 20261031;
 
@@ -401,4 +403,76 @@ fn merge_commutativity_with_empty_bounds() {
             (a, b) => panic!("mismatch: {a:?} vs {b:?}"),
         }
     }
+}
+
+#[test]
+fn typed_lookups_follow_numeric_order() {
+    let versions = BTreeSet::from([Version::new("2"), Version::new("10")]);
+    let numbers = BTreeSet::from([BigUint::from(2u32), BigUint::from(10u32)]);
+    for n in [2u32, 10] {
+        assert!(versions.contains(&Version::new(n.to_string())));
+        assert!(numbers.contains(&BigUint::from(n)));
+    }
+    assert_eq!(versions.first().unwrap().as_str(), "2");
+    assert_eq!(numbers.first().unwrap().as_str(), "2");
+}
+
+fn check_component_order<T: Ord + Hash + std::fmt::Debug>(values: &[T]) {
+    let mut ordered = BTreeSet::new();
+    let mut hashed = HashSet::new();
+    for a in values {
+        assert_eq!(ordered.insert(a), hashed.insert(a), "{a:?}");
+        for b in values {
+            assert_eq!(a.cmp(b).is_eq(), a == b, "{a:?}, {b:?}");
+            assert_eq!(a.cmp(b), b.cmp(a).reverse());
+            for c in values {
+                if a <= b && b <= c {
+                    assert!(a <= c, "{a:?}, {b:?}, {c:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tag_and_item_order_matches_structural_equality() {
+    let tags = ["rc", "cr", "foo", "FOO", "", "ga", "final", "dev", "rc"].map(Tag::new);
+    check_component_order(&tags);
+    let mut items = vec![
+        Item::Min,
+        Item::Number(-1),
+        Item::empty(),
+        Item::BigNumber(BigUint::zero()),
+        Item::Number(1),
+        Item::BigNumber(BigUint::from(1u32)),
+        Item::build_metadata("a"),
+        Item::build_metadata("b"),
+        Item::Max,
+    ];
+    items.extend(tags.map(Item::Tag));
+    check_component_order(&items);
+}
+
+#[test]
+fn component_tie_breakers_do_not_change_version_semantics() {
+    for (a, b) in [
+        (Item::tag("rc"), Item::tag("cr")),
+        (Item::tag("foo"), Item::tag("FOO")),
+        (Item::Number(1), Item::BigNumber(BigUint::from(1u32))),
+        (Item::empty(), Item::tag("")),
+        (Item::build_metadata("a"), Item::build_metadata("b")),
+    ] {
+        assert_eq!(Version::list_compare(&[a], &[b]), Ordering::Equal);
+    }
+
+    let interval = VersionInterval::parse("[1-rc1,1-rc2)").unwrap();
+    assert!(interval.contains(&Version::new("1-cr1")));
+    assert!(!interval.contains(&Version::new("1-cr2")));
+    let winner = ConstraintReconciliation::Default
+        .reconcile(&[
+            VersionConstraint::new("1-rc1"),
+            VersionConstraint::new("1-cr2"),
+        ])
+        .unwrap();
+    assert_eq!(winner.preferred(), Some(&Version::new("1-cr2")));
 }

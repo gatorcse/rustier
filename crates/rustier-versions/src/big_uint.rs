@@ -1,4 +1,3 @@
-use std::borrow::Borrow;
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -6,6 +5,15 @@ use std::fmt;
 ///
 /// Canonical invariant: `digits` is non-empty, contains only `'0'..='9'`, and has no
 /// leading `'0'` unless the value is `"0"`.
+///
+/// Use a typed key for collection lookups because `BigUint` and `str` have
+/// different orderings. `as_str()` and `AsRef<str>` provide string access.
+///
+/// ```compile_fail
+/// use rustier_versions::BigUint;
+/// let set = std::collections::BTreeSet::<BigUint>::new();
+/// set.contains("10");
+/// ```
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BigUint {
     digits: String,
@@ -126,12 +134,6 @@ impl fmt::Display for BigUint {
 
 impl AsRef<str> for BigUint {
     fn as_ref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl Borrow<str> for BigUint {
-    fn borrow(&self) -> &str {
         self.as_str()
     }
 }
