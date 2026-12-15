@@ -185,7 +185,7 @@ fn is_expected_range(resp: &Response, already_downloaded: u64) -> bool {
         })
 }
 
-fn is_gzip_encoded(headers: &HeaderMap) -> bool {
+pub(crate) fn is_gzip_encoded(headers: &HeaderMap) -> bool {
     headers
         .get(CONTENT_ENCODING)
         .and_then(|v| v.to_str().ok())
@@ -466,18 +466,119 @@ pub(crate) struct DownloadParams<'a> {
     pub(crate) logger: &'a Arc<dyn CacheLogger>,
 }
 
-/// Performs a single download attempt (local `file:` copy or HTTP `GET`) for `url` into `tmp`
-/// and atomically commits to `file`.
-pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), ArtifactError> {
-    if params.url.starts_with("file:/") {
-        return do_download_local_file(params).await;
-    }
-
+/// Shared HTTP status, throttling, authentication and redirect behavior.
+pub(crate) async fn download_response(
+    params: &DownloadParams<'_>,
+    already_downloaded: u64,
+) -> Result<(PreparedResponse, u64), ArtifactError> {
     match params.host_throttle.check(params.url) {
         HoldOff::Clear => {}
         HoldOff::Wait(left) | HoldOff::TooLong(left) => {
             return Err(held_off_error(params.url, left));
         }
+    }
+
+    let prep = send_with_redirects_and_auth(HttpRequestConfig {
+        client: params.client,
+        url: params.url,
+        method: Method::GET,
+        initial_auth: params.initial_auth.clone(),
+        auto_credentials: params.auto_credentials,
+        auth_realm: params.auth_realm,
+        already_downloaded,
+        follow_http_to_https: params.follow_http_to_https,
+        follow_https_to_http: params.follow_https_to_http,
+        max_redirections: params.max_redirections,
+        user_agent: params.user_agent,
+    })
+    .await?;
+
+    let status = prep.response.status().as_u16();
+    let now_millis = params.clock.now_millis();
+    let retry_after = extract_retry_after(prep.response.headers(), now_millis);
+
+    if status == 429 {
+        if let Some(delay) = params
+            .host_throttle
+            .record_rate_limit(params.url, retry_after)
+        {
+            params.logger.rate_limited(params.url, delay);
+        }
+        return Err(ArtifactError::RetryableHttpError {
+            url: diagnostic_location(params.url),
+            response_code: 429,
+            retry_after,
+        });
+    }
+
+    match status {
+        404 => {
+            return Err(ArtifactError::NotFound {
+                file: diagnostic_location(params.url),
+                permanent: Some(true),
+                http_status: Some(status),
+            });
+        }
+        403 => {
+            return Err(ArtifactError::Forbidden {
+                file: diagnostic_location(params.url),
+            });
+        }
+        401 => {
+            let realm = prep
+                .response
+                .headers()
+                .get(WWW_AUTHENTICATE)
+                .and_then(|v| v.to_str().ok())
+                .and_then(parse_www_authenticate_realm);
+            return Err(ArtifactError::Unauthorized {
+                file: diagnostic_location(params.url),
+                realm,
+            });
+        }
+        203 if params.reject_non_authoritative => {
+            return Err(ArtifactError::NonAuthoritative {
+                url: diagnostic_location(params.url),
+            });
+        }
+        408 => {
+            return Err(ArtifactError::RequestTimeout {
+                url: diagnostic_location(params.url),
+                retry_after,
+            });
+        }
+        code if (500..600).contains(&code) => {
+            return Err(ArtifactError::InternalServerError {
+                url: diagnostic_location(params.url),
+                response_code: code,
+                retry_after,
+            });
+        }
+        _ if !prep.response.status().is_success() => {
+            return Err(ArtifactError::HttpError {
+                url: diagnostic_location(&prep.final_url),
+                response_code: status,
+                reason: prep
+                    .response
+                    .status()
+                    .canonical_reason()
+                    .unwrap_or("unexpected HTTP status")
+                    .to_owned(),
+            });
+        }
+        _ => {}
+    }
+
+    params.host_throttle.record_success(params.url);
+
+    Ok((prep, now_millis))
+}
+
+/// Performs a single download attempt (local `file:` copy or HTTP `GET`) for `url` into `tmp`
+/// and atomically commits to `file`.
+pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), ArtifactError> {
+    if params.url.starts_with("file:/") {
+        return do_download_local_file(params).await;
     }
 
     let tmp = temporary_file(params.file);
@@ -492,99 +593,7 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
             fs::metadata(&tmp).map_or(0, |m| m.len())
         };
 
-        let prep = send_with_redirects_and_auth(HttpRequestConfig {
-            client: params.client,
-            url: params.url,
-            method: Method::GET,
-            initial_auth: params.initial_auth.clone(),
-            auto_credentials: params.auto_credentials,
-            auth_realm: params.auth_realm,
-            already_downloaded,
-            follow_http_to_https: params.follow_http_to_https,
-            follow_https_to_http: params.follow_https_to_http,
-            max_redirections: params.max_redirections,
-            user_agent: params.user_agent,
-        })
-        .await?;
-
-        let status = prep.response.status().as_u16();
-        let now_millis = params.clock.now_millis();
-        let retry_after = extract_retry_after(prep.response.headers(), now_millis);
-
-        if status == 429 {
-            if let Some(delay) = params
-                .host_throttle
-                .record_rate_limit(params.url, retry_after)
-            {
-                params.logger.rate_limited(params.url, delay);
-            }
-            return Err(ArtifactError::RetryableHttpError {
-                url: diagnostic_location(params.url),
-                response_code: 429,
-                retry_after,
-            });
-        }
-
-        match status {
-            404 => {
-                return Err(ArtifactError::NotFound {
-                    file: diagnostic_location(params.url),
-                    permanent: Some(true),
-                    http_status: Some(status),
-                });
-            }
-            403 => {
-                return Err(ArtifactError::Forbidden {
-                    file: diagnostic_location(params.url),
-                });
-            }
-            401 => {
-                let realm = prep
-                    .response
-                    .headers()
-                    .get(WWW_AUTHENTICATE)
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(parse_www_authenticate_realm);
-                return Err(ArtifactError::Unauthorized {
-                    file: diagnostic_location(params.url),
-                    realm,
-                });
-            }
-            203 if params.reject_non_authoritative => {
-                return Err(ArtifactError::NonAuthoritative {
-                    url: diagnostic_location(params.url),
-                });
-            }
-            408 => {
-                return Err(ArtifactError::RequestTimeout {
-                    url: diagnostic_location(params.url),
-                    retry_after,
-                });
-            }
-            code if (500..600).contains(&code) => {
-                return Err(ArtifactError::InternalServerError {
-                    url: diagnostic_location(params.url),
-                    response_code: code,
-                    retry_after,
-                });
-            }
-            _ if !prep.response.status().is_success() => {
-                return Err(ArtifactError::HttpError {
-                    url: diagnostic_location(&prep.final_url),
-                    response_code: status,
-                    reason: prep
-                        .response
-                        .status()
-                        .canonical_reason()
-                        .unwrap_or("unexpected HTTP status")
-                        .to_owned(),
-                });
-            }
-            _ => {}
-        }
-
-        params.host_throttle.record_success(params.url);
-
+        let (prep, now_millis) = download_response(&params, already_downloaded).await?;
         let gzip = is_gzip_encoded(prep.response.headers());
         if prep.partial_download && gzip {
             // Range applies to the encoded bytes while `.part` stores decoded bytes; restart clean.

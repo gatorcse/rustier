@@ -1,3 +1,9 @@
+mod verified;
+pub use verified::{
+    ExpectedArtifact, HitPolicy, IntegrityMismatch, IntegritySource, TransferStatus, Verification,
+    VerifiedFile, VerifiedFileError,
+};
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
@@ -1754,6 +1760,35 @@ impl FileCache {
         }
     }
 
+    fn download_params<'a>(
+        &'a self,
+        client: &'a Client,
+        artifact: &Artifact,
+        file: &'a Path,
+        url: &'a str,
+        keep_header_checksums: bool,
+        all_creds: &'a [DirectCredentials],
+    ) -> DownloadParams<'a> {
+        DownloadParams {
+            cache_dir: &self.location,
+            file,
+            url,
+            keep_header_checksums,
+            reject_non_authoritative: self.reject_non_authoritative_responses,
+            initial_auth: artifact.authentication.clone(),
+            auto_credentials: all_creds,
+            auth_realm: self.auth_realm.as_deref(),
+            follow_http_to_https: self.follow_http_to_https_redirections,
+            follow_https_to_http: self.follow_https_to_http_redirections,
+            max_redirections: self.max_redirections,
+            user_agent: self.effective_user_agent(),
+            client,
+            clock: &self.clock,
+            host_throttle: &self.host_throttle,
+            logger: &self.logger,
+        }
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "internal owner-download coordinator passing borrowable state"
@@ -1791,25 +1826,14 @@ impl FileCache {
                 .await
                 .map_err(|_| ArtifactError::download_error("Cache semaphore closed"))?;
             let client = self.http_client().await?;
-            let ua = self.effective_user_agent();
-            let dl = do_download(DownloadParams {
-                cache_dir: &self.location,
+            let dl = do_download(self.download_params(
+                &client,
+                artifact,
                 file,
                 url,
                 keep_header_checksums,
-                reject_non_authoritative: self.reject_non_authoritative_responses,
-                initial_auth: artifact.authentication.clone(),
-                auto_credentials: all_creds,
-                auth_realm: self.auth_realm.as_deref(),
-                follow_http_to_https: self.follow_http_to_https_redirections,
-                follow_https_to_http: self.follow_https_to_http_redirections,
-                max_redirections: self.max_redirections,
-                user_agent: ua,
-                client: &client,
-                clock: &self.clock,
-                host_throttle: &self.host_throttle,
-                logger: &self.logger,
-            })
+                all_creds,
+            ))
             .await;
             drop(permit);
             dl
