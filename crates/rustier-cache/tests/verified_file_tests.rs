@@ -130,7 +130,12 @@ async fn same_size_corruption_rehashes_and_failed_repair_keeps_previous_copy() {
         .verified_file(&art, want, HitPolicy::ReuseVerified)
         .await
         .unwrap();
-    assert_eq!(second.verification, Verification::Reused);
+    let warm = if cfg!(unix) {
+        Verification::Reused
+    } else {
+        Verification::Hashed
+    };
+    assert_eq!(second.verification, warm);
     assert_eq!(second.status, TransferStatus::Present);
     assert_eq!(second.bytes_downloaded, 0);
     let strict = offline
@@ -195,7 +200,7 @@ async fn same_size_corruption_rehashes_and_failed_repair_keeps_previous_copy() {
             .await
             .unwrap()
             .verification,
-        Verification::Reused
+        warm
     );
 }
 

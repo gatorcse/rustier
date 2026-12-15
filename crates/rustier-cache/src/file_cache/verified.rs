@@ -34,6 +34,7 @@ pub enum HitPolicy {
     Strict,
     /// Reuse a previous hash when the file metadata and expectation are unchanged.
     /// This trusts the local cache and a Rustier-specific auxiliary verdict.
+    /// Falls back to hashing on non-Unix platforms without stable inode metadata.
     /// Use [`Self::Strict`] if metadata or verdicts might have been forged.
     ReuseVerified,
     /// Only check the size of an already trusted local copy. This cannot
@@ -184,6 +185,10 @@ fn fingerprint(metadata: &fs::Metadata, expected: ExpectedArtifact) -> Option<St
     ))
 }
 
+// A same-size replacement can retain both mtime and creation time on Windows.
+// Only persist and reuse hashes when the fingerprint includes an inode and ctime.
+const CAN_REUSE_VERDICTS: bool = cfg!(unix);
+
 fn verdict_path(path: &Path) -> PathBuf {
     auxiliary_file(path, "rustier-verified-sha256")
 }
@@ -330,7 +335,8 @@ impl FileCache {
         policy: HitPolicy,
     ) -> Result<Option<VerifiedFile>, VerifiedFileError> {
         let path = self.local_file(url, user)?;
-        let use_verdict = !url.starts_with("file:/") || self.local_artifacts_should_be_cached;
+        let use_verdict = CAN_REUSE_VERDICTS
+            && (!url.starts_with("file:/") || self.local_artifacts_should_be_cached);
         tokio::task::spawn_blocking(move || inspect(path, expected, policy, use_verdict))
             .await
             .map_err(blocking_error)?
@@ -364,6 +370,7 @@ impl FileCache {
         expected: ExpectedArtifact,
         policy: HitPolicy,
     ) -> Result<VerifiedFile, VerifiedFileError> {
+        self.logger.check_initialized();
         let creds = self.resolve_direct_credentials().await?;
         let artifact = self.with_resolved_artifact_auth(artifact, &creds);
         let url = &artifact.url;
@@ -379,7 +386,13 @@ impl FileCache {
                 self.logger.found_locally(url);
                 return Ok(hit);
             }
-            Err(VerifiedFileError::Mismatch(_)) if online => (),
+            // Recheck an unstable file under the writer lock as well as a corrupt one.
+            Err(
+                VerifiedFileError::Mismatch(_)
+                | VerifiedFileError::Artifact(ArtifactError::DownloadError {
+                    retryable: true, ..
+                }),
+            ) if online => (),
             Err(err) => return Err(err),
             Ok(None) if direct => {
                 return Err(ArtifactError::NotFound {
@@ -569,7 +582,8 @@ impl FileCache {
                 write_checked_file(&file, &url, now, true)?;
                 Ok(())
             })?;
-            if let Ok(meta) = fs::metadata(&file)
+            if CAN_REUSE_VERDICTS
+                && let Ok(meta) = fs::metadata(&file)
                 && let Some(verdict) = fingerprint(&meta, expected)
             {
                 let _ = save_verdict(&file, &verdict);
