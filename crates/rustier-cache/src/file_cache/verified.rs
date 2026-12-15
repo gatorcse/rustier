@@ -342,6 +342,8 @@ impl FileCache {
     /// Matching content is immutable for this operation. Cache policies control
     /// whether a missing or corrupt file can be downloaded, without a refresh
     /// check for valid hits. The hit policy never weakens download verification.
+    /// Gzip responses must fit the same decoded bound. Their encoded length
+    /// can exceed it by up to 12.5% plus 1 KiB for framing and compression overhead.
     /// A failed download leaves the old file untouched. A direct `file:` URL
     /// outside the cache is inspected in place and never repaired.
     ///
@@ -463,9 +465,17 @@ impl FileCache {
         let parent = path.parent().expect("cache file has parent").to_owned();
         let (temp, mtime) = if url.starts_with("file:/") {
             let src = file_url_to_path(url)?;
+            let source = diagnostic_location(url);
             tokio::task::spawn_blocking(move || {
                 let mut tmp = NamedTempFile::new_in(parent)?;
-                let file = fs::File::open(&src)?;
+                let file = fs::File::open(&src).map_err(|error| match error.kind() {
+                    io::ErrorKind::NotFound => ArtifactError::NotFound {
+                        file: source,
+                        permanent: Some(true),
+                        http_status: None,
+                    },
+                    _ => ArtifactError::from(error),
+                })?;
                 bounded_copy(file, &mut tmp, expected)?;
                 Ok::<_, VerifiedFileError>((tmp, file_mtime_millis(&src)))
             })
@@ -497,6 +507,11 @@ impl FileCache {
                 Ok::<_, VerifiedFileError>(tmp)
             });
             self.logger.download_length(url, expected.size, 0, false);
+            // The decoded bound alone won't stop a stream of empty gzip members.
+            let gzip_limit = expected
+                .size
+                .saturating_add(expected.size / 8)
+                .saturating_add(1024);
             let mut count = 0u64;
             loop {
                 let chunk = match tokio::select! {
@@ -517,6 +532,15 @@ impl FileCache {
                     }
                 };
                 count = count.saturating_add(chunk.len() as u64);
+                if gzip && count > gzip_limit {
+                    drop(tx);
+                    let _ = writer.await;
+                    return Err(ArtifactError::download_error(format!(
+                        "Gzip response for {} exceeded {gzip_limit} encoded bytes",
+                        diagnostic_location(url)
+                    ))
+                    .into());
+                }
                 if tx.send(chunk.to_vec()).await.is_err() {
                     break;
                 }

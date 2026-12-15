@@ -388,3 +388,55 @@ async fn local_sources_remain_untouched_and_copies_use_the_same_integrity_checks
     assert_eq!(direct.path, src);
     assert_eq!(dir_layout(dir.path()), ["input.jar"]);
 }
+
+#[tokio::test]
+async fn rejects_excess_gzip_framing_even_if_decoded_payload_is_valid() {
+    let mut encoded = gzip_bytes(b"").repeat(200);
+    encoded.extend(gzip_bytes(b"good"));
+    let server = MockServer::start(move |_| {
+        MockResponse::ok(encoded.clone()).with_header("Content-Encoding", "gzip")
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let cache = FileCache::with_location(dir.path());
+    let art = Artifact::new(format!("{}/artifact.jar", server.base_url));
+    let err = cache
+        .verified_file(&art, expected(b"good"), HitPolicy::Strict)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            VerifiedFileError::Artifact(ArtifactError::DownloadError { .. })
+        ),
+        "{err:?}"
+    );
+    assert!(!cache.local_file(&art.url, None).unwrap().exists());
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn missing_local_sources_are_not_found_for_direct_and_copied_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("missing.jar");
+    let art = Artifact::new(url::Url::from_file_path(&src).unwrap().as_str());
+    for copy in [false, true] {
+        let cache = FileCache::with_location(dir.path().join("cache"))
+            .with_local_artifacts_should_be_cached(copy);
+        let err = cache
+            .verified_file(&art, expected(b"good"), HitPolicy::Strict)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                VerifiedFileError::Artifact(ArtifactError::NotFound {
+                    http_status: None,
+                    ..
+                })
+            ),
+            "{err:?}"
+        );
+        assert!(!cache.local_file(&art.url, None).unwrap().exists());
+    }
+}
