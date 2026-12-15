@@ -1,0 +1,40 @@
+crates/rustier/src/replay.rs
+  s_9b6a4db0fcb5c4::t_ac10bef5459011 1-3,10-438
+  s_9b6a4db0fcb5c4::t_e6280eaab372b6 4-9
+crates/rustier/tests/replay_tests.rs
+  s_9b6a4db0fcb5c4::t_ac10bef5459011 1-669,671,673-674,676,678-680,683,685,688-689,691-692,694,698-699,704-705,708-710
+  s_9b6a4db0fcb5c4::t_2cad34498252c0 670,672,675,677,681-682,684,686-687,690,693,695-697,700-703,706-707
+docs/replay.md
+  s_9b6a4db0fcb5c4::t_ac10bef5459011 1-49,55-113
+  s_9b6a4db0fcb5c4::t_fa99e17c22236e 50-54
+README.md
+  s_9b6a4db0fcb5c4::t_de167b29ea5ae3 66-69
+crates/rustier-cache/src/file_cache.rs
+  s_9b6a4db0fcb5c4::t_fca2a9f3471aac 591-611
+crates/rustier/src/lib.rs
+  s_9b6a4db0fcb5c4::t_33dfaedd6dc446 18,112
+crates/rustier/src/replay/key.rs
+  s_9b6a4db0fcb5c4::t_91151d58da842f 1-240
+crates/rustier/src/replay/report.rs
+  s_9b6a4db0fcb5c4::t_b2f069dba83554 1-210
+crates/rustier/src/resolver.rs
+  s_9b6a4db0fcb5c4::t_2ea07044e13257 151-169
+crates/rustier/tests/common/mod.rs
+  s_9b6a4db0fcb5c4::t_1240876a823236 9,276,282-285,294-295,331,366
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "63a6b244ca202251aba048c6ab14d5197b89ab6b",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
