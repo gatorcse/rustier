@@ -1,13 +1,22 @@
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustier_core::{Artifact, diagnostic_location};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::FileCache;
+use super::{FileCache, RetryState};
 use crate::ArtifactError;
+use crate::credentials::DirectCredentials;
+use crate::http::{
+    download_response, extract_last_modified, file_mtime_millis, is_gzip_encoded, set_mtime_millis,
+    write_checked_file,
+};
+use crate::locks::{FileLockGuard, try_acquire_file_lock_async, with_structure_lock};
+use crate::paths::{auxiliary_file, clear_auxiliary_files, error_file, file_url_to_path};
+use tempfile::NamedTempFile;
 
 /// External integrity evidence for one complete artifact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -139,42 +148,176 @@ fn check_file(
     Ok(())
 }
 
+fn fingerprint(metadata: &fs::Metadata, expected: ExpectedArtifact) -> Option<String> {
+    let mtime = metadata
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        format!(
+            "{}:{}:{}:{}",
+            metadata.dev(),
+            metadata.ino(),
+            metadata.ctime(),
+            metadata.ctime_nsec()
+        )
+    };
+    #[cfg(not(unix))]
+    let identity = metadata
+        .created()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    Some(format!(
+        "v1:{}:{mtime}:{identity}:{}",
+        metadata.len(),
+        hex::encode(expected.sha256)
+    ))
+}
+
+fn verdict_path(path: &Path) -> PathBuf {
+    auxiliary_file(path, "rustier-verified-sha256")
+}
+
+// A private, atomic optimization. Never rely on Coursier's persisted digest or
+// write sidecars alongside direct file:// sources.
+fn save_verdict(path: &Path, verdict: &str) -> io::Result<()> {
+    let mut tmp = NamedTempFile::new_in(path.parent().expect("cache file has parent"))?;
+    tmp.write_all(verdict.as_bytes())?;
+    tmp.persist(verdict_path(path))?;
+    Ok(())
+}
+
 fn inspect(
     path: PathBuf,
     expected: ExpectedArtifact,
     policy: HitPolicy,
+    use_verdict: bool,
 ) -> Result<Option<VerifiedFile>, VerifiedFileError> {
-    let metadata = match fs::metadata(&path) {
-        Ok(metadata) => metadata,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    if metadata.len() != expected.size {
+    for _ in 0..3 {
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if !metadata.is_file() {
+            return Err(ArtifactError::download_error("Expected a regular cached file").into());
+        }
+        if metadata.len() != expected.size {
+            return Err(IntegrityMismatch {
+                source: IntegritySource::Cached,
+                expected,
+                observed_size: metadata.len(),
+                observed_sha256: None,
+            }
+            .into());
+        }
+        let verification = if policy == HitPolicy::TrustSize {
+            Verification::SizeOnly
+        } else {
+            let before = fingerprint(&metadata, expected);
+            let mut stored = String::new();
+            let reusable = use_verdict
+                && policy == HitPolicy::ReuseVerified
+                && before.is_some()
+                && fs::File::open(verdict_path(&path))
+                    .and_then(|f| f.take(512).read_to_string(&mut stored))
+                    .is_ok()
+                && Some(&stored) == before.as_ref();
+            let result = if reusable {
+                Ok(())
+            } else {
+                check_file(&path, expected, IntegritySource::Cached)
+            };
+            // A concurrent Coursier writer may have replaced the path while
+            // we were reading. Retry without assigning a hash to another file.
+            match fs::metadata(&path) {
+                Ok(after) if fingerprint(&after, expected) != before => continue,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+                Ok(_) => (),
+            }
+            if let Err(e) = result {
+                if use_verdict {
+                    let _ = fs::remove_file(verdict_path(&path));
+                }
+                return Err(e);
+            }
+            if reusable {
+                Verification::Reused
+            } else {
+                if use_verdict && let Some(verdict) = before {
+                    let _ = save_verdict(&path, &verdict);
+                }
+                Verification::Hashed
+            }
+        };
+        return Ok(Some(VerifiedFile {
+            path,
+            verification,
+            status: TransferStatus::Present,
+            bytes_downloaded: 0,
+        }));
+    }
+    Err(ArtifactError::transient_download_error(
+        "Cached file changed repeatedly during verification",
+    )
+    .into())
+}
+
+fn blocking_error(err: tokio::task::JoinError) -> ArtifactError {
+    ArtifactError::download_error(format!("verified artifact task failed: {err}"))
+}
+
+// One queued network chunk at a time, with backpressure on the async producer.
+// The blocking reader also lets us bound decoded gzip data and local copies
+// with precisely the same operation.
+struct Chunks {
+    source: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    current: io::Cursor<Vec<u8>>,
+}
+impl Read for Chunks {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        while self.current.position() == self.current.get_ref().len() as u64 {
+            let Some(chunk) = self.source.blocking_recv() else {
+                return Ok(0);
+            };
+            self.current = io::Cursor::new(chunk);
+        }
+        self.current.read(buf)
+    }
+}
+
+fn bounded_copy(
+    mut source: impl Read,
+    dest: &mut NamedTempFile,
+    expected: ExpectedArtifact,
+) -> Result<(), VerifiedFileError> {
+    let size = io::copy(&mut source.by_ref().take(expected.size), dest)?;
+    // Probe for overflow without ever writing an excess byte to disk.
+    let excess = source.read(&mut [0])?;
+    if size != expected.size || excess != 0 {
         return Err(IntegrityMismatch {
-            source: IntegritySource::Cached,
+            source: IntegritySource::Downloaded,
             expected,
-            observed_size: metadata.len(),
+            observed_size: size.saturating_add(excess as u64),
             observed_sha256: None,
         }
         .into());
     }
-    let verification = if policy == HitPolicy::TrustSize {
-        Verification::SizeOnly
-    } else {
-        check_file(&path, expected, IntegritySource::Cached)?;
-        Verification::Hashed
-    };
-    Ok(Some(VerifiedFile {
-        path,
-        verification,
-        status: TransferStatus::Present,
-        bytes_downloaded: 0,
-    }))
+    dest.flush()?;
+    Ok(())
 }
 
 impl FileCache {
     /// Inspect a Coursier cache path without credential resolution or network access.
     /// A missing file returns `None`. The caller supplies its explicit cache username.
+    /// A mismatched cache entry is left in place and reported as [`IntegritySource::Cached`].
     pub async fn cached_file(
         &self,
         url: &str,
@@ -183,29 +326,208 @@ impl FileCache {
         policy: HitPolicy,
     ) -> Result<Option<VerifiedFile>, VerifiedFileError> {
         let path = self.local_file(url, user)?;
-        tokio::task::spawn_blocking(move || inspect(path, expected, policy))
+        let use_verdict = !url.starts_with("file:/") || self.local_artifacts_should_be_cached;
+        tokio::task::spawn_blocking(move || inspect(path, expected, policy, use_verdict))
             .await
-            .map_err(|e| ArtifactError::download_error(format!("cache inspection failed: {e}")))?
+            .map_err(blocking_error)?
     }
 
-    /// Obtain the artifact under an externally supplied size and SHA-256 constraint.
+    /// Obtain an artifact by externally supplied size and SHA-256. No POM,
+    /// listing, HEAD or checksum requests are required.
+    ///
+    /// Matching content is immutable for this operation. Cache policies control
+    /// whether a missing or corrupt file can be downloaded, without a refresh
+    /// check for valid hits. The hit policy never weakens download verification.
+    /// A failed download leaves the old file untouched. A direct `file:` URL
+    /// outside the cache is inspected in place and never repaired.
     pub async fn verified_file(
         &self,
         artifact: &Artifact,
         expected: ExpectedArtifact,
         policy: HitPolicy,
     ) -> Result<VerifiedFile, VerifiedFileError> {
+        let creds = self.resolve_direct_credentials().await?;
+        let artifact = self.with_resolved_artifact_auth(artifact, &creds);
+        let url = &artifact.url;
         let user = artifact
             .authentication
             .as_ref()
             .and_then(|a| a.user.as_deref());
-        self.cached_file(&artifact.url, user, expected, policy)
-            .await?
-            .ok_or_else(|| {
-                ArtifactError::OfflineMiss {
-                    file: diagnostic_location(&artifact.url),
+        self.logger.checking_artifact(url, &artifact);
+        let direct = url.starts_with("file:/") && !self.local_artifacts_should_be_cached;
+        let online = !direct && self.allows_download_for(&artifact);
+        match self.cached_file(url, user, expected, policy).await {
+            Ok(Some(hit)) => {
+                self.logger.found_locally(url);
+                return Ok(hit);
+            }
+            Err(VerifiedFileError::Mismatch(_)) if online => (),
+            Err(err) => return Err(err),
+            Ok(None) if direct => {
+                return Err(ArtifactError::NotFound {
+                    file: diagnostic_location(url),
+                    permanent: None,
+                    http_status: None,
                 }
-                .into()
+                .into());
+            }
+            Ok(None) if !online => {
+                return Err(ArtifactError::OfflineMiss {
+                    file: diagnostic_location(url),
+                }
+                .into());
+            }
+            Ok(None) => (),
+        }
+        let path = self.local_file(url, user)?;
+        let mut retries = RetryState::new(&self.retry);
+        loop {
+            let mut delay = Duration::from_millis(10);
+            let guard = loop {
+                if let Some(lock) =
+                    try_acquire_file_lock_async(self.location.clone(), path.clone()).await?
+                {
+                    break lock;
+                }
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_millis(200));
+            };
+            // Do not accept a peer's success without checking this request's
+            // own expectations. Writers can come from other processes.
+            let status = match self.cached_file(url, user, expected, policy).await {
+                Ok(Some(hit)) => {
+                    guard.release().await;
+                    self.logger.found_locally(url);
+                    return Ok(hit);
+                }
+                Ok(None) => TransferStatus::Downloaded,
+                Err(VerifiedFileError::Mismatch(_)) => TransferStatus::Repaired,
+                Err(err) => return Err(err),
+            };
+            self.logger.downloading_artifact(url, &artifact);
+            let result = self
+                .transfer_verified(&artifact, &path, expected, &creds, guard)
+                .await;
+            self.logger.downloaded_artifact(url, result.is_ok());
+            match result {
+                Ok(()) => {
+                    return Ok(VerifiedFile {
+                        path,
+                        verification: Verification::Hashed,
+                        status,
+                        bytes_downloaded: expected.size,
+                    });
+                }
+                Err(VerifiedFileError::Artifact(error)) => {
+                    self.retry_or_fail(url, error, &mut retries).await?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn transfer_verified(
+        &self,
+        artifact: &Artifact,
+        path: &Path,
+        expected: ExpectedArtifact,
+        creds: &[DirectCredentials],
+        guard: FileLockGuard,
+    ) -> Result<(), VerifiedFileError> {
+        let _permit = self
+            .semaphore
+            .acquire()
+            .await
+            .map_err(|_| ArtifactError::download_error("Cache semaphore closed"))?;
+        let url = &artifact.url;
+        let parent = path.parent().expect("cache file has parent").to_owned();
+        let (temp, mtime) = if url.starts_with("file:/") {
+            let src = file_url_to_path(url)?;
+            tokio::task::spawn_blocking(move || {
+                let mut tmp = NamedTempFile::new_in(parent)?;
+                let file = fs::File::open(&src)?;
+                bounded_copy(file, &mut tmp, expected)?;
+                Ok::<_, VerifiedFileError>((tmp, file_mtime_millis(&src)))
             })
+            .await
+            .map_err(blocking_error)??
+        } else {
+            let client = self.http_client().await?;
+            let params = self.download_params(&client, artifact, path, url, false, creds);
+            let (prep, _) = download_response(&params, 0).await?;
+            let mut response = prep.response;
+            let gzip = is_gzip_encoded(response.headers());
+            let mtime = extract_last_modified(response.headers());
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let writer = tokio::task::spawn_blocking(move || {
+                let mut tmp = NamedTempFile::new_in(parent)?;
+                let chunks = Chunks {
+                    source: rx,
+                    current: io::Cursor::default(),
+                };
+                if gzip {
+                    bounded_copy(
+                        flate2::read::MultiGzDecoder::new(chunks),
+                        &mut tmp,
+                        expected,
+                    )?;
+                } else {
+                    bounded_copy(chunks, &mut tmp, expected)?;
+                }
+                Ok::<_, VerifiedFileError>(tmp)
+            });
+            self.logger.download_length(url, expected.size, 0, false);
+            let mut count = 0u64;
+            loop {
+                let chunk = tokio::select! {
+                    ()=tx.closed()=>break,
+                    chunk=response.chunk()=>chunk,
+                }
+                .map_err(|e| {
+                    ArtifactError::transient_download_error(format!(
+                        "Stream error for {}: {}",
+                        diagnostic_location(url),
+                        e.without_url()
+                    ))
+                })?;
+                let Some(chunk) = chunk else { break };
+                count = count.saturating_add(chunk.len() as u64);
+                if tx.send(chunk.to_vec()).await.is_err() {
+                    break;
+                }
+                self.logger.download_progress(url, count);
+            }
+            drop(tx);
+            (writer.await.map_err(blocking_error)??, mtime)
+        };
+
+        let file = path.to_owned();
+        let location = self.location.clone();
+        let url = url.clone();
+        let now = self.clock.now_millis();
+        // Move the writer lock into the task. Cancellation cannot leave a
+        // detached publication racing a new owner of the same destination.
+        tokio::task::spawn_blocking(move || {
+            let _guard = guard;
+            check_file(temp.path(), expected, IntegritySource::Downloaded)?;
+            if let Some(lm) = mtime {
+                set_mtime_millis(temp.path(), lm);
+            }
+            with_structure_lock(&location, || {
+                temp.persist(&file).map_err(|e| e.error)?;
+                let _ = clear_auxiliary_files(&file);
+                let _ = fs::remove_file(error_file(&file));
+                write_checked_file(&file, &url, now, true)?;
+                Ok(())
+            })?;
+            if let Ok(meta) = fs::metadata(&file)
+                && let Some(verdict) = fingerprint(&meta, expected)
+            {
+                let _ = save_verdict(&file, &verdict);
+            }
+            Ok::<_, VerifiedFileError>(())
+        })
+        .await
+        .map_err(blocking_error)?
     }
 }
