@@ -92,3 +92,13 @@ jobs:
           cargo check --locked -p rustier --all-targets --no-default-features
           cargo test --locked -p rustier --tests --no-default-features
           cargo test --locked -p rustier --doc --no-default-features
+
+      - name: Standalone unlocked consumer
+        if: runner.os == 'Linux'
+        working-directory: tests/unlocked
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked

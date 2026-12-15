@@ -160,6 +160,10 @@ Rustier focuses on **Maven** dependency resolution, artifact fetching, and cache
 
 ## Development & Testing
 
+Run `cargo test --locked --manifest-path tests/unlocked/Cargo.toml` for the
+[standalone async consumer](tests/unlocked/README.md). It uses local Maven
+fixtures and needs neither a JVM nor access to another build tool.
+
 From a git checkout of this repository (requires [`mise`](https://mise.jdx.dev)):
 
 ```sh

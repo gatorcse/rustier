@@ -32,14 +32,17 @@ This guide walks through publishing the `rustier` workspace (`rustier-versions`,
 1. Update the version in root [`Cargo.toml`](Cargo.toml):
    - `[workspace.package].version`
    - Internal `[workspace.dependencies]` versions (`rustier-versions`, `rustier-core`, `rustier-cache`)
-2. Update [`CHANGELOG.md`](CHANGELOG.md) (move `[Unreleased]` items under the new `[X.Y.Z]` heading with the release date).
-3. Run the full local verification suite and packaging dry-run:
+2. Refresh the standalone consumer after changing the local crate versions.
+   Run `cargo test --manifest-path tests/unlocked/Cargo.toml` and include the updated
+   `tests/unlocked/Cargo.lock` in the release PR. CI checks this lock with `--locked`.
+3. Update [`CHANGELOG.md`](CHANGELOG.md) (move `[Unreleased]` items under the new `[X.Y.Z]` heading with the release date).
+4. Run the full local verification suite and packaging dry-run:
    ```sh
    ./scripts/fetch-test-fixtures.sh
    mise run check
    mise run publish-dry-run
    ```
-4. Open a PR, wait for all CI checks to pass, and merge into `main`.
+5. Open a PR, wait for all CI checks to pass, and merge into `main`.
 
 ---
 
