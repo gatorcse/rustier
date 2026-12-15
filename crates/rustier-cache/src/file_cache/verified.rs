@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustier_core::{Artifact, diagnostic_location};
@@ -32,8 +33,11 @@ pub enum HitPolicy {
     #[default]
     Strict,
     /// Reuse a previous hash when the file metadata and expectation are unchanged.
+    /// This trusts the local cache and a Rustier-specific auxiliary verdict.
+    /// Use [`Self::Strict`] if metadata or verdicts might have been forged.
     ReuseVerified,
-    /// Only check the size of an already trusted local copy.
+    /// Only check the size of an already trusted local copy. This cannot
+    /// detect same-size corruption. It never creates a digest verdict.
     TrustSize,
 }
 
@@ -340,6 +344,18 @@ impl FileCache {
     /// check for valid hits. The hit policy never weakens download verification.
     /// A failed download leaves the old file untouched. A direct `file:` URL
     /// outside the cache is inspected in place and never repaired.
+    ///
+    /// ```no_run
+    /// use rustier_cache::{ExpectedArtifact, FileCache, HitPolicy, Verification, VerifiedFileError};
+    /// use rustier_core::Artifact;
+    ///
+    /// # async fn restore(cache: &FileCache, artifact: &Artifact, size: u64, sha256: [u8; 32]) -> Result<(), VerifiedFileError> {
+    /// let expected = ExpectedArtifact { size, sha256 };
+    /// let file = cache.verified_file(artifact, expected, HitPolicy::Strict).await?;
+    /// assert_eq!(file.verification, Verification::Hashed);
+    /// # Ok(())
+    /// # }
+    /// ```
     pub async fn verified_file(
         &self,
         artifact: &Artifact,
@@ -405,9 +421,13 @@ impl FileCache {
                 Err(err) => return Err(err),
             };
             self.logger.downloading_artifact(url, &artifact);
+            let guard = Arc::new(guard);
             let result = self
-                .transfer_verified(&artifact, &path, expected, &creds, guard)
+                .transfer_verified(&artifact, &path, expected, &creds, Arc::clone(&guard))
                 .await;
+            if let Some(lock) = Arc::into_inner(guard) {
+                lock.release().await;
+            }
             self.logger.downloaded_artifact(url, result.is_ok());
             match result {
                 Ok(()) => {
@@ -432,7 +452,7 @@ impl FileCache {
         path: &Path,
         expected: ExpectedArtifact,
         creds: &[DirectCredentials],
-        guard: FileLockGuard,
+        guard: Arc<FileLockGuard>,
     ) -> Result<(), VerifiedFileError> {
         let _permit = self
             .semaphore
@@ -479,18 +499,23 @@ impl FileCache {
             self.logger.download_length(url, expected.size, 0, false);
             let mut count = 0u64;
             loop {
-                let chunk = tokio::select! {
-                    ()=tx.closed()=>break,
-                    chunk=response.chunk()=>chunk,
-                }
-                .map_err(|e| {
-                    ArtifactError::transient_download_error(format!(
-                        "Stream error for {}: {}",
-                        diagnostic_location(url),
-                        e.without_url()
-                    ))
-                })?;
-                let Some(chunk) = chunk else { break };
+                let chunk = match tokio::select! {
+                    () = tx.closed() => break,
+                    chunk = response.chunk() => chunk,
+                } {
+                    Ok(Some(chunk)) => chunk,
+                    Ok(None) => break,
+                    Err(e) => {
+                        drop(tx);
+                        let _ = writer.await;
+                        return Err(ArtifactError::transient_download_error(format!(
+                            "Stream error for {}: {}",
+                            diagnostic_location(url),
+                            e.without_url()
+                        ))
+                        .into());
+                    }
+                };
                 count = count.saturating_add(chunk.len() as u64);
                 if tx.send(chunk.to_vec()).await.is_err() {
                     break;

@@ -747,6 +747,85 @@ fn diff_cs_fetch_and_shared_v1_cache() {
     assert_eq!(rustier_rel, cs_offline_sources_rel);
 }
 
+#[tokio::test]
+#[ignore = "requires local `cs` 2.1.27 CLI"]
+async fn diff_cs_verified_files_share_v1_cache() {
+    use rustier::cache::{
+        ExpectedArtifact, HitPolicy, TransferStatus, Verification, compute_digest,
+    };
+
+    let server = TestHttpServer::start(build_fixture_routes());
+    let repo = format!("{}/maven", server.base_url);
+    let coordinate = "com.example:shared:1.1.0";
+    let artifact =
+        rustier::Artifact::new(format!("{repo}/com/example/shared/1.1.0/shared-1.1.0.jar"));
+
+    // A Coursier-written file must be reusable without contacting the repository.
+    let first = tempfile::tempdir().unwrap();
+    let cp = run_cs(&[
+        "fetch",
+        "--no-default",
+        "-r",
+        &repo,
+        "--cache",
+        first.path().to_str().unwrap(),
+        "--classpath",
+        coordinate,
+    ]);
+    let paths = cs_classpath_relative_paths(first.path(), &cp);
+    assert_eq!(paths.len(), 1);
+    let jar = first.path().join(&paths[0]);
+    assert_eq!(std::fs::read(&jar).unwrap(), b"shared-1.1.0-jar");
+    let expected = ExpectedArtifact {
+        size: jar.metadata().unwrap().len(),
+        sha256: compute_digest("SHA-256", &jar).unwrap().try_into().unwrap(),
+    };
+    let hit = FileCache::with_location(first.path())
+        .with_cache_policies([CachePolicy::LocalOnly])
+        .verified_file(&artifact, expected, HitPolicy::Strict)
+        .await
+        .unwrap();
+    assert_eq!(hit.status, TransferStatus::Present);
+    assert_eq!(hit.verification, Verification::Hashed);
+    assert_eq!(hit.bytes_downloaded, 0);
+    assert_eq!(cache_relative_path(first.path(), &hit.path), paths[0]);
+
+    // In a fresh cache Coursier supplies only the POM. Rustier writes the JAR.
+    let second = tempfile::tempdir().unwrap();
+    let root = second.path().to_str().unwrap();
+    run_cs(&[
+        "resolve",
+        "--no-default",
+        "-r",
+        &repo,
+        "--cache",
+        root,
+        coordinate,
+    ]);
+    let download = FileCache::with_location(second.path())
+        .verified_file(&artifact, expected, HitPolicy::Strict)
+        .await
+        .unwrap();
+    assert_eq!(download.status, TransferStatus::Downloaded);
+    assert_eq!(download.bytes_downloaded, expected.size);
+    assert_eq!(cache_relative_path(second.path(), &download.path), paths[0]);
+
+    drop(server);
+    let offline = run_cs(&[
+        "fetch",
+        "--no-default",
+        "-r",
+        &repo,
+        "--cache",
+        root,
+        "--mode",
+        "offline",
+        "--classpath",
+        coordinate,
+    ]);
+    assert_eq!(cs_classpath_relative_paths(second.path(), &offline), paths);
+}
+
 #[test]
 #[ignore = "requires local `cs` 2.1.27 CLI; run with `cargo test -p rustier --test differential_tests -- --ignored`"]
 fn diff_cs_versions() {
