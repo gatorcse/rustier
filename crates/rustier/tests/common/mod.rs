@@ -5,8 +5,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use rustier::cache::ArtifactError;
@@ -273,11 +273,16 @@ pub(crate) fn assert_resolution_clean(res: &Resolution, params: &ResolutionParam
 
 pub(crate) struct TestHttpServer {
     pub(crate) base_url: String,
+    requests: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
 }
 
 impl TestHttpServer {
+    pub(crate) fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+
     pub(crate) fn start(routes: HashMap<String, (u16, Vec<u8>)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind test HTTP server");
         listener
@@ -286,6 +291,8 @@ impl TestHttpServer {
         let port = listener.local_addr().expect("local_addr").port();
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = Arc::clone(&stop);
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&requests);
 
         let routes: BTreeMap<String, (u16, Vec<u8>)> = routes.into_iter().collect();
 
@@ -321,6 +328,7 @@ impl TestHttpServer {
                         let mut first_line = req.lines().next().unwrap_or("").split_whitespace();
                         let method = first_line.next().unwrap_or("GET");
                         let raw_path = first_line.next().unwrap_or("/");
+                        log.lock().unwrap().push(format!("{method} {raw_path}"));
                         let path = raw_path.split('?').next().unwrap_or("/");
 
                         let (status, body) = match routes.get(path) {
@@ -355,6 +363,7 @@ impl TestHttpServer {
             base_url: format!("http://127.0.0.1:{port}"),
             stop,
             handle: Some(handle),
+            requests,
         }
     }
 }

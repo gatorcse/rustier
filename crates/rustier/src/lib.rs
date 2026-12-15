@@ -15,6 +15,7 @@
 //!
 //! For advanced integrations use the public modules below.
 //!
+//! - [`replay`] for optional restoration of caller-projected Maven artifact lists.
 //! - [`routing`] for logical source identities and selection policy.
 //! - [`core`] for the Maven model, dependency filters and [`core::ResolutionProcess`].
 //!   A [`BatchFetcher`] returns [`core::FetchResult`], the solver's metadata batch.
@@ -108,6 +109,7 @@ mod params;
 pub mod parse;
 pub mod print;
 mod publications;
+pub mod replay;
 pub mod repositories;
 mod resolve;
 mod resolver;
