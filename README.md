@@ -63,6 +63,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+### Restore an existing classpath
+
+If your application already records exact Maven artifacts, sizes and SHA-256 digests, [ordered replay](docs/replay.md) can fetch just those files or look them up offline. Ordinary resolution and fetching remain independent of lockfiles.
+
 ### Custom Repositories
 
 Use `add_repository` with `parse_repository(...)` to query additional Maven repositories or shorthands (`"google"`, `"jitpack"`, `file:///...`, or an HTTPS URL):

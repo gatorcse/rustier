@@ -588,6 +588,27 @@ impl FileCache {
         self
     }
 
+    /// The cache username available without reading credentials files.
+    ///
+    /// Explicit artifact authentication takes precedence. Otherwise use the first
+    /// matching direct credential. When a file can determine the username,
+    /// supply it explicitly on the artifact used for cache-only probes.
+    #[must_use]
+    pub fn cache_user<'a>(&'a self, artifact: &'a Artifact) -> Option<&'a str> {
+        if let Some(auth) = &artifact.authentication {
+            return auth.user.as_deref();
+        }
+        self.credentials
+            .iter()
+            .find_map(|cred| match cred {
+                Credentials::Direct(direct) if direct.auto_matches(&artifact.url, None) => {
+                    Some(direct)
+                }
+                _ => None,
+            })
+            .and_then(|direct| direct.username.as_deref())
+    }
+
     /// Computes the local filesystem path mapped from `url` under this cache's location.
     pub fn local_file(&self, url: &str, user: Option<&str>) -> Result<PathBuf, ArtifactError> {
         local_file(

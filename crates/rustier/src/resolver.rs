@@ -148,3 +148,22 @@ impl<MC: MetadataCache + Clone + 'static, AC: Cache> Resolver<MC, AC> {
         )
     }
 }
+
+impl<MC: MetadataCache> Resolver<MC, FileCache> {
+    /// Restores caller-projected Maven artifact lists without resolving metadata.
+    /// See [`crate::replay`] for validation, fallback and offline lookup.
+    #[must_use]
+    pub fn replay(
+        &self,
+        lists: impl IntoIterator<Item = impl IntoIterator<Item = crate::replay::ReplayItem>>,
+    ) -> crate::replay::Replay {
+        crate::replay::Replay::new(
+            self.artifact_cache.clone(),
+            self.sources.clone(),
+            lists
+                .into_iter()
+                .map(|list| list.into_iter().collect())
+                .collect(),
+        )
+    }
+}
