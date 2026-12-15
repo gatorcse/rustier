@@ -1,3 +1,9 @@
+mod verified;
+pub use verified::{
+    ExpectedArtifact, HitPolicy, IntegrityMismatch, IntegritySource, TransferStatus, Verification,
+    VerifiedFile, VerifiedFileError,
+};
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fmt;

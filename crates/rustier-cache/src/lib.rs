@@ -58,7 +58,10 @@ pub use credentials::{
     parse_credentials_seq,
 };
 pub use error::{ArtifactError, CacheParseError};
-pub use file_cache::FileCache;
+pub use file_cache::{
+    ExpectedArtifact, FileCache, HitPolicy, IntegrityMismatch, IntegritySource, TransferStatus,
+    Verification, VerifiedFile, VerifiedFileError,
+};
 pub use http::default_user_agent;
 pub use logger::{CacheLogger, NopLogger};
 pub use paths::{default_cache_dir, default_config_dirs, escape_path, local_file};
