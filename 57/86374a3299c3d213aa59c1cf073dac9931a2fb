@@ -1,0 +1,23 @@
+crates/rustier-cache/src/file_cache.rs
+  s_9b6a4db0fcb5c4::t_455ef9bd7ffc12 1-6
+crates/rustier-cache/src/file_cache/verified.rs
+  s_9b6a4db0fcb5c4::t_154c20ffc4a191 1-211
+crates/rustier-cache/src/lib.rs
+  s_9b6a4db0fcb5c4::t_284300cefcc391 61-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5786374a3299c3d213aa59c1cf073dac9931a2fb",
+  "prompts": {},
+  "sessions": {
+    "s_9b6a4db0fcb5c4": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2720a-f7f9-7950-b41c-69931837930c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
