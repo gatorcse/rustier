@@ -1,0 +1,29 @@
+crates/rustier-cache/src/file_cache/verified.rs
+  s_a6d7e58ef511fb::t_79049eeca508f6 345-346,468,471-478,510-514,535-543
+crates/rustier-cache/tests/verified_file_tests.rs
+  s_f169e53cefef50::t_a2a5201df1aa0e 391-442
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7ff071bcbedc0981d7c62343485ea2123caf80ee",
+  "prompts": {},
+  "sessions": {
+    "s_a6d7e58ef511fb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2773c-dbe3-7f62-8786-4e6e75f04823",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    },
+    "s_f169e53cefef50": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9a3a9a35-1261-42b2-98e3-013ef46785a4",
+        "model": "unknown"
+      },
+      "human_author": "Tristan Lohman <gatorcse@gmail.com>"
+    }
+  }
+}
