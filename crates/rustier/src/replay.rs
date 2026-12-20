@@ -48,6 +48,11 @@ pub use report::{
 
 use key::{Entry, Plan};
 
+#[cfg(feature = "lock")]
+pub(crate) fn validate_items(lists: &[Vec<ReplayItem>]) -> Result<(), ReplayError> {
+    Plan::build(lists).map(|_| ())
+}
+
 /// Trust applied to cache hits. Network bodies always require size and SHA-256.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Trust {

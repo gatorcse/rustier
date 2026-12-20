@@ -3,7 +3,7 @@
 This standalone package uses Rustier as a build tool would, with default features
 off and a caller-owned current-thread Tokio runtime. Its own Cargo workspace
 isolates it from Rustier's dev dependencies and `test-util` features.
-`Cargo.lock` pins the Rust test harness dependencies. Maven resolution has
+`Cargo.lock` pins the Rust test harness dependencies. Default Maven resolution has
 no lock, saved graph, serialization step or extra digest pass.
 
 Run from the repository root.
@@ -18,6 +18,11 @@ The Linux CI step runs the Rust tests without scpm, Coursier, Python or
 external Maven repositories. Use `cargo test --locked --offline` once Cargo's
 dependencies are cached. After changing workspace crate versions, refresh the
 consumer's Cargo lock as well.
+
+The optional `capture` test reuses this fixture to exercise the Rustier
+`lock` feature with and without Serde. Run `cargo test --locked --features lock --test capture`
+or `cargo test --locked --features serde --test capture`. The latter also compares
+independent processes after the originating server and cache are gone.
 
 ## What the tests exercise
 

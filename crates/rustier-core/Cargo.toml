@@ -12,8 +12,10 @@ categories = ["development-tools", "parser-implementations"]
 
 [features]
 test-util = []
+serde = ["dep:serde"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
 rustier-versions.workspace = true
 quick-xml.workspace = true
 thiserror.workspace = true

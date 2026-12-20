@@ -104,6 +104,8 @@ mod defaults;
 mod env;
 pub mod error;
 mod fetch;
+#[cfg(feature = "lock")]
+pub mod lock;
 pub mod mirror;
 mod params;
 pub mod parse;

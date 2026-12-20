@@ -67,6 +67,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 If your application already records exact Maven artifacts, sizes and SHA-256 digests, [ordered replay](docs/replay.md) can fetch just those files or look them up offline. Ordinary resolution and fetching remain independent of lockfiles.
 
+For historical explanations, enable the optional `lock` feature to [capture the completed graph and publication outcomes](docs/locked-resolution.md). Enable `serde` to serialize and validate saved records.
+
 ### Custom Repositories
 
 Use `add_repository` with `parse_repository(...)` to query additional Maven repositories or shorthands (`"google"`, `"jitpack"`, `file:///...`, or an HTTPS URL):

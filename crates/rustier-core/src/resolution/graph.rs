@@ -14,6 +14,15 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct NodeId(usize);
 
+impl NodeId {
+    /// Position in the discovery order of [`ResolutionGraph::nodes`].
+    /// This index is meaningful only within its original graph.
+    #[must_use]
+    pub fn index(self) -> usize {
+        self.0
+    }
+}
+
 /// An ordered root occurrence or a parent dependency in its exact path context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Requester {
@@ -25,6 +34,7 @@ pub enum Requester {
 /// The decision that selected a module's version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SelectionSource {
     /// Ordinary solver selection, including a sole requirement.
     Reconciled,
@@ -47,8 +57,17 @@ pub struct SelectedModule {
     pub source: SelectionSource,
 }
 
+impl SelectedModule {
+    /// Compare an effective request to this selection without a metadata lookup.
+    #[must_use]
+    pub fn satisfaction(&self, request: &VersionConstraint) -> Satisfaction {
+        satisfaction(request, Some(self))
+    }
+}
+
 /// Relationship between an effective request and an actual selected version.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Satisfaction {
     Satisfied,
     Unsatisfied,
@@ -134,6 +153,34 @@ impl Resolution {
         ResolutionGraph::build(self, self.processed_roots(), &self.reconciled_versions())
     }
 
+    /// Snapshot the fixed point without invoking reconciliation, filter or mapping hooks.
+    /// Returns `None` for partial or failed solves and when reconstructing a
+    /// pruned path context would require calling a user hook.
+    #[must_use]
+    pub fn completed_graph(&self) -> Option<ResolutionGraph> {
+        if !self.state.converged || !self.conflicts().is_empty() || !self.error_cache().is_empty() {
+            return None;
+        }
+        // Every dependency in a successful fixed point already carries its
+        // selected constraint, including configured forces and aligned views.
+        let versions = self
+            .dependencies()
+            .iter()
+            .map(Dependency::module_version_constraint)
+            .collect();
+        let cached_only = self.inputs.filter.is_some() || self.inputs.map_dependencies.is_some();
+        let graph =
+            ResolutionGraph::try_build(self, self.processed_roots(), &versions, cached_only)?;
+        if graph.roots.len() != self.root_dependencies().len()
+            || graph.nodes.iter().any(|node| {
+                node.error.is_some() || !graph.selected.contains_key(&node.dependency.module)
+            })
+        {
+            return None;
+        }
+        Some(graph)
+    }
+
     fn selection_source(&self, module: &Module) -> SelectionSource {
         if let Some(forced) = forced_version(&self.state.force_versions, module) {
             if forced_version(self.inputs.force_versions(), module) == Some(forced) {
@@ -155,6 +202,16 @@ impl ResolutionGraph {
         roots: Vec<ExpandedDependency>,
         reconciled: &HashMap<Module, VersionConstraint>,
     ) -> Self {
+        Self::try_build(resolution, roots, reconciled, false)
+            .expect("unrestricted graph expansion can compute cache misses")
+    }
+
+    fn try_build(
+        resolution: &Resolution,
+        roots: Vec<ExpandedDependency>,
+        reconciled: &HashMap<Module, VersionConstraint>,
+        cached_only: bool,
+    ) -> Option<Self> {
         let mut nodes = Vec::new();
         let mut ids = HashMap::new();
         let mut selected = BTreeMap::new();
@@ -221,7 +278,12 @@ impl ResolutionGraph {
         while index < nodes.len() {
             let dep = &nodes[index].dependency;
             if reconciled.contains_key(&dep.module) {
-                match resolution.expand(dep) {
+                let expansion = if cached_only {
+                    Ok(resolution.cached_expansion(dep)?)
+                } else {
+                    resolution.expand(dep)
+                };
+                match expansion {
                     Ok(children) => {
                         nodes[index].children = children
                             .iter()
@@ -235,11 +297,11 @@ impl ResolutionGraph {
             }
             index += 1;
         }
-        Self {
+        Some(Self {
             roots,
             nodes,
             selected,
-        }
+        })
     }
 
     /// Effective requests in root occurrence order, before version reconciliation.
