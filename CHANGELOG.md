@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed (Breaking)
+- **Graph requests (#84)** — `DependencyEdge` now includes `declared_version` and `management`. Add these fields to struct literals or use `..` in patterns. Existing `requested` and eviction queries retain their effective-request semantics. See [explaining managed versions](docs/graph-queries.md#which-version-did-a-dependency-ask-for).
 - **Publication and error records** — Use `ArtifactsResult::records()` and `VersionsResult::results()` to inspect individual outcomes. Artifact callbacks now use named publication types. See [selecting publications](docs/publications.md) and [matching lookup errors](docs/errors.md) for migration examples.
 - **Builder results (#32)** — Use `run()` or `run_blocking()` for a detailed result from each operation. Fetch keeps rule warnings. Version queries require a module and retain per-source failures even when every lookup fails. See the [migration table](docs/execution.md).
 - **Repository inputs** — `Resolve`, `Versions` and `Fetch` accept Maven repositories or shared handles in `with_repositories` and `add_repositories`. Replace `.with_repositories(Vec::new())` with `.no_repositories()`. Omit explicit method type arguments and use `Vec<Arc<dyn Repository>>` for mixed implementations or an empty iterator with a known item type.

@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 mod graph;
 mod inputs;
 pub use graph::{
-    DependencyEdge, DependencyNode, NodeId, Requester, ResolutionGraph, Satisfaction,
-    SelectedModule, SelectionSource,
+    DependencyEdge, DependencyNode, ManagedVersion, ManagementSource, NodeId, Requester,
+    ResolutionGraph, Satisfaction, SelectedModule, SelectionSource,
 };
 pub use inputs::ResolutionInputs;
 
@@ -291,29 +291,53 @@ fn with_normalized_optional(dep: &Dependency) -> Dependency {
     }
 }
 
-/// Filters `dependencies` using `exclusions` and merges `exclusions` into surviving entries.
-#[must_use]
-fn with_exclusions(
-    dependencies: &[(Configuration, Dependency)],
-    exclusions: &crate::exclusions::MinimizedExclusions,
-) -> Vec<(Configuration, Dependency)> {
-    if exclusions.is_empty() {
-        return dependencies.to_vec();
+// Keep evidence on the incoming edge. It must never change dependency identity,
+// node sharing, or the set of inputs passed to a user callback.
+#[derive(Clone, PartialEq, Eq)]
+struct ExpandedDependency {
+    dependency: Dependency,
+    evidence: Option<Box<VersionEvidence>>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct VersionEvidence {
+    declared: VersionConstraint,
+    management: Option<ManagedVersion>,
+}
+
+impl ExpandedDependency {
+    fn new(dependency: Dependency) -> Self {
+        Self {
+            dependency,
+            evidence: None,
+        }
     }
-    dependencies
-        .iter()
-        .filter(|(_, dep)| exclusions.allows(&dep.module.organization, &dep.module.name))
-        .map(|(cfg, dep)| {
-            let joined = dep.minimized_exclusions.join(exclusions);
-            if joined == dep.minimized_exclusions {
-                (cfg.clone(), dep.clone())
-            } else {
-                let mut d = dep.clone();
-                d.minimized_exclusions = joined;
-                (cfg.clone(), d)
-            }
-        })
-        .collect()
+
+    fn manage(&mut self, constraint: VersionConstraint, source: ManagementSource) {
+        let declared =
+            std::mem::replace(&mut self.dependency.version_constraint, constraint.clone());
+        self.evidence = Some(Box::new(VersionEvidence {
+            declared,
+            management: Some(ManagedVersion { constraint, source }),
+        }));
+    }
+
+    fn map(mut self, f: &DependencyMapFn) -> Self {
+        let declared = self
+            .evidence
+            .is_none()
+            .then(|| self.dependency.version_constraint.clone());
+        self.dependency = f(self.dependency);
+        if let Some(declared) = declared
+            && declared.as_str() != self.dependency.version_constraint.as_str()
+        {
+            self.evidence = Some(Box::new(VersionEvidence {
+                declared,
+                management: None,
+            }));
+        }
+        self
+    }
 }
 
 /// Default dependency filter used during resolution: ignores optional dependencies.
@@ -562,7 +586,7 @@ fn deps_with_dependency_management<F>(
     force_dep_mgmt_versions: bool,
     ignore_optional_from_dep_mgmt: bool,
     keep_config: F,
-) -> Vec<(Configuration, Dependency)>
+) -> Vec<(Configuration, ExpandedDependency)>
 where
     F: Fn(&Configuration) -> bool,
 {
@@ -594,16 +618,15 @@ where
         )
     });
 
-    let overrides_or_empty = overrides_opt.as_ref();
-
     dependencies
         .into_iter()
         .map(|(variant0, dep0)| {
             let mut variant = variant0;
-            let mut dep = dep0;
-            let key = dep.dep_management_key();
+            let mut expanded = ExpandedDependency::new(dep0);
+            let key = expanded.dependency.dep_management_key();
 
-            let dict_val = match overrides_or_empty.and_then(|o| o.get(&key)) {
+            let inherited = overrides_opt.as_ref().and_then(|o| o.get(&key));
+            let dict_val = match inherited {
                 None => dependency_management.get(&key).cloned(),
                 Some(prev) => match dependency_management.get(&key) {
                     None => Some(prev.clone()),
@@ -615,11 +638,20 @@ where
                 let use_managed_version = !mgmt_values.version_constraint.as_str().is_empty()
                     && (force_dep_mgmt_versions
                         || overrides_opt.is_none()
-                        || dep.version_constraint.as_str().is_empty()
-                        || overrides_opt.as_ref().is_some_and(|o| o.contains(&key)));
+                        || expanded.dependency.version_constraint.as_str().is_empty()
+                        || inherited.is_some());
                 if use_managed_version {
-                    dep = dep.with_version_constraint(mgmt_values.version_constraint);
+                    // or_else composes fields independently. An inherited entry
+                    // can supply exclusions alone and leave the version to the project.
+                    let source =
+                        if inherited.is_some_and(|v| !v.version_constraint.as_str().is_empty()) {
+                            ManagementSource::InheritedOverride
+                        } else {
+                            ManagementSource::Project
+                        };
+                    expanded.manage(mgmt_values.version_constraint, source);
                 }
+                let dep = &mut expanded.dependency;
                 if !mgmt_values.minimized_exclusions.is_empty() {
                     let new_excl = dep
                         .minimized_exclusions
@@ -630,6 +662,7 @@ where
                 }
             }
 
+            let dep = &mut expanded.dependency;
             if let Some(mgmt_values) = dependency_management.get(&key) {
                 if !mgmt_values.config.is_empty() && variant.is_empty() {
                     variant = mgmt_values.config.clone();
@@ -651,7 +684,7 @@ where
                 }
             }
 
-            (variant, dep)
+            (variant, expanded)
         })
         .collect()
 }
@@ -695,7 +728,7 @@ fn compute_final_dependencies(
     force_dep_mgmt_versions: bool,
     ignore_optional_from_dep_mgmt: bool,
     enable_dependency_overrides: bool,
-) -> Result<Vec<Dependency>, DependencyError> {
+) -> Result<Vec<ExpandedDependency>, DependencyError> {
     let (parents0, parent_cycle_opt) = parents_and_cycle(project, project_cache);
 
     let mut merged_props: Vec<(String, String)> = Vec::new();
@@ -740,10 +773,19 @@ fn compute_final_dependencies(
             None => *cfg == actual_config,
         },
     );
-    let raw_deps = with_exclusions(&managed, &from.minimized_exclusions);
-
-    let mut result = Vec::with_capacity(raw_deps.len());
-    for (variant0, dep0) in raw_deps {
+    let mut result = Vec::with_capacity(managed.len());
+    for (variant0, expanded) in managed {
+        let ExpandedDependency {
+            dependency: mut dep0,
+            evidence,
+        } = expanded;
+        let exclusions = &from.minimized_exclusions;
+        if !exclusions.is_empty() {
+            if !exclusions.allows(&dep0.module.organization, &dep0.module.name) {
+                continue;
+            }
+            dep0.minimized_exclusions = dep0.minimized_exclusions.join(exclusions);
+        }
         let mut dep = if from.optional == Some(true) && dep0.optional != Some(true) {
             let mut d = dep0;
             d.optional = Some(true);
@@ -758,30 +800,53 @@ fn compute_final_dependencies(
             variant0
         };
 
-        if !dep.configuration.is_empty() {
-            if parent_configs.contains(&variant) {
-                validate_dependency_coordinates(&dep)?;
-                result.push(dep);
+        if dep.configuration.is_empty()
+            && let Some(keep) = &keep_configs
+        {
+            if !keep.contains(&variant) {
+                continue;
             }
-        } else if let Some(keep) = &keep_configs {
-            if keep.contains(&variant) {
-                dep.configuration = if actual_config == Configuration::test()
-                    || actual_config == Configuration::runtime()
-                {
-                    Configuration::runtime()
-                } else {
-                    default_configuration.clone()
-                };
-                validate_dependency_coordinates(&dep)?;
-                result.push(dep);
-            }
-        } else if parent_configs.contains(&variant) {
-            validate_dependency_coordinates(&dep)?;
-            result.push(dep);
+            dep.configuration = if actual_config == Configuration::test()
+                || actual_config == Configuration::runtime()
+            {
+                Configuration::runtime()
+            } else {
+                default_configuration.clone()
+            };
+        } else if !parent_configs.contains(&variant) {
+            continue;
         }
+        validate_dependency_coordinates(&dep)?;
+        result.push(ExpandedDependency {
+            dependency: dep,
+            evidence,
+        });
     }
 
     Ok(result)
+}
+
+// Retain the ordered, configuration-filtered layers until root processing
+// finishes so equal versions from competing BOMs remain distinguishable.
+struct BomEntries<'a> {
+    merged: Overrides,
+    layers: Vec<(&'a BomDependency, Overrides)>,
+}
+
+impl BomEntries<'_> {
+    fn version(
+        &self,
+        key: &DependencyManagementKey,
+    ) -> Option<(&VersionConstraint, &BomDependency)> {
+        let version = &self.merged.get(key)?.version_constraint;
+        // Overrides::add_all takes the first non-empty version. If a forced
+        // layer clears a version, attribute that operation to its first entry.
+        self.layers.iter().find_map(|(bom, entries)| {
+            let value = entries.get(key)?;
+            (version.as_str().is_empty() || !value.version_constraint.as_str().is_empty())
+                .then_some((version, *bom))
+        })
+    }
 }
 
 /// A read-only resolution graph bound to the effective inputs used to compute it.
@@ -815,8 +880,10 @@ struct AttemptState {
     conflicts: HashSet<Dependency>,
     project_cache: HashMap<ModuleVersionConstraint, (ArtifactSourceRef, Project)>,
     error_cache: HashMap<ModuleVersionConstraint, Vec<RepositoryFailure>>,
-    final_dependencies_cache: HashMap<Dependency, Vec<Dependency>>,
-    final_dependencies_cache0: Mutex<HashMap<Dependency, Vec<Dependency>>>,
+    final_dependencies_cache: HashMap<Dependency, Arc<[ExpandedDependency]>>,
+    final_dependencies_cache0: Mutex<HashMap<Dependency, Arc<[ExpandedDependency]>>>,
+    // Only materialize the legacy cache inspection view when explicitly queried.
+    dependency_view: OnceLock<HashMap<Dependency, Vec<Dependency>>>,
 }
 
 impl Clone for AttemptState {
@@ -831,6 +898,7 @@ impl Clone for AttemptState {
             conflicts: self.conflicts.clone(),
             project_cache: self.project_cache.clone(),
             error_cache: self.error_cache.clone(),
+            dependency_view: OnceLock::new(),
             final_dependencies_cache: self.final_dependencies_cache.clone(),
             final_dependencies_cache0: Mutex::new(
                 self.final_dependencies_cache0
@@ -980,9 +1048,25 @@ impl Resolution {
     }
 
     /// Returns memoized transitive dependency lists keyed by [`Dependency`].
+    /// The first call materializes a dependency-only view of the expansion cache.
+    /// Use [`Self::graph`] for requests and version management evidence.
     #[must_use]
     pub fn final_dependencies_cache(&self) -> &HashMap<Dependency, Vec<Dependency>> {
-        &self.state.final_dependencies_cache
+        self.state.dependency_view.get_or_init(|| {
+            self.state
+                .final_dependencies_cache
+                .iter()
+                .map(|(parent, children)| {
+                    (
+                        parent.clone(),
+                        children
+                            .iter()
+                            .map(|child| child.dependency.clone())
+                            .collect(),
+                    )
+                })
+                .collect()
+        })
     }
 
     /// Returns the active dependency set.
@@ -994,6 +1078,7 @@ impl Resolution {
     fn flush_final_dependencies_cache(&mut self) {
         if let Ok(pending) = std::mem::take(&mut self.state.final_dependencies_cache0).into_inner()
         {
+            self.state.dependency_view.take();
             self.state.final_dependencies_cache.extend(pending);
         }
     }
@@ -1377,8 +1462,16 @@ impl Resolution {
     }
 
     fn final_dependencies0(&self, dep: &Dependency) -> Result<Vec<Dependency>, DependencyError> {
+        Ok(self
+            .expand(dep)?
+            .iter()
+            .map(|child| child.dependency.clone())
+            .collect())
+    }
+
+    fn expand(&self, dep: &Dependency) -> Result<Arc<[ExpandedDependency]>, DependencyError> {
         if !dep.transitive {
-            return Ok(Vec::new());
+            return Ok(Arc::default());
         }
 
         if let Some(cached) = self.state.final_dependencies_cache.get(dep) {
@@ -1395,7 +1488,7 @@ impl Resolution {
             .project_cache
             .get(&dep.module_version_constraint())
         else {
-            return Ok(Vec::new());
+            return Ok(Arc::default());
         };
 
         let mut res = compute_final_dependencies(
@@ -1410,14 +1503,17 @@ impl Resolution {
         )?;
 
         match &self.inputs.filter {
-            Some(f) => res.retain(|d| f(d)),
-            None if !self.inputs.keep_optional_dependencies => res.retain(default_filter),
+            Some(f) => res.retain(|d| f(&d.dependency)),
+            None if !self.inputs.keep_optional_dependencies => {
+                res.retain(|d| default_filter(&d.dependency))
+            }
             None => {}
         }
         if let Some(map_fn) = &self.inputs.map_dependencies {
-            res = res.into_iter().map(|d| map_fn(d)).collect();
+            res = res.into_iter().map(|d| d.map(map_fn)).collect();
         }
 
+        let res: Arc<[ExpandedDependency]> = res.into();
         if let Ok(mut guard) = self.state.final_dependencies_cache0.lock() {
             guard.insert(dep.clone(), res.clone());
         }
@@ -1433,7 +1529,10 @@ impl Resolution {
         out
     }
 
-    fn bom_entries(&self, bom_deps: &[BomDependency]) -> Overrides {
+    fn bom_entries<'a>(
+        &self,
+        bom_deps: impl IntoIterator<Item = &'a BomDependency>,
+    ) -> BomEntries<'a> {
         let mut overrides_list = Vec::new();
         for bom_dep in bom_deps {
             let key = (bom_dep.module.clone(), bom_dep.version_constraint.clone());
@@ -1459,15 +1558,18 @@ impl Resolution {
             let lookup = LayeredProperties::new(vec![&props]);
             let substituted = with_properties_overrides(&retained, &lookup);
             if !substituted.is_empty() {
-                overrides_list.push(substituted);
+                overrides_list.push((bom_dep, substituted));
             }
         }
-        Overrides::add_all(overrides_list.iter())
+        BomEntries {
+            merged: Overrides::add_all(overrides_list.iter().map(|(_, entries)| entries)),
+            layers: overrides_list,
+        }
     }
 
     #[must_use]
     pub fn bom_dep_mgmt_overrides(&self) -> Overrides {
-        self.bom_entries(&self.inputs.boms)
+        self.bom_entries(&self.inputs.boms).merged
     }
 
     #[must_use]
@@ -1481,61 +1583,60 @@ impl Resolution {
 
     #[must_use]
     pub fn processed_root_dependencies(&self) -> Vec<Dependency> {
+        self.processed_roots()
+            .into_iter()
+            .map(|root| root.dependency)
+            .collect()
+    }
+
+    fn processed_roots(&self) -> Vec<ExpandedDependency> {
         if !self.has_all_boms() {
             return Vec::new();
         }
-        let global_bom_overrides = self.bom_dep_mgmt_overrides();
-
-        let with_default: Vec<Dependency> = self
-            .root_dependencies()
+        let global = self.bom_entries(&self.inputs.boms);
+        self.root_dependencies()
             .iter()
-            .map(|dep| {
-                with_normalized_optional(&with_default_config(
-                    dep,
+            .map(|root| {
+                let mut dep = with_normalized_optional(&with_default_config(
+                    root,
                     &self.inputs.default_configuration,
-                ))
-            })
-            .collect();
-
-        let after_global: Vec<Dependency> = if global_bom_overrides.is_empty() {
-            with_default
-        } else {
-            with_default
-                .into_iter()
-                .map(|root_dep| {
-                    let mut root_dep0 = root_dep.add_overrides(&global_bom_overrides);
-                    if root_dep0.version_constraint.as_str().is_empty()
-                        && let Some(values) =
-                            global_bom_overrides.get(&root_dep0.dep_management_key())
-                    {
-                        root_dep0.version_constraint = values.version_constraint.clone();
-                    }
-                    root_dep0
-                })
-                .collect()
-        };
-
-        after_global
-            .into_iter()
-            .map(|root_dep| {
-                let dep_bom_mgmt = self.bom_entries(&root_dep.bom_dependencies);
-                let forced_boms: Vec<BomDependency> = root_dep
-                    .bom_dependencies
-                    .iter()
-                    .filter(|b| b.force_override_versions)
-                    .cloned()
-                    .collect();
-                let override_bom_mgmt = self.bom_entries(&forced_boms);
-                let mut root_dep0 = root_dep.add_overrides(&dep_bom_mgmt);
-                let key = root_dep0.dep_management_key();
-                if let Some(override_values) = override_bom_mgmt.get(&key) {
-                    root_dep0.version_constraint = override_values.version_constraint.clone();
-                } else if root_dep0.version_constraint.as_str().is_empty()
-                    && let Some(values) = dep_bom_mgmt.get(&key)
-                {
-                    root_dep0.version_constraint = values.version_constraint.clone();
+                ));
+                if !global.merged.is_empty() {
+                    dep = dep.add_overrides(&global.merged);
                 }
-                root_dep0
+                let local = self.bom_entries(&root.bom_dependencies);
+                let forced = self.bom_entries(
+                    root.bom_dependencies
+                        .iter()
+                        .filter(|b| b.force_override_versions),
+                );
+                let mut expanded = ExpandedDependency::new(dep.add_overrides(&local.merged));
+                let key = expanded.dependency.dep_management_key();
+                // A forced local BOM replaces even an explicit request. Otherwise
+                // global management fills a missing version before local management.
+                if let Some((version, bom)) = forced.version(&key) {
+                    expanded.manage(
+                        version.clone(),
+                        ManagementSource::RootBom(Box::new(bom.clone())),
+                    );
+                } else if expanded.dependency.version_constraint.as_str().is_empty() {
+                    if let Some((version, bom)) = global.version(&key)
+                        && !version.as_str().is_empty()
+                    {
+                        expanded.manage(
+                            version.clone(),
+                            ManagementSource::GlobalBom(Box::new(bom.clone())),
+                        );
+                    } else if let Some((version, bom)) = local.version(&key)
+                        && !version.as_str().is_empty()
+                    {
+                        expanded.manage(
+                            version.clone(),
+                            ManagementSource::RootBom(Box::new(bom.clone())),
+                        );
+                    }
+                }
+                expanded
             })
             .collect()
     }
@@ -2178,7 +2279,7 @@ impl Resolution {
         let reconciled = self.reconciled_versions();
         let mut sub = self.clone();
         sub.state.aligned_roots = Some(dependencies.to_vec());
-        let graph = ResolutionGraph::build(self, sub.processed_root_dependencies(), &reconciled);
+        let graph = ResolutionGraph::build(self, sub.processed_roots(), &reconciled);
         if let Some(error) = graph.nodes().find_map(|node| node.error.as_ref()) {
             return Err(error.clone());
         }
@@ -2262,6 +2363,7 @@ impl Resolution {
         self.state.project_cache.clear();
         self.state.imported_boms.clear();
         self.state.error_cache.clear();
+        self.state.dependency_view.take();
         self.state.final_dependencies_cache.clear();
         self.state.final_dependencies_cache0 = Mutex::default();
         self
@@ -2270,6 +2372,7 @@ impl Resolution {
     /// Clears `final_dependencies_cache`.
     #[must_use]
     pub fn clear_final_dependencies_cache(mut self) -> Self {
+        self.state.dependency_view.take();
         self.state.final_dependencies_cache.clear();
         self.state.final_dependencies_cache0 = Mutex::default();
         self

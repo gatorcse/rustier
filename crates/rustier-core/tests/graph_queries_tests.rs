@@ -5,8 +5,9 @@ use std::sync::Arc;
 use rustier_core::maven::default_configurations;
 use rustier_core::versions_lib::{Version, VersionConstraint};
 use rustier_core::{
-    Configuration, DEFAULT_MAX_ITERATIONS, Dependency, Module, ModuleName, Organization, Project,
-    Repository, Requester, Resolution, ResolutionInputs, ResolutionProcess, Satisfaction,
+    Activation, ActivationOs, Configuration, DEFAULT_MAX_ITERATIONS, Dependency,
+    DependencyManagementValues, ManagementSource, Module, ModuleName, Organization, Profile,
+    Project, Repository, Requester, Resolution, ResolutionInputs, ResolutionProcess, Satisfaction,
     SelectionSource, SyncArtifactFetch, TestRepository,
 };
 
@@ -308,4 +309,273 @@ fn one_malformed_pom_does_not_hide_unrelated_paths() {
             .is_empty()
     );
     assert!(result.subset(&[dep("cycle", "1")]).is_err());
+}
+
+fn platform(name: &str, version: &str) -> Project {
+    let mut bom = project(name, "1", vec![]);
+    bom.dependency_management
+        .push((Configuration::empty(), dep("x", version)));
+    bom
+}
+
+#[test]
+fn managed_root_occurrences_keep_their_own_requests_across_classpaths() {
+    let repo = repository(vec![
+        platform("first", "1"),
+        platform("second", "1"),
+        platform("other", "2"),
+        project("x", "1", vec![]),
+        project("x", "2", vec![]),
+    ]);
+    let first = dep("first", "1").to_bom_dependency();
+    let second = dep("second", "1").to_bom_dependency();
+    let other = dep("other", "1").to_bom_dependency();
+    let roots = vec![dep("x", ""), dep("x", "1"), dep("x", "")];
+    let inputs = ResolutionInputs::new()
+        .with_boms(vec![first.clone(), second, other.clone()])
+        .with_root_dependencies(roots.clone());
+    let compile = solve(&repo, ResolutionProcess::new(inputs.clone()));
+    let graph = compile.graph();
+    assert_eq!(graph.selected_modules()[&module("x")].version.as_str(), "1");
+    assert_eq!(graph.roots()[0].target, graph.roots()[1].target);
+    assert!(graph.roots()[1].management.is_none());
+    assert_eq!(graph.roots()[1].declared_version.as_str(), "1");
+    for index in [0, 2] {
+        let edge = &graph.roots()[index];
+        assert_eq!(edge.requester, Requester::Root(index));
+        assert_eq!(edge.declared_version.as_str(), "");
+        let managed = edge.management.as_ref().unwrap();
+        assert_eq!(managed.constraint.as_str(), "1");
+        assert_eq!(
+            managed.source,
+            ManagementSource::GlobalBom(Box::new(first.clone()))
+        );
+    }
+    let test = solve(
+        &repo,
+        ResolutionProcess::new(inputs.with_root_dependencies(vec![dep("x", "2"), dep("x", "")])),
+    );
+    let graph = test.graph();
+    assert_eq!(graph.selected_modules()[&module("x")].version.as_str(), "2");
+    let edge = &graph.roots()[1];
+    assert_eq!(edge.satisfaction, Satisfaction::Unsatisfied);
+    assert_eq!(edge.requested.version_constraint.as_str(), "1");
+    assert_eq!(edge.management.as_ref().unwrap().source.bom(), Some(&first));
+    let aligned = test.subset(&roots).unwrap().graph();
+    assert_eq!(aligned.roots()[0].management, edge.management);
+    assert_eq!(
+        aligned.selected_modules()[&module("x")].source,
+        SelectionSource::Alignment
+    );
+}
+
+#[test]
+fn forced_root_bom_beats_global_even_when_the_declaration_matches() {
+    let repo = repository(vec![
+        platform("global", "1"),
+        platform("local", "2"),
+        project("x", "1", vec![]),
+        project("x", "2", vec![]),
+    ]);
+    let global = dep("global", "1").to_bom_dependency();
+    let local = dep("local", "1").to_bom_dependency();
+    let forced = local.clone().with_force_override_versions(true);
+    let inputs = ResolutionInputs::new()
+        .with_boms(vec![global.clone()])
+        .with_root_dependencies(vec![
+            dep("x", "").add_bom(local.clone()),
+            dep("x", "").add_bom(global.clone()).add_bom(forced.clone()),
+            dep("x", "2").add_bom(forced.clone()),
+        ]);
+    let graph = solve(&repo, ResolutionProcess::new(inputs)).graph();
+    assert_eq!(
+        graph.roots()[0].management.as_ref().unwrap().source.bom(),
+        Some(&global)
+    );
+    for edge in &graph.roots()[1..] {
+        assert_eq!(edge.requested.version_constraint.as_str(), "2");
+        assert_eq!(
+            edge.management.as_ref().unwrap().source,
+            ManagementSource::RootBom(Box::new(forced.clone()))
+        );
+    }
+    assert_eq!(graph.roots()[1].declared_version.as_str(), "");
+    assert_eq!(graph.roots()[2].declared_version.as_str(), "2");
+    assert_eq!(
+        graph.selected_modules()[&module("x")].source,
+        SelectionSource::Reconciled
+    );
+    let local_only = resolve(&repo, vec![dep("x", "").add_bom(local.clone())]).graph();
+    assert_eq!(
+        local_only.roots()[0]
+            .management
+            .as_ref()
+            .unwrap()
+            .source
+            .bom(),
+        Some(&local)
+    );
+}
+
+#[test]
+fn management_survives_filtering_mapping_and_reconciliation_without_rerunning_hooks() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut parent = project(
+        "parent",
+        "1",
+        vec![
+            dep("excluded", "1"),
+            dep("optional", "1").with_optional(Some(true)),
+            dep("x", "${original}"),
+            dep("y", "1"),
+        ],
+    );
+    parent.properties.push(("original".into(), "1".into()));
+    parent
+        .dependency_management
+        .push((Configuration::import(), dep("platform", "1")));
+    let repo = repository(vec![
+        parent,
+        platform("platform", "2"),
+        project("x", "4", vec![]),
+        project("y", "3", vec![]),
+    ]);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let root =
+        dep("parent", "1").add_exclusion(Organization::new("demo"), ModuleName::new("excluded"));
+    let inputs = ResolutionInputs::new()
+        .with_root_dependencies(vec![root])
+        .with_force_dep_mgmt_versions(true)
+        .with_map_dependencies(Some(Arc::new(move |child| {
+            counter.fetch_add(1, Ordering::Relaxed);
+            child.with_version_constraint(VersionConstraint::new("3"))
+        })))
+        .with_force_versions([(module("x"), VersionConstraint::new("4"))].into());
+    let resolution = solve(&repo, ResolutionProcess::new(inputs));
+    let count = calls.load(Ordering::Relaxed);
+    assert!(count > 0);
+    let graph = resolution.graph();
+    let children = &graph.node(graph.roots()[0].target).unwrap().children;
+    assert_eq!(children.len(), 2);
+    let x = children
+        .iter()
+        .find(|edge| edge.requested.module == module("x"))
+        .unwrap();
+    assert_eq!(x.declared_version.as_str(), "1");
+    let managed = x.management.as_ref().unwrap();
+    assert_eq!(managed.constraint.as_str(), "2");
+    assert_eq!(managed.source, ManagementSource::Project);
+    assert_eq!(managed.source.bom(), None);
+    assert_eq!(x.requested.version_constraint.as_str(), "3");
+    assert_eq!(x.satisfaction, Satisfaction::Unsatisfied);
+    let selection = &graph.selected_modules()[&module("x")];
+    assert_eq!(selection.version.as_str(), "4");
+    assert_eq!(selection.source, SelectionSource::ConfiguredForce);
+    let y = children
+        .iter()
+        .find(|edge| edge.requested.module == module("y"))
+        .unwrap();
+    assert_eq!(y.declared_version.as_str(), "1");
+    assert_eq!(y.requested.version_constraint.as_str(), "3");
+    assert!(y.management.is_none());
+    assert_eq!(calls.load(Ordering::Relaxed), count);
+    let parent = &graph.node(graph.roots()[0].target).unwrap().dependency;
+    assert_eq!(
+        resolution.final_dependencies_cache()[parent],
+        children
+            .iter()
+            .map(|e| e.requested.clone())
+            .collect::<Vec<_>>()
+    );
+    let cleared = resolution.clone().clear_final_dependencies_cache();
+    assert!(cleared.final_dependencies_cache().is_empty());
+    assert_eq!(
+        cleared
+            .graph()
+            .node(graph.roots()[0].target)
+            .unwrap()
+            .children,
+        *children
+    );
+}
+
+#[test]
+fn inherited_overrides_and_project_management_are_specific_to_each_path() {
+    let mut parent = platform("parent", "2");
+    parent
+        .dependencies
+        .push((Configuration::empty(), dep("x", "")));
+    let repo = repository(vec![
+        parent,
+        project("x", "2", vec![]),
+        project("x", "3", vec![]),
+    ]);
+    let with_override = |dep0: Dependency| {
+        dep("parent", "1").add_override(
+            dep0.dep_management_key(),
+            DependencyManagementValues::from_dependency(Configuration::empty(), &dep0),
+        )
+    };
+    let graph = resolve(
+        &repo,
+        vec![
+            with_override(dep("x", "3")),
+            with_override(
+                dep("x", "").add_exclusion(Organization::new("demo"), ModuleName::new("z")),
+            ),
+        ],
+    )
+    .graph();
+    let child = |i: usize| &graph.node(graph.roots()[i].target).unwrap().children[0];
+    let inherited = child(0).management.as_ref().unwrap();
+    assert_eq!(inherited.source, ManagementSource::InheritedOverride);
+    assert_eq!(inherited.source.bom(), None);
+    assert_eq!(inherited.constraint.as_str(), "3");
+    let project = child(1).management.as_ref().unwrap();
+    assert_eq!(project.source, ManagementSource::Project);
+    assert_eq!(project.constraint.as_str(), "2");
+}
+
+#[test]
+fn independent_environments_keep_their_own_profile_management() {
+    let mut parent = project("parent", "1", vec![dep("x", "")]);
+    let os = |name: &str| ActivationOs {
+        name: Some(name.into()),
+        ..Default::default()
+    };
+    for (name, version) in [("linux", "1"), ("windows", "2")] {
+        parent.profiles.push(Profile {
+            id: name.into(),
+            active_by_default: None,
+            activation: Activation {
+                os: os(name),
+                ..Default::default()
+            },
+            dependencies: vec![],
+            dependency_management: vec![(Configuration::empty(), dep("x", version))],
+            properties: Default::default(),
+        });
+    }
+    let repo = repository(vec![
+        parent,
+        project("x", "1", vec![]),
+        project("x", "2", vec![]),
+    ]);
+    for (name, version) in [("linux", "1"), ("windows", "2")] {
+        let inputs = ResolutionInputs::new()
+            .with_root_dependencies(vec![dep("parent", "1")])
+            .with_os_info(os(name));
+        let graph = solve(&repo, ResolutionProcess::new(inputs)).graph();
+        let edge = &graph.node(graph.roots()[0].target).unwrap().children[0];
+        assert_eq!(edge.declared_version.as_str(), "");
+        assert_eq!(
+            edge.management.as_ref().unwrap().constraint.as_str(),
+            version
+        );
+        assert_eq!(
+            graph.selected_modules()[&module("x")].version.as_str(),
+            version
+        );
+    }
 }

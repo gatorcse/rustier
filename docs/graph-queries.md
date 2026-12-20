@@ -31,6 +31,59 @@ expensive. Use `edges()` to inspect each contextual request once or
 modules with no evictions. Combine selections across independent
 classpaths in the caller.
 
+## Which version did a dependency ask for?
+
+Use the graph from the operation that produced the classpath. For example,
+a versionless root can pick up 1.0 from a platform BOM. The compile graph
+selects 1.0. A separate test request with an additional explicit 2.0 root
+can select 2.0 while retaining the managed 1.0 request on the first edge.
+
+| Question | Evidence |
+| --- | --- |
+| What did the caller or POM declare? | `edge.declared_version` after property expansion. An empty constraint represents an omitted version. |
+| Did management supply a version? | `edge.management` records the constraint and source, including an assignment equal to the declaration. |
+| What reached reconciliation? | `edge.requested.version_constraint` includes any dependency mapping. Satisfaction and evictions use this value. |
+| What won and why? | Look up `edge.requested.module` in `graph.selected_modules()` for the concrete version and `SelectionSource`. |
+
+```rust
+let graph = fetched.resolution().graph();
+for edge in graph.roots() {
+    let Some(managed) = &edge.management else { continue };
+    if let Some(bom) = managed.source.bom() {
+        println!("{} supplied {} for {}", bom.repr(),
+            managed.constraint.as_str(), edge.requested.module.repr());
+    }
+}
+```
+
+`ManagementSource::GlobalBom` identifies the winning configured BOM.
+`RootBom` identifies one attached to a root. A forced root BOM can replace
+an explicit version. Otherwise the global BOMs fill missing versions first,
+followed by the root BOMs. BOM coordinates describe the configured import.
+A nested import may contain the original declaration.
+
+For a child request, `Project` means the requesting project's effective
+management supplied the version. `InheritedOverride` means an override
+reached it along the current path. Both return `None` from `source.bom()`
+because the original supplier is unknown after merging. Keep that uncertainty
+when reporting a decision. An absent `edge.management` means no version
+assignment by management, even if management contributed exclusions or scope.
+
+### Capturing an explanation
+
+Read `fetched.resolution().graph()` once per independent request and pair it
+with the ordered publication outcomes in [`fetched.artifacts().records()`](publications.md).
+Preserve root positions, parent and target IDs, and children in order. Assign
+local IDs when saving a graph and allow multiple incoming edges and cycles.
+Record the effective platform and JDK from the resolution inputs alongside
+the graph. Keep caller labels, workspace edges and local outputs separately.
+
+[Artifact replay](replay.md) alone cannot recover this evidence. A later
+metadata query can explain a different graph if a POM changes. The graph
+does not preserve raw property expressions, a complete import chain or a
+portable serialization format. Ordinary resolution and fetch require no
+capture step.
+
 ## Eviction policy
 
 ```rust

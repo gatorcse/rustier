@@ -4,8 +4,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rustier_versions::{Version, VersionConstraint, VersionInterval};
 
-use super::{Resolution, forced_version, project_properties};
-use crate::{Dependency, DependencyError, LayeredProperties, Module, Project, apply_substitution};
+use super::{ExpandedDependency, Resolution, forced_version, project_properties};
+use crate::{
+    BomDependency, Dependency, DependencyError, LayeredProperties, Module, Project,
+    apply_substitution,
+};
 
 /// An effective dependency within one [`ResolutionGraph`]. IDs are graph-local.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,10 +56,48 @@ pub enum Satisfaction {
     Unknown,
 }
 
+/// Where a managed version came from, independent of [selection](SelectionSource).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ManagementSource {
+    /// The winning BOM from [resolution inputs](crate::ResolutionInputs::boms).
+    GlobalBom(Box<BomDependency>),
+    /// The winning BOM attached to this root, including its force flag.
+    RootBom(Box<BomDependency>),
+    /// The requesting project's effective management. The original declaration
+    /// may come from a profile, parent or imported BOM and is unknown here.
+    Project,
+    /// An override propagated along this path. Its original supplier is unknown.
+    InheritedOverride,
+}
+
+impl ManagementSource {
+    /// The configured BOM when known. Its own imports may have been flattened.
+    #[must_use]
+    pub fn bom(&self) -> Option<&BomDependency> {
+        match self {
+            Self::GlobalBom(bom) | Self::RootBom(bom) => Some(bom),
+            Self::Project | Self::InheritedOverride => None,
+        }
+    }
+}
+
+/// Version supplied by dependency management before any dependency mapper runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedVersion {
+    pub constraint: VersionConstraint,
+    pub source: ManagementSource,
+}
+
 /// A request before version reconciliation, including all effective path settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyEdge {
     pub requester: Requester,
+    /// Original constraint after property expansion. Empty for a versionless request.
+    pub declared_version: VersionConstraint,
+    /// Present when management supplied a version, even if equal to the declaration.
+    pub management: Option<ManagedVersion>,
+    /// Effective request after management and any dependency mapping.
     pub requested: Dependency,
     pub target: NodeId,
     pub satisfaction: Satisfaction,
@@ -90,11 +131,7 @@ impl Resolution {
     /// resolution. Missing projects have no entry in [`ResolutionGraph::selected_modules`].
     #[must_use]
     pub fn graph(&self) -> ResolutionGraph {
-        ResolutionGraph::build(
-            self,
-            self.processed_root_dependencies(),
-            &self.reconciled_versions(),
-        )
+        ResolutionGraph::build(self, self.processed_roots(), &self.reconciled_versions())
     }
 
     fn selection_source(&self, module: &Module) -> SelectionSource {
@@ -115,7 +152,7 @@ impl Resolution {
 impl ResolutionGraph {
     pub(super) fn build(
         resolution: &Resolution,
-        roots: Vec<Dependency>,
+        roots: Vec<ExpandedDependency>,
         reconciled: &HashMap<Module, VersionConstraint>,
     ) -> Self {
         let mut nodes = Vec::new();
@@ -123,7 +160,12 @@ impl ResolutionGraph {
         let mut selected = BTreeMap::new();
         // Expand each selected context once in first-discovery order. Edges
         // retain distinct pre-reconciliation requests even if their targets coincide.
-        let mut edge = |requested: Dependency, requester, nodes: &mut Vec<DependencyNode>| {
+        let mut edge = |input: &ExpandedDependency, requester, nodes: &mut Vec<DependencyNode>| {
+            let requested = input.dependency.clone();
+            let (declared_version, management) = match &input.evidence {
+                Some(evidence) => (evidence.declared.clone(), evidence.management.clone()),
+                None => (requested.version_constraint.clone(), None),
+            };
             let mut effective = requested.clone();
             if let Some(constraint) = reconciled.get(&requested.module) {
                 effective.version_constraint = constraint.clone();
@@ -160,6 +202,8 @@ impl ResolutionGraph {
                     .and_then(|(_, project)| version_scheme(project)),
             };
             DependencyEdge {
+                declared_version,
+                management,
                 requester,
                 target,
                 satisfaction: satisfaction(constraint, selection),
@@ -169,7 +213,7 @@ impl ResolutionGraph {
         };
 
         let roots = roots
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(index, dep)| edge(dep, Requester::Root(index), &mut nodes))
             .collect();
@@ -177,10 +221,10 @@ impl ResolutionGraph {
         while index < nodes.len() {
             let dep = &nodes[index].dependency;
             if reconciled.contains_key(&dep.module) {
-                match resolution.final_dependencies0(dep) {
+                match resolution.expand(dep) {
                     Ok(children) => {
                         nodes[index].children = children
-                            .into_iter()
+                            .iter()
                             .map(|child| {
                                 edge(child, Requester::Dependency(NodeId(index)), &mut nodes)
                             })
