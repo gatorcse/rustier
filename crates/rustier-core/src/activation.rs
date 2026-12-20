@@ -11,6 +11,7 @@ pub enum JdkActivation {
 
 /// OS matching criteria for a Maven profile activation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ActivationOs {
     pub arch: Option<String>,
     pub families: BTreeSet<String>,

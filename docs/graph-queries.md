@@ -79,9 +79,9 @@ Record the effective platform and JDK from the resolution inputs alongside
 the graph. Keep caller labels, workspace edges and local outputs separately.
 
 [Artifact replay](replay.md) alone cannot recover this evidence. A later
-metadata query can explain a different graph if a POM changes. The graph
-does not preserve raw property expressions, a complete import chain or a
-portable serialization format. Ordinary resolution and fetch require no
+metadata query can explain a different graph if a POM changes. For a [portable snapshot](locked-resolution.md), use
+`LockedFetch::capture(&fetched)` with the optional `lock` feature. Raw property
+expressions and a complete import chain remain unavailable. Ordinary resolution and fetch require no
 capture step.
 
 ## Eviction policy

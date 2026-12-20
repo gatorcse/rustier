@@ -391,3 +391,125 @@ async fn select_a_sibling_of_only_one_resolved_version() {
     );
     assert_eq!(provider.metadata.lock().unwrap().len(), 2);
 }
+
+#[cfg(feature = "lock")]
+mod locked {
+    use super::*;
+    use rustier::cache::ExpectedArtifact;
+    use rustier::lock::{LockError, LockedFetch, Outcome, PublicationId};
+
+    const EXPECTED: ExpectedArtifact = ExpectedArtifact {
+        size: 12,
+        sha256: [42; 32],
+    };
+
+    #[tokio::test]
+    async fn capture_retains_sibling_snapshot_and_source_without_transports() {
+        let result = resolver(Provider::default())
+            .fetch(["org:snap:1-SNAPSHOT".parse().unwrap()])
+            .add_siblings(|_| {
+                vec![Sibling::new(
+                    Classifier::new("linux"),
+                    Type::new("native"),
+                    Extension::new("zip"),
+                )]
+            })
+            .run()
+            .await
+            .unwrap();
+        let lock = LockedFetch::capture(&result).unwrap();
+        let [main, native] = lock.publications() else {
+            panic!("missing records")
+        };
+        assert_eq!(native.parent, Some(PublicationId(0)));
+        assert_eq!(native.source.as_ref().unwrap().id, "native");
+        assert_eq!(main.file_version, "1-20261101.123456-1");
+        assert_eq!(native.file_version, "1-20261102.123456-2");
+        assert_eq!(native.publication.ty, "native");
+        assert!(matches!(
+            lock.replay_items(|_, _| None),
+            Err(LockError::MissingIntegrity(0))
+        ));
+        let items = lock.replay_items(|_, _| Some(EXPECTED)).unwrap();
+        assert_eq!(items[1].key.file_version().as_str(), native.file_version);
+        assert_eq!(items[1].key.classifier.as_ref().unwrap().as_str(), "linux");
+        assert_eq!(items[1].hint.as_ref().unwrap().as_str(), "native");
+        #[cfg(feature = "serde")]
+        {
+            let serialized = serde_json::to_string(&lock).unwrap();
+            assert!(!serialized.contains("https:"));
+            assert_eq!(lock, serde_json::from_str(&serialized).unwrap());
+            let original = serde_json::to_value(lock).unwrap();
+            for (path, invalid) in [
+                ("/publications/1/parent", serde_json::json!(1)),
+                (
+                    "/publications/1/file_version",
+                    serde_json::json!("2-20261102.123456-2"),
+                ),
+                ("/publications/0/source/id", serde_json::json!("unknown")),
+                ("/publications/0/selection", serde_json::json!(99)),
+            ] {
+                let mut value = original.clone();
+                *value.pointer_mut(path).unwrap() = invalid;
+                assert!(
+                    serde_json::from_value::<LockedFetch>(value).is_err(),
+                    "{path}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn duplicated_publications_keep_positions_and_must_agree_on_bytes() {
+        let result = resolver(Provider::default())
+            .fetch(["org:a:1".parse().unwrap()])
+            .add_transform_artifacts(|items| vec![items[0].clone(), items[0].clone()])
+            .add_siblings(|_| {
+                vec![
+                    jar("missing").optional(),
+                    jar("denied").optional(),
+                    jar("skip").optional(),
+                ]
+            })
+            .run()
+            .await
+            .unwrap();
+        let lock = LockedFetch::capture(&result).unwrap();
+        let records = lock.publications();
+        assert_eq!(records.len(), 8);
+        assert_eq!(records[1].outcome, Outcome::Absent);
+        assert_eq!(records[2].outcome, Outcome::Forbidden);
+        assert_eq!(records[3].outcome, Outcome::NoEligibleSource);
+        assert_eq!(records[5].parent, Some(PublicationId(4)));
+        let mut ids = vec![];
+        let replay = lock
+            .replay_items(|id, _| {
+                ids.push(id.0);
+                Some(EXPECTED)
+            })
+            .unwrap();
+        assert_eq!(ids, [0, 4]);
+        assert_eq!(replay[0].key, replay[1].key);
+        assert!(matches!(
+            lock.replay_items(|id, _| Some(ExpectedArtifact {
+                sha256: [id.0 as u8; 32],
+                ..EXPECTED
+            })),
+            Err(LockError::Replay(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn extras_cannot_silently_disappear_or_supply_a_url_as_identity() {
+        let result = resolver(Provider::default())
+            .fetch(["org:a:1".parse().unwrap()])
+            .add_extra_artifacts(|items| vec![items[0].extra(items[0].artifact.clone())])
+            .run()
+            .await
+            .unwrap();
+        assert!(matches!(
+            LockedFetch::capture(&result),
+            Err(LockError::UnsupportedPublication(1))
+        ));
+    }
+}

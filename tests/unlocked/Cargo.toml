@@ -6,7 +6,12 @@ version = "0.0.0"
 publish = false
 edition = "2024"
 
+[features]
+lock = ["rustier/lock"]
+serde = ["lock", "rustier/serde", "dep:serde_json"]
+
 [dependencies]
+serde_json = { version = "1", optional = true }
 rustier = { path = "../../crates/rustier", default-features = false }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time", "sync"] }
 tempfile = "3"

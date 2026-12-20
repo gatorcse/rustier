@@ -36,7 +36,7 @@ jobs:
       - name: Rustdoc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --workspace --no-deps --all-features
       - name: Doctests
         run: cargo test --doc --workspace
 
@@ -52,7 +52,7 @@ jobs:
         run: rustup toolchain install 1.89.0 --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Check workspace with MSRV
-        run: cargo check --workspace --all-targets
+        run: cargo check --workspace --all-targets --all-features
 
   check:
     name: Clippy & Test (${{ matrix.os }})
@@ -80,10 +80,13 @@ jobs:
         run: ./scripts/fetch-test-fixtures.sh
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Test
         run: cargo nextest run --workspace
+
+      - name: Capture graphs and round-trip portable records
+        run: cargo test --locked -p rustier --features serde --test lock_tests --test publication_tests
 
       - name: Check and test async-only rustier
         if: runner.os == 'Linux'
@@ -102,3 +105,5 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          cargo test --locked --features lock --test capture
+          cargo test --locked --features serde --test capture

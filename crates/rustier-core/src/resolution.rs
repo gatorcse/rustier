@@ -869,6 +869,7 @@ pub struct Resolution {
 /// effective forces, which also include the decisions of previous rules.
 #[derive(Default)]
 struct AttemptState {
+    converged: bool,
     aligned_roots: Option<Vec<Dependency>>,
     alignment_versions: HashMap<Module, VersionConstraint>,
     alignment_conflicts: HashSet<Module>,
@@ -889,6 +890,7 @@ struct AttemptState {
 impl Clone for AttemptState {
     fn clone(&self) -> Self {
         Self {
+            converged: self.converged,
             aligned_roots: self.aligned_roots.clone(),
             alignment_versions: self.alignment_versions.clone(),
             alignment_conflicts: self.alignment_conflicts.clone(),
@@ -1469,18 +1471,27 @@ impl Resolution {
             .collect())
     }
 
-    fn expand(&self, dep: &Dependency) -> Result<Arc<[ExpandedDependency]>, DependencyError> {
+    fn cached_expansion(&self, dep: &Dependency) -> Option<Arc<[ExpandedDependency]>> {
         if !dep.transitive {
-            return Ok(Arc::default());
+            return Some(Arc::default());
         }
+        self.state
+            .final_dependencies_cache
+            .get(dep)
+            .cloned()
+            .or_else(|| {
+                self.state
+                    .final_dependencies_cache0
+                    .lock()
+                    .ok()?
+                    .get(dep)
+                    .cloned()
+            })
+    }
 
-        if let Some(cached) = self.state.final_dependencies_cache.get(dep) {
-            return Ok(cached.clone());
-        }
-        if let Ok(guard) = self.state.final_dependencies_cache0.lock()
-            && let Some(cached) = guard.get(dep)
-        {
-            return Ok(cached.clone());
+    fn expand(&self, dep: &Dependency) -> Result<Arc<[ExpandedDependency]>, DependencyError> {
+        if let Some(cached) = self.cached_expansion(dep) {
+            return Ok(cached);
         }
 
         let Some((_, proj)) = self
@@ -1870,6 +1881,7 @@ impl Resolution {
             if *cur.state.dependency_set.set() == combined
                 && cur.state.conflicts == next_conflicts_set
             {
+                cur.state.converged = true;
                 return cur;
             }
 
@@ -2279,7 +2291,7 @@ impl Resolution {
         let reconciled = self.reconciled_versions();
         let mut sub = self.clone();
         sub.state.aligned_roots = Some(dependencies.to_vec());
-        let graph = ResolutionGraph::build(self, sub.processed_roots(), &reconciled);
+        let graph = ResolutionGraph::build(&sub, sub.processed_roots(), &reconciled);
         if let Some(error) = graph.nodes().find_map(|node| node.error.as_ref()) {
             return Err(error.clone());
         }
