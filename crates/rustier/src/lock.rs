@@ -4,18 +4,26 @@
 //! [`LockedResolution`] records decisions. A [`LockedFetch`] adds publication
 //! outcomes. Neither claims that a file has been verified. Supply trusted
 //! evidence separately to [`LockedFetch::replay_items`].
+//!
+//! Use [`LockedResolution::explain`] for bounded historical paths and
+//! [`LockedFetch::diff`] to compare captures after an upgrade. Both operations
+//! use only the stored graph and require no resolver, cache or runtime.
 
+mod diff;
 mod fetch;
 mod graph;
+mod query;
 
 use std::collections::BTreeMap;
 
 use crate::{Module, ModuleName, Organization, Publication};
+pub use diff::{Change, EnvironmentChange, FetchDiff, ResolutionDiff};
 pub use fetch::{LockedFetch, LockedPublication, Outcome, PublicationId, Source};
 pub use graph::{
     Bom, Edge, Environment, Exclusion, LockedResolution, Management, ManagementOrigin, ModuleId,
     Node, NodeId, Selection,
 };
+pub use query::{Explanation, PathLimits, PublicationRef, Request, Requester};
 
 /// Current format of the graph and its associated publication records.
 pub const FORMAT_VERSION: u32 = 1;
@@ -76,7 +84,7 @@ impl Coordinate {
 }
 
 /// Publication selector or the concrete publication returned by a provider.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PublicationSpec {
     pub name: String,

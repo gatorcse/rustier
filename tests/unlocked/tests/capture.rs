@@ -46,6 +46,14 @@ async fn independent_systems() {
     assert!(!contains(&mac, "linux"));
     assert!(contains(&mac, "mac"));
     assert!(contains(&linux, "modern"));
+    let delta = linux.diff(&mac);
+    assert!(delta.resolution.environment.is_some());
+    assert!(delta.resolution.selections.iter().any(
+        |change| matches!(change, rustier::lock::Change::Removed(s) if s.module.name == "linux")
+    ));
+    assert!(delta.publications.iter().any(
+        |change| matches!(change, rustier::lock::Change::Added(p) if p.selection.module.name == "mac")
+    ));
 }
 
 #[cfg(feature = "serde")]
@@ -73,8 +81,22 @@ async fn portable_bytes_across_processes() {
         .lines()
         .find_map(|line| line.strip_prefix("GRAPH="))
         .unwrap();
-    let restored: LockedFetch = serde_json::from_str(bytes).unwrap();
+    let restored = unlocked_consumer::read_snapshot(bytes.as_bytes()).unwrap();
+    // No repository or cache exists during this explanation.
+    let shared = "org:shared".parse().unwrap();
+    let why = restored.resolution().explain(
+        &shared,
+        rustier::lock::PathLimits {
+            max_paths: 10,
+            max_steps: 100,
+        },
+    );
+    assert_eq!(why.selection.unwrap().version, "2");
+    assert_eq!(why.paths.len(), 2);
+    assert_eq!(restored.resolution().evictions().count(), 1);
+    assert_eq!(restored.publications_for(&shared).count(), 1);
     let independent = capture("Linux", "amd64").await;
+    assert!(restored.diff(&independent).is_empty());
     assert_eq!(restored, independent);
     assert_eq!(bytes, serde_json::to_string(&independent).unwrap());
     assert!(!bytes.contains("127.0.0.1"));

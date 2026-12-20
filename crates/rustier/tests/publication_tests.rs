@@ -512,4 +512,86 @@ mod locked {
             Err(LockError::UnsupportedPublication(1))
         ));
     }
+
+    #[tokio::test]
+    async fn publication_diffs_track_occurrences_and_parent_identity_across_reordering() {
+        use rustier::lock::Change;
+        async fn run(names: &[&str]) -> LockedFetch {
+            let result = resolver(Provider::default())
+                .fetch(
+                    names
+                        .iter()
+                        .map(|name| format!("org:{name}:1").parse().unwrap()),
+                )
+                .with_classpath_order(true)
+                .add_siblings(|_| vec![jar("native"), jar("missing").optional()])
+                .run()
+                .await
+                .unwrap();
+            LockedFetch::capture(&result).unwrap()
+        }
+        let only = run(&["b"]).await;
+        let both = run(&["a", "b"]).await;
+        let b = "org:b".parse().unwrap();
+        let records: Vec<_> = both.publications_for(&b).collect();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[2].record.outcome, Outcome::Absent);
+        let parent_id = records[2].record.parent.unwrap();
+        assert_eq!(both.publication(parent_id), Some(records[0]));
+        assert!(both.publication(PublicationId(99)).is_none());
+        let diff = only.diff(&both);
+        assert_eq!(diff.publications.len(), 3);
+        assert!(
+            diff.publications
+                .iter()
+                .all(|c| matches!(c, Change::Added(p) if p.selection.module.name == "a"))
+        );
+        let reverse = run(&["b", "a"]).await;
+        let diff = both.diff(&reverse);
+        assert_eq!(diff.publications.len(), 3);
+        assert!(
+            diff.publications
+                .iter()
+                .all(|c| matches!(c, Change::Changed { before, after } if before.id != after.id))
+        );
+        assert!(both.diff(&both).is_empty());
+    }
+
+    #[cfg(feature = "serde")]
+    #[tokio::test]
+    async fn offline_diff_sees_snapshot_filename_source_and_outcome_changes() {
+        use rustier::lock::Change;
+        let result = resolver(Provider::default())
+            .fetch(["org:snap:1-SNAPSHOT".parse().unwrap()])
+            .add_siblings(|_| vec![jar("missing").optional()])
+            .run()
+            .await
+            .unwrap();
+        let original = LockedFetch::capture(&result).unwrap();
+        let mut value = serde_json::to_value(&original).unwrap();
+        value["publications"][0]["file_version"] = serde_json::json!("1-20261103.123456-3");
+        value["publications"][1]["source"] =
+            serde_json::json!({"id":"replacement","aliases":["replacement"]});
+        value["publications"][1]["outcome"] = serde_json::json!("Found");
+        let newer: LockedFetch = serde_json::from_value(value).unwrap();
+        let diff = original.diff(&newer);
+        assert!(diff.resolution.is_empty());
+        assert_eq!(diff.publications.len(), 2);
+        let [
+            Change::Changed {
+                before: main,
+                after: updated,
+            },
+            Change::Changed {
+                before: sibling,
+                after: found,
+            },
+        ] = diff.publications.as_slice()
+        else {
+            panic!("expected a main and a sibling change");
+        };
+        assert_ne!(main.record.file_version, updated.record.file_version);
+        assert_ne!(sibling.record.source, found.record.source);
+        assert_eq!(found.record.outcome, Outcome::Found);
+    }
 }
