@@ -7,6 +7,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
 
+/// Read a saved fetch without constructing any repository, cache or runtime.
+#[cfg(feature = "serde")]
+pub fn read_snapshot(
+    reader: impl std::io::Read,
+) -> Result<rustier::lock::LockedFetch, serde_json::Error> {
+    serde_json::from_reader(reader)
+}
+
 #[derive(Default)]
 struct State {
     routes: HashMap<String, (u16, Vec<u8>)>,
