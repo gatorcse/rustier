@@ -19,6 +19,8 @@ async fn capture(os: &str, arch: &str) -> LockedFetch {
     let cold = fetch.run().await.unwrap();
     let count = repo.requests().len();
     let locked = LockedFetch::capture(&cold).unwrap();
+    #[cfg(feature = "serde")]
+    unlocked_consumer::evidence::check_capture(&cold, &locked);
     let warm = fetch.run().await.unwrap();
     let second = LockedFetch::capture(&warm).unwrap();
     assert_eq!(locked, second);
@@ -100,4 +102,59 @@ async fn portable_bytes_across_processes() {
     assert_eq!(restored, independent);
     assert_eq!(bytes, serde_json::to_string(&independent).unwrap());
     assert!(!bytes.contains("127.0.0.1"));
+}
+
+#[cfg(feature = "serde")]
+#[tokio::test]
+async fn independent_request_order_does_not_change_saved_graphs() {
+    use rustier::lock::Change;
+    async fn run(reverse: bool) -> (Vec<u8>, Vec<u8>) {
+        let repo = Repository::start().await;
+        let dir = tempdir().unwrap();
+        let resolver = Resolver::with_cache(FileCache::with_location(dir.path()))
+            .with_repositories([MavenRepository::new(repo.url())]);
+        let compile = resolver.fetch(["org:app:1".parse().unwrap()]);
+        let test = compile
+            .clone()
+            .add_dependency("org:test:1".parse().unwrap());
+        let save = |fetch: rustier::FetchResult| {
+            let snapshot = LockedFetch::capture(&fetch).unwrap();
+            unlocked_consumer::evidence::check_capture(&fetch, &snapshot);
+            serde_json::to_vec(&snapshot).unwrap()
+        };
+        let (a, b) = if reverse {
+            (test, compile)
+        } else {
+            (compile, test)
+        };
+        let first = save(a.run().await.unwrap());
+        let second = save(b.run().await.unwrap());
+        let requests = repo.requests().len();
+        assert_eq!(first, save(a.run().await.unwrap()));
+        assert_eq!(second, save(b.run().await.unwrap()));
+        assert_eq!(requests, repo.requests().len());
+        if reverse {
+            (second, first)
+        } else {
+            (first, second)
+        }
+    }
+    let captures = run(false).await;
+    assert_eq!(captures, run(true).await);
+    let (first, second) = captures;
+    let before = unlocked_consumer::read_snapshot(&first[..]).unwrap();
+    let after = unlocked_consumer::read_snapshot(&second[..]).unwrap();
+    let delta = before.diff(&after);
+    assert!(delta.resolution.environment.is_none());
+    assert_eq!(delta.resolution.selections.len(), 2);
+    assert!(delta.resolution.selections.iter().any(|d| matches!(d,
+        Change::Changed {before,after} if before.module.name == "shared" &&
+        before.version == "1" && after.version == "2"
+    )));
+    assert!(delta.resolution.selections.iter().any(|d| matches!(d,
+        Change::Added(s) if s.module.name == "test"
+    )));
+    assert!(after.diff(&before).publications.iter().any(|d| matches!(d,
+        Change::Removed(p) if p.selection.module.name == "test"
+    )));
 }

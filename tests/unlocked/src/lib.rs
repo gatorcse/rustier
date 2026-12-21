@@ -185,3 +185,6 @@ async fn serve(mut socket: TcpStream, state: Arc<Mutex<State>>) -> std::io::Resu
     }
     socket.shutdown().await
 }
+
+#[cfg(feature = "serde")]
+pub mod evidence;
