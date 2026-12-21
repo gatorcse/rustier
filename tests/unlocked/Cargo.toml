@@ -16,3 +16,7 @@ rustier = { path = "../../crates/rustier", default-features = false }
 tokio = { version = "1", features = ["rt", "macros", "net", "io-util", "time", "sync"] }
 tempfile = "3"
 sha1 = "0.11"
+
+[[example]]
+name = "offline"
+required-features = ["serde"]

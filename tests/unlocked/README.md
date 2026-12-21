@@ -80,3 +80,39 @@ not establish a relative library speed or a CI performance threshold.
 For application migration, see [execution results](../../docs/execution.md),
 [graph queries](../../docs/graph-queries.md) and
 [publication records](../../docs/publications.md).
+
+## Measure optional capture and offline queries
+
+The [validation report](../../docs/lock-validation.md) includes results and
+instructions for checking a consumer's own fetches. For a self-contained run,
+use a fresh temporary directory and run from `tests/unlocked` with Cargo's
+default target directory.
+
+```sh
+out=$(mktemp -d)
+cargo run --locked --release --example measure
+cargo run --locked --release --features serde --example measure
+cargo run --locked --release --features serde --example measure -- "$out/fetches.json"
+cargo run --locked --release --features serde --example offline -- "$out/fetches.json"
+```
+
+The first two commands time the same warm fetch without saving a graph.
+Passing a new output path with Serde enabled also times capture from the
+completed fetch. The last command runs in a separate process after the
+loopback server and temporary cache have gone away. Supply a JSON array of
+`LockedFetch` values to measure a different workload. Use compact JSON for
+comparable decode timings. Timings exclude file I/O and correctness checks
+outside the loops. Query and diff timings include dropping each answer.
+
+For process memory on macOS, run these after building the examples. On Linux
+use `/usr/bin/time -v` and check the units.
+
+```sh
+/usr/bin/time -l target/release/examples/offline "$out/fetches.json"
+/usr/bin/time -l target/release/examples/offline "$out/fetches.json" 1
+/usr/bin/time -l target/release/examples/offline "$out/fetches.json" 11
+```
+
+A positive copy count switches to decoding and retaining that many independent
+batches. Pick counts that fit in RAM. Small inputs can disappear into allocator
+and process noise. Use the same file for each run.

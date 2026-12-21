@@ -166,3 +166,6 @@ state and callbacks. It cannot detect secrets placed inside ordinary names.
 The application chooses the enclosing encoding, cross-graph deduplication,
 workspace edges, local outputs, trusted digests, invalidation policy and
 writes. No lockfile is created by Rustier.
+
+See the [validation report](lock-validation.md) for a downstream comparison,
+measurements and a standalone harness for checking other workloads.
