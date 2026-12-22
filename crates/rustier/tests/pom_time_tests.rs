@@ -414,3 +414,46 @@ async fn expired_evidence_refreshes_and_a_missing_header_invalidates_it() {
     );
     assert_eq!(http.requests(), [format!("HEAD {A}"), format!("HEAD {A}")]);
 }
+
+#[tokio::test]
+async fn unsupported_head_preserves_get_evidence_offline_even_after_clock_rollback() {
+    use rustier::cache::{FixedClock, Ttl};
+    use std::sync::Arc;
+
+    for status in [405, 501] {
+        let http = TestHttpServer::with_handler(move |method, _, _| {
+            if method == "GET" {
+                (200, HEADER.into(), POM.to_vec())
+            } else {
+                (status, String::new(), vec![])
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FixedClock::from_epoch_millis(1_600_000_000_000));
+        let ttl = Duration::from_secs(60);
+        let provider = cache(&dir)
+            .with_shared_clock(clock.clone())
+            .with_ttl(Some(Ttl::Finite(ttl)));
+        let resolver = Resolver::with_cache(provider.clone()).with_routing(routes(&http));
+        let result = resolver
+            .resolve(["org.example:lib:1".parse().unwrap()])
+            .run()
+            .await
+            .unwrap();
+        clock.advance(ttl);
+        assert_eq!(
+            resolver
+                .selected_pom_last_modified(result.resolution(), &module())
+                .await
+                .unwrap(),
+            None
+        );
+        let offline = Resolver::with_cache(provider.with_cache_policies([CachePolicy::LocalOnly]))
+            .with_routing(routes(&http));
+        let saved = offline.pom_last_modified(module(), Version::new("1"));
+        assert_eq!(saved.run().await.unwrap(), date());
+        clock.set_millis(1_599_999_999_000);
+        assert_eq!(saved.run().await.unwrap(), date());
+        assert_eq!(http.requests(), [format!("GET {A}"), format!("HEAD {A}")]);
+    }
+}

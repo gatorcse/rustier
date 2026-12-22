@@ -30,8 +30,10 @@ async fn cached(file: &Path, now: u64, ttl: Ttl) -> Option<u64> {
     }
     let raw = tokio::fs::read_to_string(path).await.ok()?;
     let (observed, modified) = raw.strip_suffix('\n')?.split_once(' ')?;
-    let elapsed = now.checked_sub(observed.parse().ok()?)?;
-    if ttl.finite_millis().is_some_and(|limit| elapsed >= limit) {
+    let observed = observed.parse().ok()?;
+    if let Some(limit) = ttl.finite_millis()
+        && now.checked_sub(observed)? >= limit
+    {
         return None;
     }
     let modified: u64 = modified.parse().ok()?;
@@ -94,6 +96,12 @@ impl FileCache {
         let result = self
             .head_last_modified(&artifact, url, HeadPurpose::Evidence, &creds)
             .await;
+        // A server that cannot answer HEAD says nothing about the POM.
+        // Preserve the earlier GET evidence for offline callers.
+        if matches!(&result, Err(e) if matches!(e.http_status(), Some(405 | 501))) {
+            guard.mark_last_modified(None);
+            return Ok(None);
+        }
         if result.is_ok() || result.as_ref().is_err_and(ArtifactError::is_not_found) {
             let observed = self.clock.now_millis();
             let value = result.as_ref().ok().copied().flatten();

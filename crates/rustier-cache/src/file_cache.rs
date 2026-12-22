@@ -1382,7 +1382,6 @@ impl FileCache {
                             }
                             // Preserve Coursier update checks. An inconclusive HEAD
                             // there triggers GET, while explicit probes stop here.
-                            405 | 501 => Ok(None),
                             _ if matches!(purpose, HeadPurpose::Update(_))
                                 && !prep.response.status().is_success()
                                 && !is_retryable_status(status) =>

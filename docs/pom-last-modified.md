@@ -83,4 +83,6 @@ identical probes in one process share a HEAD across caches using the same
 directory and request settings. A HEAD follows the normal HTTP authentication,
 proxy, TLS, redirect, retry and host backoff rules. It neither downloads a
 body nor marks the POM fresh. Offline probes can read prior evidence regardless
-of age and never contact the repository.
+of age and never contact the repository. An unsupported HEAD leaves earlier
+evidence available offline. Confirmed absence or a successful response with
+no valid date clears the old value.
