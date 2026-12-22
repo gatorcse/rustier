@@ -1,3 +1,4 @@
+pub(crate) mod modified;
 mod verified;
 pub use verified::{
     ExpectedArtifact, HitPolicy, IntegrityMismatch, IntegritySource, TransferStatus, Verification,
@@ -45,6 +46,11 @@ use crate::throttle::{
     DEFAULT_MAX_HTTP_RETRY_AFTER, HoldOff, HostThrottle, cap_duration, scale_duration,
 };
 use crate::transport::{CertificateInput, ProxyConfig, TlsConfig, build_http_client};
+
+enum HeadPurpose {
+    Update(Option<u64>),
+    Evidence,
+}
 
 #[derive(Clone, Debug)]
 struct RetryConfig {
@@ -1201,7 +1207,7 @@ impl FileCache {
         };
 
         let remote_last_mod = self
-            .head_last_modified(artifact, url, file_last_mod, all_creds)
+            .head_last_modified(artifact, url, HeadPurpose::Update(file_last_mod), all_creds)
             .await?;
 
         let needs_download = match (file_last_mod, remote_last_mod) {
@@ -1315,9 +1321,13 @@ impl FileCache {
         &self,
         artifact: &Artifact,
         url: &str,
-        current_last_mod: Option<u64>,
+        purpose: HeadPurpose,
         all_creds: &[DirectCredentials],
     ) -> Result<Option<u64>, ArtifactError> {
+        let current_last_mod = match purpose {
+            HeadPurpose::Update(local) => local,
+            HeadPurpose::Evidence => None,
+        };
         if url.starts_with("file:/") {
             let src = file_url_to_path(url)?;
             return Ok(file_mtime_millis(&src));
@@ -1409,7 +1419,36 @@ impl FileCache {
                             _ => {
                                 self.logger
                                     .checking_updates_result(url, current_last_mod, None);
-                                Ok(None)
+                                // Coursier refresh treats an inconclusive HEAD as a
+                                // reason to GET. An explicit probe has no GET fallback.
+                                match purpose {
+                                    HeadPurpose::Update(_) => Ok(None),
+                                    HeadPurpose::Evidence => match status {
+                                        405 | 501 => Ok(None),
+                                        404 | 410 => Err(ArtifactError::NotFound {
+                                            file: diagnostic_location(url),
+                                            permanent: Some(true),
+                                            http_status: Some(status),
+                                        }),
+                                        401 => Err(ArtifactError::Unauthorized {
+                                            file: diagnostic_location(url),
+                                            realm: None,
+                                        }),
+                                        403 => Err(ArtifactError::Forbidden {
+                                            file: diagnostic_location(url),
+                                        }),
+                                        _ => Err(ArtifactError::HttpError {
+                                            url: diagnostic_location(url),
+                                            response_code: status,
+                                            reason: prep
+                                                .response
+                                                .status()
+                                                .canonical_reason()
+                                                .unwrap_or("unexpected HTTP status")
+                                                .into(),
+                                        }),
+                                    },
+                                }
                             }
                         }
                     }
@@ -1909,7 +1948,9 @@ impl FileCache {
                 Some(Ok(()))
             }
             InFlightOutcome::Failed(Some(err)) => Some(Err(err)),
-            InFlightOutcome::Succeeded | InFlightOutcome::Failed(None) => {
+            InFlightOutcome::LastModified(_)
+            | InFlightOutcome::Succeeded
+            | InFlightOutcome::Failed(None) => {
                 *poll_delay = self.advance_poll_delay(*poll_delay);
                 None
             }

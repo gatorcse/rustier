@@ -436,6 +436,19 @@ impl ArtifactSource for BoundSource {
     }
 }
 
+/// Match the project winner, including its physical mirror and logical eligibility.
+pub(crate) fn supplied_project(source: &ArtifactSourceRef, repo: &Arc<dyn Repository>) -> bool {
+    let physical = ArtifactSourceRef(repo.clone());
+    if let Some(bound) = source
+        .context()
+        .and_then(|ctx| ctx.downcast_ref::<BoundSource>())
+    {
+        bound.key.physical == physical && repo.source_match().aliases.contains(&bound.key.group.id)
+    } else {
+        *source == physical
+    }
+}
+
 fn bound_source<'a>(
     resolution: &'a Resolution,
     dep: &Dependency,

@@ -718,6 +718,12 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
                 set_mtime_millis(&file_owned, lm);
             }
             let _ = clear_auxiliary_files(&file_owned);
+            if url_owned.ends_with(".pom")
+                && let Some(time) = last_modified
+            {
+                // A local file mtime alone cannot prove a server sent this header.
+                crate::file_cache::modified::store(&file_owned, now_millis, time);
+            }
             for (sum_key, data) in header_checksums {
                 let dest = auxiliary_file(&file_owned, &sum_key);
                 write_no_follow(&dest, &data)?;

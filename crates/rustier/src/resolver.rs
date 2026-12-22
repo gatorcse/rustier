@@ -149,6 +149,35 @@ impl<MC: MetadataCache + Clone + 'static, AC: Cache> Resolver<MC, AC> {
     }
 }
 
+impl<AC: Cache> Resolver<FileCache, AC> {
+    /// Start a lazy HTTP Last-Modified query for one exact Maven POM.
+    /// This is evidence about the repository copy, never a guaranteed release date.
+    #[must_use]
+    pub fn pom_last_modified(
+        &self,
+        module: Module,
+        version: crate::Version,
+    ) -> crate::PomLastModified {
+        crate::PomLastModified::new(
+            self.metadata_cache.clone(),
+            self.sources.clone(),
+            module,
+            version,
+        )
+    }
+
+    /// Query the POM from the winning project source, including POM-only modules.
+    /// Use the resolver that produced this resolution. Never substitutes a different
+    /// repository, even if publication routing selected another source for the JAR.
+    pub async fn selected_pom_last_modified(
+        &self,
+        resolution: &Resolution,
+        module: &Module,
+    ) -> Result<Option<std::time::SystemTime>, crate::PomLastModifiedError> {
+        crate::pom_time::selected(&self.metadata_cache, &self.sources, resolution, module).await
+    }
+}
+
 impl<MC: MetadataCache> Resolver<MC, FileCache> {
     /// Restores caller-projected Maven artifact lists without resolving metadata.
     /// See [`crate::replay`] for validation, fallback and offline lookup.

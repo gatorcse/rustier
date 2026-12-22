@@ -109,6 +109,7 @@ pub mod lock;
 pub mod mirror;
 mod params;
 pub mod parse;
+mod pom_time;
 pub mod print;
 mod publications;
 pub mod replay;
@@ -147,6 +148,7 @@ pub use parse::{
     parse_java_or_scala_module, parse_module, parse_module_version, parse_reconciliation,
     parse_repositories, parse_repository, parse_rule, parse_rules, scala_binary_version,
 };
+pub use pom_time::{PomLastModified, PomLastModifiedError};
 pub use print::{Colors, RenderModuleVersionFn, TreeOptions, compatible_versions};
 pub use publications::{
     ArtifactRecord, ArtifactsResult, ExtraArtifact, FileOutcome, Omission, PublicationInfo,

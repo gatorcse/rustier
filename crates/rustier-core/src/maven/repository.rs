@@ -169,17 +169,45 @@ impl MavenRepository {
         self.changing.is_none_or(|c| !c)
     }
 
+    /// Derive the same POM request used by project lookup. Pass the selected
+    /// project's snapshot metadata only when it used a timestamped POM.
+    pub fn pom_artifact(
+        &self,
+        module: &Module,
+        version: &Version,
+        snapshot: Option<&SnapshotVersioning>,
+    ) -> Result<Artifact, RepositoryError> {
+        validate_module_version(module, Some(version))?;
+        let mut path = self.module_version_path(module, version);
+        let concrete;
+        let file_version = if let Some(sv) = snapshot {
+            concrete = maven_versioning(sv, &Classifier::empty(), &Extension::jar())
+                .or_else(|| maven_versioning(sv, &Classifier::empty(), &Extension::pom()))
+                .or_else(|| maven_versioning(sv, &Classifier::empty(), &Extension::empty()))
+                .ok_or_else(|| {
+                    RepositoryError::NotFound("No snapshot versioning value found".to_owned())
+                })?;
+            validate_module_version(module, Some(&concrete))?;
+            &concrete
+        } else {
+            version
+        };
+        path.push(format!(
+            "{}-{}.pom",
+            module.name.as_str(),
+            file_version.as_str()
+        ));
+        Ok(self.project_artifact(&path, version))
+    }
+
     async fn fetch_pom_project(
         &self,
         module: &Module,
         version: &Version,
-        versioning_value: Option<&Version>,
+        snapshot: Option<&SnapshotVersioning>,
         fetch: &dyn ArtifactFetch,
     ) -> Result<Project, RepositoryError> {
-        let mut path = self.module_version_path(module, version);
-        let ver_str = versioning_value.unwrap_or(version).as_str();
-        path.push(format!("{}-{ver_str}.pom", module.name.as_str()));
-        let pom_artifact = self.project_artifact(&path, version);
+        let pom_artifact = self.pom_artifact(module, version, snapshot)?;
         let url = pom_artifact.url.clone();
         let content = fetch.fetch(pom_artifact).await?;
         let mut proj = parse_pom(&content).map_err(|err| RepositoryError::Parse {
@@ -520,21 +548,8 @@ impl Repository for MavenRepository {
                         let sv = self
                             .fetch_snapshot_versioning(module, version, fetch)
                             .await?;
-                        let versioning =
-                            maven_versioning(&sv, &Classifier::empty(), &Extension::jar())
-                                .or_else(|| {
-                                    maven_versioning(&sv, &Classifier::empty(), &Extension::pom())
-                                })
-                                .or_else(|| {
-                                    maven_versioning(&sv, &Classifier::empty(), &Extension::empty())
-                                })
-                                .ok_or_else(|| {
-                                    RepositoryError::NotFound(
-                                        "No snapshot versioning value found".to_owned(),
-                                    )
-                                })?;
                         let mut proj = self
-                            .fetch_pom_project(module, version, Some(&versioning), fetch)
+                            .fetch_pom_project(module, version, Some(&sv), fetch)
                             .await?;
                         proj.snapshot_versioning = Some(sv);
                         Ok::<Project, RepositoryError>(proj)
