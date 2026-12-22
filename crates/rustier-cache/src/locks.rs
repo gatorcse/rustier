@@ -391,6 +391,7 @@ pub(crate) async fn try_acquire_file_lock_async(
 /// Terminal outcome of an active in-process download shared with waiters.
 #[derive(Clone, Debug)]
 pub(crate) enum InFlightOutcome {
+    LastModified(Option<u64>),
     Succeeded,
     Failed(Option<ArtifactError>),
 }
@@ -472,6 +473,10 @@ pub(crate) struct InFlightGuard {
 }
 
 impl InFlightGuard {
+    pub(crate) fn mark_last_modified(&mut self, value: Option<u64>) {
+        self.outcome = Some(InFlightOutcome::LastModified(value));
+    }
+
     /// Marks this in-flight download as completed successfully before dropping the guard.
     pub(crate) fn mark_succeeded(&mut self) {
         self.outcome = Some(InFlightOutcome::Succeeded);

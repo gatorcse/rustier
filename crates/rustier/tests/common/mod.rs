@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -284,6 +284,18 @@ impl TestHttpServer {
     }
 
     pub(crate) fn start(routes: HashMap<String, (u16, Vec<u8>)>) -> Self {
+        Self::with_handler(move |_, path, _| {
+            let (status, body) = routes
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| (404, b"Not Found".to_vec()));
+            (status, String::new(), body)
+        })
+    }
+
+    pub(crate) fn with_handler(
+        respond: impl Fn(&str, &str, &str) -> (u16, String, Vec<u8>) + Send + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind test HTTP server");
         listener
             .set_nonblocking(true)
@@ -293,8 +305,6 @@ impl TestHttpServer {
         let stop_flag = Arc::clone(&stop);
         let requests = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&requests);
-
-        let routes: BTreeMap<String, (u16, Vec<u8>)> = routes.into_iter().collect();
 
         let handle = thread::spawn(move || {
             while !stop_flag.load(Ordering::Relaxed) {
@@ -331,18 +341,19 @@ impl TestHttpServer {
                         log.lock().unwrap().push(format!("{method} {raw_path}"));
                         let path = raw_path.split('?').next().unwrap_or("/");
 
-                        let (status, body) = match routes.get(path) {
-                            Some((code, data)) => (*code, data.as_slice()),
-                            None => (404, b"Not Found".as_slice()),
-                        };
+                        let (status, headers, body) = respond(method, path, &req);
                         let status_text = match status {
                             200 => "OK",
                             404 => "Not Found",
                             _ => "Error",
                         };
-                        let resp_body = if method == "HEAD" { &[] } else { body };
+                        let resp_body = if method == "HEAD" {
+                            &[]
+                        } else {
+                            body.as_slice()
+                        };
                         let header = format!(
-                            "HTTP/1.1 {status} {status_text}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            "HTTP/1.1 {status} {status_text}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
                             body.len()
                         );
                         let _ = stream.write_all(header.as_bytes());

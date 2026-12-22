@@ -1,3 +1,4 @@
+pub(crate) mod modified;
 mod verified;
 pub use verified::{
     ExpectedArtifact, HitPolicy, IntegrityMismatch, IntegritySource, TransferStatus, Verification,
@@ -45,6 +46,11 @@ use crate::throttle::{
     DEFAULT_MAX_HTTP_RETRY_AFTER, HoldOff, HostThrottle, cap_duration, scale_duration,
 };
 use crate::transport::{CertificateInput, ProxyConfig, TlsConfig, build_http_client};
+
+enum HeadPurpose {
+    Update(Option<u64>),
+    Evidence,
+}
 
 #[derive(Clone, Debug)]
 struct RetryConfig {
@@ -1201,7 +1207,7 @@ impl FileCache {
         };
 
         let remote_last_mod = self
-            .head_last_modified(artifact, url, file_last_mod, all_creds)
+            .head_last_modified(artifact, url, HeadPurpose::Update(file_last_mod), all_creds)
             .await?;
 
         let needs_download = match (file_last_mod, remote_last_mod) {
@@ -1315,9 +1321,13 @@ impl FileCache {
         &self,
         artifact: &Artifact,
         url: &str,
-        current_last_mod: Option<u64>,
+        purpose: HeadPurpose,
         all_creds: &[DirectCredentials],
     ) -> Result<Option<u64>, ArtifactError> {
+        let current_last_mod = match purpose {
+            HeadPurpose::Update(local) => local,
+            HeadPurpose::Evidence => None,
+        };
         if url.starts_with("file:/") {
             let src = file_url_to_path(url)?;
             return Ok(file_mtime_millis(&src));
@@ -1357,61 +1367,49 @@ impl FileCache {
                         let status = prep.response.status().as_u16();
                         let retry_after =
                             extract_retry_after(prep.response.headers(), self.clock.now_millis());
-                        match status {
+                        let outcome = match status {
                             429 => {
                                 if let Some(delay) =
                                     self.host_throttle.record_rate_limit(url, retry_after)
                                 {
                                     self.logger.rate_limited(url, delay);
                                 }
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
                                 Err(ArtifactError::RetryableHttpError {
                                     url: diagnostic_location(url),
                                     response_code: 429,
                                     retry_after,
                                 })
                             }
-                            408 => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
-                                Err(ArtifactError::RequestTimeout {
-                                    url: diagnostic_location(url),
-                                    retry_after,
-                                })
-                            }
-                            code if (500..600).contains(&code) && is_retryable_status(code) => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
-                                Err(ArtifactError::InternalServerError {
-                                    url: diagnostic_location(url),
-                                    response_code: code,
-                                    retry_after,
-                                })
-                            }
-                            203 if self.reject_non_authoritative_responses => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
-                                Err(ArtifactError::NonAuthoritative {
-                                    url: diagnostic_location(url),
-                                })
-                            }
-                            _ if prep.response.status().is_success() => {
-                                self.host_throttle.record_success(url);
-                                let remote_ts = extract_last_modified(prep.response.headers());
-                                self.logger.checking_updates_result(
-                                    url,
-                                    current_last_mod,
-                                    remote_ts,
-                                );
-                                Ok(remote_ts)
-                            }
-                            _ => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
+                            // Preserve Coursier update checks. An inconclusive HEAD
+                            // there triggers GET, while explicit probes stop here.
+                            _ if matches!(purpose, HeadPurpose::Update(_))
+                                && !prep.response.status().is_success()
+                                && !is_retryable_status(status) =>
+                            {
                                 Ok(None)
                             }
-                        }
+                            410 => Err(ArtifactError::NotFound {
+                                file: diagnostic_location(url),
+                                permanent: Some(true),
+                                http_status: Some(status),
+                            }),
+                            _ => crate::http::check_response_status(
+                                &prep,
+                                url,
+                                self.reject_non_authoritative_responses,
+                                retry_after,
+                            )
+                            .map(|()| {
+                                self.host_throttle.record_success(url);
+                                extract_last_modified(prep.response.headers())
+                            }),
+                        };
+                        self.logger.checking_updates_result(
+                            url,
+                            current_last_mod,
+                            outcome.as_ref().ok().copied().flatten(),
+                        );
+                        outcome
                     }
                     Err(e) => {
                         self.logger
@@ -1909,7 +1907,9 @@ impl FileCache {
                 Some(Ok(()))
             }
             InFlightOutcome::Failed(Some(err)) => Some(Err(err)),
-            InFlightOutcome::Succeeded | InFlightOutcome::Failed(None) => {
+            InFlightOutcome::LastModified(_)
+            | InFlightOutcome::Succeeded
+            | InFlightOutcome::Failed(None) => {
                 *poll_delay = self.advance_poll_delay(*poll_delay);
                 None
             }

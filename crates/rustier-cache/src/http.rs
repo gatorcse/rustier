@@ -511,17 +511,36 @@ pub(crate) async fn download_response(
         });
     }
 
+    check_response_status(
+        &prep,
+        params.url,
+        params.reject_non_authoritative,
+        retry_after,
+    )?;
+    params.host_throttle.record_success(params.url);
+
+    Ok((prep, now_millis))
+}
+
+/// Map a response after rate limiting and any method-specific statuses.
+pub(crate) fn check_response_status(
+    prep: &PreparedResponse,
+    url: &str,
+    reject_non_authoritative: bool,
+    retry_after: Option<Duration>,
+) -> Result<(), ArtifactError> {
+    let status = prep.response.status().as_u16();
     match status {
         404 => {
             return Err(ArtifactError::NotFound {
-                file: diagnostic_location(params.url),
+                file: diagnostic_location(url),
                 permanent: Some(true),
                 http_status: Some(status),
             });
         }
         403 => {
             return Err(ArtifactError::Forbidden {
-                file: diagnostic_location(params.url),
+                file: diagnostic_location(url),
             });
         }
         401 => {
@@ -532,24 +551,24 @@ pub(crate) async fn download_response(
                 .and_then(|v| v.to_str().ok())
                 .and_then(parse_www_authenticate_realm);
             return Err(ArtifactError::Unauthorized {
-                file: diagnostic_location(params.url),
+                file: diagnostic_location(url),
                 realm,
             });
         }
-        203 if params.reject_non_authoritative => {
+        203 if reject_non_authoritative => {
             return Err(ArtifactError::NonAuthoritative {
-                url: diagnostic_location(params.url),
+                url: diagnostic_location(url),
             });
         }
         408 => {
             return Err(ArtifactError::RequestTimeout {
-                url: diagnostic_location(params.url),
+                url: diagnostic_location(url),
                 retry_after,
             });
         }
         code if (500..600).contains(&code) => {
             return Err(ArtifactError::InternalServerError {
-                url: diagnostic_location(params.url),
+                url: diagnostic_location(url),
                 response_code: code,
                 retry_after,
             });
@@ -569,9 +588,7 @@ pub(crate) async fn download_response(
         _ => {}
     }
 
-    params.host_throttle.record_success(params.url);
-
-    Ok((prep, now_millis))
+    Ok(())
 }
 
 /// Performs a single download attempt (local `file:` copy or HTTP `GET`) for `url` into `tmp`
@@ -718,6 +735,12 @@ pub(crate) async fn do_download(params: DownloadParams<'_>) -> Result<(), Artifa
                 set_mtime_millis(&file_owned, lm);
             }
             let _ = clear_auxiliary_files(&file_owned);
+            if url_owned.ends_with(".pom")
+                && let Some(time) = last_modified
+            {
+                // A local file mtime alone cannot prove a server sent this header.
+                crate::file_cache::modified::store(&file_owned, now_millis, time);
+            }
             for (sum_key, data) in header_checksums {
                 let dest = auxiliary_file(&file_owned, &sum_key);
                 write_no_follow(&dest, &data)?;
