@@ -1367,90 +1367,50 @@ impl FileCache {
                         let status = prep.response.status().as_u16();
                         let retry_after =
                             extract_retry_after(prep.response.headers(), self.clock.now_millis());
-                        match status {
+                        let outcome = match status {
                             429 => {
                                 if let Some(delay) =
                                     self.host_throttle.record_rate_limit(url, retry_after)
                                 {
                                     self.logger.rate_limited(url, delay);
                                 }
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
                                 Err(ArtifactError::RetryableHttpError {
                                     url: diagnostic_location(url),
                                     response_code: 429,
                                     retry_after,
                                 })
                             }
-                            408 => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
-                                Err(ArtifactError::RequestTimeout {
-                                    url: diagnostic_location(url),
-                                    retry_after,
-                                })
+                            // Preserve Coursier update checks. An inconclusive HEAD
+                            // there triggers GET, while explicit probes stop here.
+                            405 | 501 => Ok(None),
+                            _ if matches!(purpose, HeadPurpose::Update(_))
+                                && !prep.response.status().is_success()
+                                && !is_retryable_status(status) =>
+                            {
+                                Ok(None)
                             }
-                            code if (500..600).contains(&code) && is_retryable_status(code) => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
-                                Err(ArtifactError::InternalServerError {
-                                    url: diagnostic_location(url),
-                                    response_code: code,
-                                    retry_after,
-                                })
-                            }
-                            203 if self.reject_non_authoritative_responses => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
-                                Err(ArtifactError::NonAuthoritative {
-                                    url: diagnostic_location(url),
-                                })
-                            }
-                            _ if prep.response.status().is_success() => {
+                            410 => Err(ArtifactError::NotFound {
+                                file: diagnostic_location(url),
+                                permanent: Some(true),
+                                http_status: Some(status),
+                            }),
+                            _ => crate::http::check_response_status(
+                                &prep,
+                                url,
+                                self.reject_non_authoritative_responses,
+                                retry_after,
+                            )
+                            .map(|()| {
                                 self.host_throttle.record_success(url);
-                                let remote_ts = extract_last_modified(prep.response.headers());
-                                self.logger.checking_updates_result(
-                                    url,
-                                    current_last_mod,
-                                    remote_ts,
-                                );
-                                Ok(remote_ts)
-                            }
-                            _ => {
-                                self.logger
-                                    .checking_updates_result(url, current_last_mod, None);
-                                // Coursier refresh treats an inconclusive HEAD as a
-                                // reason to GET. An explicit probe has no GET fallback.
-                                match purpose {
-                                    HeadPurpose::Update(_) => Ok(None),
-                                    HeadPurpose::Evidence => match status {
-                                        405 | 501 => Ok(None),
-                                        404 | 410 => Err(ArtifactError::NotFound {
-                                            file: diagnostic_location(url),
-                                            permanent: Some(true),
-                                            http_status: Some(status),
-                                        }),
-                                        401 => Err(ArtifactError::Unauthorized {
-                                            file: diagnostic_location(url),
-                                            realm: None,
-                                        }),
-                                        403 => Err(ArtifactError::Forbidden {
-                                            file: diagnostic_location(url),
-                                        }),
-                                        _ => Err(ArtifactError::HttpError {
-                                            url: diagnostic_location(url),
-                                            response_code: status,
-                                            reason: prep
-                                                .response
-                                                .status()
-                                                .canonical_reason()
-                                                .unwrap_or("unexpected HTTP status")
-                                                .into(),
-                                        }),
-                                    },
-                                }
-                            }
-                        }
+                                extract_last_modified(prep.response.headers())
+                            }),
+                        };
+                        self.logger.checking_updates_result(
+                            url,
+                            current_last_mod,
+                            outcome.as_ref().ok().copied().flatten(),
+                        );
+                        outcome
                     }
                     Err(e) => {
                         self.logger

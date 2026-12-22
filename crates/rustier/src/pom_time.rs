@@ -30,12 +30,25 @@ pub enum PomLastModifiedError {
     Transfer {
         repository: SourceId,
         #[source]
-        source: ArtifactError,
+        source: Box<ArtifactError>,
     },
 }
 
 /// A lazy lookup of the HTTP Last-Modified time of an exact Maven POM.
 /// No metadata listing, POM body or checksum sidecar is requested.
+///
+/// ```no_run
+/// use rustier::{Module, Resolver, Version};
+/// # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+/// let resolver = Resolver::new();
+/// let module: Module = "org.slf4j:slf4j-api".parse()?;
+/// let candidate = resolver.pom_last_modified(module.clone(), Version::new("2.0.16"))
+///     .run().await?;
+/// let result = resolver.resolve(["org.slf4j:slf4j-api:2.0.16".parse()?]).run().await?;
+/// let selected = resolver.selected_pom_last_modified(result.resolution(), &module).await?;
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Clone, Debug)]
 pub struct PomLastModified {
     cache: FileCache,
@@ -74,7 +87,13 @@ impl PomLastModified {
     /// unsupported HEAD and offline misses, returns `Ok(None)`.
     pub async fn run(&self) -> Result<Option<SystemTime>, PomLastModifiedError> {
         let constraint = VersionConstraint::new(self.version.as_str());
-        if constraint.preferred().map(Version::as_str) != Some(self.version.as_str()) {
+        let literal = self.version.as_str();
+        if constraint.preferred().map(Version::as_str) != Some(literal)
+            || literal.starts_with("latest.")
+            || literal.ends_with('+')
+            || matches!(literal, "LATEST" | "RELEASE" | "." | "..")
+            || literal.contains(['?', '#', '%', '/', '\\'])
+        {
             return Err(PomLastModifiedError::InvalidVersion);
         }
         let repos = self
@@ -166,6 +185,6 @@ async fn probe(
         .await
         .map_err(|source| PomLastModifiedError::Transfer {
             repository: repo.source_match().id,
-            source,
+            source: Box::new(source),
         })
 }

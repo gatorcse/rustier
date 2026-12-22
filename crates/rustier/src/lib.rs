@@ -5,6 +5,9 @@
 //!
 //! Start with [`Resolver`] to share caches and repository settings across independent requests.
 //!
+//! Use [`Resolver::pom_last_modified`] for one exact version or
+//! [`Resolver::selected_pom_last_modified`] for a selected project's repository timestamp.
+//!
 //! # Choosing imports
 //!
 //! Import the operation builders, results and domain types from `rustier`. For example,

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Leaner async/blocking features**: Narrowed `rustier-cache` `tokio` features and moved synchronous `*_blocking` wrappers in `rustier` behind a default-enabled `blocking` feature.
 
 ### Added
+- **POM timestamps (#92)** — Query the HTTP Last-Modified time of an exact version or the selected project's POM. The resolver reuses cached response headers and issues HEAD requests only on demand. See [timestamp semantics](docs/pom-last-modified.md).
 - **Offline explanations and diffs (#88)** — Query historical dependency paths with explicit limits and compare version decisions, requests and ordered publication outcomes. See [the examples](docs/locked-resolution.md#explain-a-historical-selection-offline).
 - **Portable graph capture (#86)** — The optional `lock` feature adds `LockedResolution` and `LockedFetch`. Enable `serde` for versioned serialization and validated reads. See [capturing an external resolution](docs/locked-resolution.md).
 - **Public integration types** — Import `TreeChildrenFn`, `ExtraArtifactsFn` and `TransformArtifactsFn` from `rustier` and `PartitionedExclusions` from `rustier::core`.
